@@ -80,18 +80,18 @@
           <div class="post-meta-left">
             <span class="post-num">#005</span>
             <span>2026-12-05</span>
-            <span class="post-topic">sm120 · alu ports · quadrants</span>
+            <span class="post-topic">sm120 · alu ports · mma overlap</span>
           </div>
-          <span class="post-metric">IMAD | SHF = 0.94</span>
+          <span class="post-metric">A|S 0.94 · HMMA|SF 0.70</span>
         </div>
-        <h2 class="post-title">The Hidden SM120 ALU Subunit Map: Why IMAD | SHF Hits 0.94 While ncu Reads 36%</h2>
+        <h2 class="post-title">The Hidden SM120 Execution Map: Why IMAD | SHF Hits 0.94 While ncu Reads 36%</h2>
         <p class="post-excerpt">
-          Hardware counter probes on locked-clock RTX PRO 6000 reveal the physical port topology invisible to Nsight Compute: FP16 ALU (<code>HFMA2</code>/<code>HADD2</code>) shares silicon with <code>IMAD</code>, <code>LOP3</code> and <code>PRMT</code> collide on port B, only <code>A | S</code> nears dual-issue, and flipping <code>Y=1</code> on <code>HMMA</code> collapses 26% intra-quadrant warp skew to <code>0.02%</code>.
+          Hardware probes on RTX PRO 6000 &amp; RTX 5090 expose what overlaps in silicon: FP16 ALU shares silicon with <code>IMAD</code>, only <code>A | S</code> nears dual-issue, <code>HMMA | QMMA.SF</code> overlaps at <code>0.70</code> (while plain <code>QMMA</code> serializes), and <code>HMMA Y=1</code> collapses 26% quadrant skew to <code>0.02%</code>.
         </p>
-        <pre class="ascii-strip"><span class="dm">SMSP port pair (16w, 1680 MHz)</span>   <span class="dm">instr/cyc</span>   <span class="dm">verdict</span>
+        <pre class="ascii-strip"><span class="dm">SM120 overlap (measured)</span>         <span class="dm">rate/frac</span>   <span class="dm">verdict</span>
 <span class="hi">A | A</span>  IMAD | HFMA2 / HADD2       0.50  █████░░░░░   <span class="dm">same physical math pipe</span>
-<span class="hi">A | B</span>  IMAD | LOP3 / PRMT         0.66  ██████▋░░░   <span class="dm">budget B-port &lt;= 33%</span>
-<span class="em">A | S</span>  IMAD | SHF  / SGXT         <span class="em">0.94</span>  <span class="em">█████████▍</span>   <span class="em">near dual-issue ceiling</span></pre>
+<span class="em">A | S</span>  IMAD | SHF  / SGXT         <span class="em">0.94</span>  <span class="em">█████████▍</span>   <span class="em">near dual-issue ALU</span>
+<span class="hi">T | T</span>  HMMA | QMMA.SF / OMMA.SF   0.70  ███████░░░   <span class="dm">vs 0.025 plain QMMA · 0.997 DMMA</span></pre>
       </a>
 
       <a class="post-item" href="posts/gb202-undocumented-silicon.html">
@@ -99,16 +99,16 @@
           <div class="post-meta-left">
             <span class="post-num">#004</span>
             <span>2026-12-05</span>
-            <span class="post-topic">gb202 · sm103a · undocumented isa</span>
+            <span class="post-topic">gb202 · b300 · undocumented isa</span>
           </div>
-          <span class="post-metric">144/256 OMMA.SF · -56% L2</span>
+          <span class="post-metric">E3M4 · 132+101 hidden ops</span>
         </div>
-        <h2 class="post-title">Inside Undocumented GB202 &amp; B300 Silicon: OMMA.SF Sweeps, 0x200 Opcodes, ISETP.GE Bugs &amp; L2::evict_first SASS</h2>
+        <h2 class="post-title">The Blackwell ISA Bestiary: Undocumented E3M4 FP8, QADD4, TTU* Ops, Silent CS2R Pair-Writes &amp; L2::evict_first SASS</h2>
         <p class="post-excerpt">
-          What happens when you brute-force every format byte of <code>OMMA.SF</code> on an RTX 5090, sweep <code>0x200–0x2FF</code>, hit the <code>ISETP.GE + QMMA</code> loop crash, trap <code>Xid 13</code> on <code>LDCU.256</code>, and synthesize <code>UR6:UR7=0x12f00000</code> inside production GLM-5.3 MoE cubins.
+          Everything strange hiding in GB202 &amp; B300 silicon: the secret 6th FP8 format <code>E3M4</code> (type code <code>2</code>), <code>QADD4/QMUL4</code> mixed FP8×FP4 vector math, <code>TTU*</code> BVH ray-tracing ops, 132 unlisted silicon-passing opcodes, B300's silent <code>CS2R</code> 64-bit pair-write, and <code>L2::evict_first</code> MoE cubins.
         </p>
-        <pre class="ascii-strip"><span class="dm">OMMA.SF hi[23:16] sweep (RTX 5090):</span>  <span class="hi">██</span><span class="rd">✗</span><span class="hi">███</span><span class="rd">✗</span><span class="hi">███</span><span class="rd">✗</span>○<span class="rd">✗✗✗✗</span>  <span class="em">00=UE8M0.4X (undoc OK)</span>  <span class="rd">11=UE4M3.2X (715 trap)</span>
-<span class="dm">silicon laws:</span>  UBLKCP.S.G <span class="hi">S12</span> · QMMA WAR <span class="hi">8 cy</span> · @P / LDGSTS.P <span class="hi">S13</span> · LDCU.256 <span class="rd">Xid 13</span></pre>
+        <pre class="ascii-strip"><span class="dm">QMMA.SF code 2:</span> <span class="em">E3M4</span> (8b, 4m, max 31.0, 36/36 on 5090) · <span class="dm">OMMA.SF:</span> <span class="hi">██</span><span class="rd">✗</span><span class="hi">███</span><span class="rd">✗</span><span class="hi">███</span><span class="rd">✗</span>○<span class="rd">✗✗✗✗</span> <span class="em">UE8M0.4X OK</span>
+<span class="dm">zoo:</span> <span class="hi">QADD4/QMUL4</span> · <span class="hi">CREDUX</span> · <span class="hi">FHADD</span> · <span class="hi">B2R</span> · <span class="hi">TTU*</span> · <span class="hi">SPARSIFY</span> · <span class="rd">CS2R R2→zeroes R3</span> · <span class="rd">LDCU.256 Xid 13</span></pre>
       </a>
 
       <a class="post-item" href="posts/25gh-rtx5090-open-sass.html">

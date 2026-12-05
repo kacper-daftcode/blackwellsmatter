@@ -167,7 +167,24 @@ Warp-spec 8+4:  HMMA with <span class="kw">Y=1</span> (ALU Y=0)  <span class="kw
     One single control bit — setting the SASS yield hint <strong><code>Y=1</code> on <code>HMMA</code></strong> while keeping <code>Y=0</code> on the co-resident ALU decode warps (setting <code>Y=1</code> on ALU hurts <code>HMMA</code>!) — collapsed a 26% intra-quadrant completion spread down to <strong>0.02%</strong> and lifted total CTA throughput. Note also that on RTX PRO 6000 (workstation silicon), <code>HMMA.16816.F32</code> runs at full rate (<code>63.83 cy/warp</code>, identical to <code>HMMA.16816.F16</code> and <code>QMMA.16832.F32</code>) — unlike GeForce consumer SKUs where FP32 accumulation is half-rate.
   </p>
 
-  <h2><span class="idx">05</span> Reference: SM120 Measured Serial Chain Latencies (RTX 5090)</h2>
+  <h2><span class="idx">05</span> Tensor-Core Pipeline Overlap on RTX 5090 (<code>HMMA</code> × <code>DMMA</code> / <code>QMMA.SF</code> / <code>OMMA.SF</code>)</h2>
+  <p>
+    ALU subunits aren't the only pipes with hidden sharing rules — Blackwell's <strong>tensor-core families themselves</strong> split across distinct hardware pipelines. We measured split-warp (warps 0–3 vs 4–7) and same-warp contention across <strong>262,144 MMA ops per active warp</strong> on two independent RTX 5090 GPUs (driver <code>610.43.02</code>, CUDA 13.0, 170×256 grid, 7 repeats, exact 32-lane accumulator verification):
+  </p>
+
+<pre class="ascii-diagram">SM120 Tensor-Core Overlap (2× RTX 5090, 262k MMA/warp, overlap = 1.0 full / 0.0 serial):
+  <span class="kw">HMMA + DMMA</span>    (18:1 balanced)  split <span class="kw">0.997</span>  ██████████   same-warp 0.880  (independent!)
+  <span class="hi">HMMA + OMMA.SF</span> (block-scaled)   split <span class="hi">0.698</span>  ███████░░░   same-warp 0.675  (partial overlap)
+  <span class="hi">HMMA + QMMA.SF</span> (block-scaled)   split <span class="hi">0.697</span>  ███████░░░   same-warp 0.674  (partial overlap)
+  <span class="rd">HMMA + QMMA</span>    (plain FP8)      split <span class="rd">0.025</span>  ░░░░░░░░░░   same-warp 0.000  (100% serialized)</pre>
+
+  <ul>
+    <li><strong><code>HMMA + DMMA</code> = fully independent (<code>0.997–1.000</code> overlap through 24:1):</strong> At the balanced 18:1 point where both 4-warp baselines take <code>51.86 ms</code> / <code>52.13 ms</code>, running both simultaneously takes <code>52.27 ms</code> (only 0.2–0.6% per-warp slowdown).</li>
+    <li><strong><code>HMMA + regular QMMA</code> = 100% serialized (<code>0.025</code> overlap):</strong> Mixed split-warp runtime doubles from <code>2.90 ms → 5.73 ms</code> (<code>1.99×</code> HMMA slowdown) — confirming regular <code>QMMA</code> shares the <code>HMMA</code> tensor pipe.</li>
+    <li><strong><code>HMMA + QMMA.SF / OMMA.SF</code> = <code>0.697–0.698</code> overlap:</strong> Block-scaled FP8/FP4 MMA (<code>0x47a</code> / <code>0x47f</code>) runs on a partially independent execution path (<code>3.38 ms</code> mixed vs <code>2.90 ms</code> solo, <code>1.16×</code> HMMA / <code>1.60×</code> SF slowdown) — genuine hybrid-precision headroom for mixed FP16-attention + MXFP4-MoE persistent kernels.</li>
+  </ul>
+
+  <h2><span class="idx">06</span> Reference: SM120 Measured Serial Chain Latencies (RTX 5090)</h2>
   <p>
     Measured directly on RTX 5090 (<code>sm120_hw_latencies.json</code>, 100-instruction dependent chains, median cycles ÷ 100):
   </p>

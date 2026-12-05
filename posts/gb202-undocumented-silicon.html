@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>#004 Inside Undocumented GB202 &amp; B300 Silicon — blackwellsmatter.com</title>
+<title>#004 The Blackwell ISA Bestiary: Undocumented E3M4, QADD4, TTU* &amp; Silent Silicon Traps — blackwellsmatter.com</title>
 <link rel="stylesheet" href="../assets/style.css">
 </head>
 <body>
@@ -27,25 +27,49 @@
 
   <header class="article-head">
     <div class="article-kicker">
-      <span>note #004 · undocumented isa &amp; silicon laws</span>
-      <span>rtx 5090 · rtx pro 6000 · b300 sm_103a</span>
+      <span>note #004 · undocumented isa &amp; hardware bestiary</span>
+      <span>rtx 5090 gb202 · rtx pro 6000 · b300 sm_103a</span>
     </div>
-    <h1 class="article-title">Inside Undocumented GB202 &amp; B300 Silicon: OMMA.SF Sweeps, 0x200 Opcodes, ISETP.GE Bugs &amp; L2::evict_first SASS</h1>
-    <p class="article-sub">brute-force encoding sweeps on RTX 5090 · hardware traps that nvdisasm hides · 573 SM120 + 633 B300 hazard cells · GLM-5.3 production cubins</p>
+    <h1 class="article-title">The Blackwell ISA Bestiary: Undocumented E3M4 FP8, QADD4, TTU* Ops, Silent CS2R Pair-Writes &amp; L2::evict_first SASS</h1>
+    <p class="article-sub">brute-force encoding sweeps on RTX 5090 &amp; B300 · 132 unlisted silicon-passing opcodes · 101 phantom scheduling mnemonics · hardware traps nvdisasm hides</p>
     <div class="telemetry-grid">
-      <div><div class="t-val em">144/256</div><div class="t-lbl">OMMA.SF VALID</div><div class="t-sub">incl. undoc UE8M0.4X</div></div>
-      <div><div class="t-val">8 ops</div><div class="t-lbl">UNLISTED 0x200</div><div class="t-sub">0x216/0x21a gated splits</div></div>
-      <div><div class="t-val">6,023</div><div class="t-lbl">TOK/S 131K PF</div><div class="t-sub">ws8-v3: 769 vs 11,219 ops</div></div>
+      <div><div class="t-val em">E3M4</div><div class="t-lbl">SECRET FP8 CODE 2</div><div class="t-sub">36/36 dense+sparse on 5090</div></div>
+      <div><div class="t-val">144/256</div><div class="t-lbl">OMMA.SF VALID</div><div class="t-sub">incl. undoc UE8M0.4X</div></div>
+      <div><div class="t-val">132+101</div><div class="t-lbl">HIDDEN OPCODES</div><div class="t-sub">132 live · 101 sched-table</div></div>
       <div><div class="t-val">-56%</div><div class="t-lbl">KV L2 EVICTION</div><div class="t-sub">UR6:UR7=0x12f00000 SASS</div></div>
     </div>
   </header>
 
-  <h2><span class="idx">01</span> Sweeping Every Single Format Byte of <code>OMMA.SF</code> on RTX 5090</h2>
+  <h2><span class="idx">01</span> <code>E3M4</code>: The Secret 6th FP8 Format Hiding at Type Code <code>2</code></h2>
   <p>
-    CUDA 13.1's <code>compute_120f</code> target officially opened block-scaled FP4/FP6/FP8 tensor instructions (<code>QMMA.SF</code> and <code>OMMA.SF</code>) on consumer Blackwell. But what does the SM120 instruction decoder actually accept beyond what <code>ptxas</code> emits?
+    When CUDA 13.1 added <code>compute_120f</code> for block-scaled MMA (<code>QMMA.SF</code>, opcode <code>0x47a</code>), the PTX ISA documented five 3-bit element type codes: <code>0=E4M3</code>, <code>1=E5M2</code>, <code>3=E3M2</code>, <code>4=E2M3</code>, and <code>5=E2M1</code>. Notice the hole right in the middle: <strong>type code <code>2</code> was skipped</strong> in PTX ISA 9.2, the OCP MX spec, and <code>nvdisasm 13.1</code>.
   </p>
   <p>
-    Using binary patching inside isolated fresh CUDA subprocesses (so every <code>CUDA_ERROR_ILLEGAL_INSTRUCTION (715)</code> trap dies cleanly without poisoning the driver context), we swept all <strong>256 possible values of <code>hi[23:16]</code></strong> on <code>OMMA.SF</code> directly on RTX 5090 silicon. Result: <strong>144 accepted, 112 hardware-illegal</strong> — revealing a perfectly periodic 16-value bit structure:
+    Patching type code <code>2</code> (<code>hi64 |= 0x100000</code> for operand A, <code>0x040000</code> for operand B) directly onto an RTX 5090 proved it is not reserved — it is a fully functional, undocumented 8-bit floating-point format: <strong><code>E3M4</code></strong> (<code>[S:1][EEE:3][MMMM:4]</code>, exponent bias <code>3</code>, max normal <code>31.0</code>, <strong>no inf/NaN</strong>, <strong>2× the mantissa precision of E4M3</strong> at the exact same 8-bit bandwidth).
+  </p>
+
+<pre class="ascii-diagram">QMMA.SF 3-bit type codes (0x47a, RTX 5090 silicon sweep):
+  0 = E4M3 (8b, max 448)    3 = E3M2 (6b, max 28)    6 = <span class="rd">ILLEGAL (715)</span>
+  1 = E5M2 (8b, max 57344)  4 = E2M3 (6b, max 7.5)   7 = <span class="rd">ILLEGAL (715)</span>
+  <span class="kw">2 = E3M4 (8b, max 31.0, ULP@1.0 = 0.0625, 4 mantissa bits — UNDOCUMENTED!)</span>
+
+                   Precision (mantissa bits)
+                   2       3       4
+        ┌────────────────────────────────┐
+   5    │  E5M2  │       │               │  wide range, low precision
+   4    │        │ E4M3  │               │  standard FP8
+Exp 3   │  E3M2  │       │ <span class="kw">E3M4 (code 2)</span> │  2x E4M3 precision; UE8M0 handles range
+   2    │        │ E2M3  │               │  native SM120 FP6 (BFP6)
+   1    │  E2M1  │       │               │  FP4 (E2M3 + exp_scale)
+        └────────────────────────────────┘</pre>
+
+  <p>
+    Every single bit-pattern test matched 9/9 exactly on RTX 5090 (<code>0x01 → 0.015625</code> up to <code>0x7E → 30.0</code>, with sign bit verified via <code>0x80=0</code>, <code>0xBC=|0x3C|</code>, <code>0xFE=|0x7E|</code>), and all <strong>36/36 dense (<code>QMMA.SF.16832</code>) + 36/36 sparse (<code>QMMA.SF.SP.16864</code>)</strong> cross-format combinations with <code>E4M3</code>/<code>E5M2</code>/<code>E3M2</code>/<code>E2M3</code>/<code>E2M1</code> executed cleanly. All 22 <code>E3M4</code> InsKeys are now catalogued in <a href="https://github.com/kacper-daftcode/blackwell-isa"><code>blackwell-isa</code></a>.
+  </p>
+
+  <h2><span class="idx">02</span> <code>OMMA.SF</code> 256-Byte Sweep, <code>MXINT8</code> (<code>0x47e</code>) &amp; Sparse K=128 FP4</h2>
+  <p>
+    Next, we binary-patched all <strong>256 values of <code>hi[23:16]</code></strong> on <code>OMMA.SF</code> (opcode <code>0x47f</code>) in isolated fresh CUDA subprocesses on RTX 5090. Result: <strong>144 accepted, 112 hardware-illegal</strong>, revealing a clean 16-column periodicity:
   </p>
 
 <pre class="ascii-diagram">OMMA.SF hi[23:16] exhaustive 256-value hardware sweep (RTX 5090, GB202)
@@ -54,132 +78,187 @@ Legend:  <span class="kw">█</span> = valid output   ○ = valid zero   <span c
        0 1 2 3 4 5 6 7 8 9 A B C D E F
   0_   <span class="kw">█ █</span> <span class="rd">✗</span> <span class="kw">█ █ █</span> <span class="rd">✗</span> <span class="kw">█ █ █</span> <span class="rd">✗</span> ○ <span class="rd">✗ ✗ ✗ ✗</span>   ← bits[7:4] = scale byte/thread selector
   1_   <span class="kw">█ █</span> <span class="rd">✗</span> <span class="kw">█ █ █</span> <span class="rd">✗</span> <span class="kw">█ █ █</span> <span class="rd">✗</span> <span class="kw">█</span> <span class="rd">✗ ✗ ✗ ✗</span>     (all 16 values legal; never traps)
-  ..   (exact same legality mask repeats for 2_ .. F_)
+  ..   (identical legality mask repeats for 2_ .. F_)
   F_   <span class="kw">█ █</span> <span class="rd">✗</span> <span class="kw">█ █ █</span> <span class="rd">✗</span> <span class="kw">█ █ █</span> <span class="rd">✗</span> <span class="kw">█</span> <span class="rd">✗ ✗ ✗ ✗</span>
 
-Decoded low nibble  [ b3 b2 | b1 b0 ]:
-  bits[3:2] scale config:  <span class="kw">00 = UE8M0 + 4X  (.E8.4X)     → ACCEPTED on GPU, NOT emitted by ptxas!</span>
-                           01 = UE4M3 + 4X  (.UE4M3.4X)  → ptxas ✓ · GPU ✓
-                           10 = UE8M0 + 2X  (.E8)        → ptxas ✓ · GPU ✓
-                           <span class="rd">11 = UE4M3 + 2X  (.UE4M3)     → ptxas rejects · GPU TRAPS (715)</span>
+Low nibble [ b3 b2 | b1 b0 ]:
+  bits[3:2] scale config:  <span class="kw">00 = UE8M0 + 4X (.E8.4X)     → ACCEPTED on GPU, NOT emitted by ptxas!</span>
+                           01 = UE4M3 + 4X (.UE4M3.4X)  → ptxas ✓ · GPU ✓
+                           10 = UE8M0 + 2X (.E8)        → ptxas ✓ · GPU ✓
+                           <span class="rd">11 = UE4M3 + 2X (.UE4M3)     → ptxas rejects · GPU TRAPS (715)</span>
   bits[1:0] modifier:      00 default · 01 mod-A · <span class="rd">10 ILLEGAL</span> · 11 mod-B</pre>
 
   <p>
-    Two sharp takeaways fall straight out of that 16-column bitmap: first, <strong><code>UE8M0 + scale_vec::4X</code> (code <code>00</code>) is an undocumented valid silicon mode</strong> that <code>ptxas</code> refuses to emit; second, <code>UE4M3 + 2X</code> (code <code>11</code>) is genuinely unsupported in GB202 hardware, not merely a compiler restriction. Meanwhile, in <code>QMMA.SF</code> (<code>0x47A</code>), all 25 <code>f8f6f4 × f8f6f4</code> pairs cleanly share an interleaved 3-bit type code per operand (<code>[83,82,78]</code> for A, <code>[85,84,79]</code> for B, with code <code>2</code> unused).
+    Sweeping <code>0x400–0x4FF</code> on RTX 5090 also turned up <strong><code>0x47e</code> — <code>QMMA.SF.16832.F32.MXINT8.MXINT8.E8</code></strong> (following the exact bit-10 pattern of <code>0x27a → 0x47a</code>), plus 8 sparse K=128 FP4 encodings under <strong><code>OMMA.SF.SP.168128</code></strong> (<code>0x47f</code>). Meanwhile, sweeping 1,105 <code>IMMA</code> discriminator bits proved SM120 <code>IMMA</code> is hardwired to 8-bit inputs (zero hidden INT16 mode), and patching 44 Mercury <code>0xa02</code> descriptors confirmed that for simple stubs, <strong>SASS bits — not Mercury — determine QMMA format</strong>.
   </p>
 
-  <h2><span class="idx">02</span> Unlisted <code>0x200–0x2FF</code> Opcodes &amp; The <code>LDCU.256</code> Trap</h2>
+  <h2><span class="idx">03</span> The Weird Instruction Menagerie (SM120, B300 &amp; Firmware Sched Tables)</h2>
   <p>
-    Sweeping the MMA/ALU opcode space <code>0x200–0x2FF</code> on RTX 5090 found <strong>36 executing opcodes</strong>, of which <strong>8 were not in any compiler table</strong> (all require an MMA-family hi-word; an ALU hi-word traps):
-  </p>
-  <ul>
-    <li><strong><code>0x216</code> (B=0 conditional split):</strong> <code>D[0] = (B == 0) ? A : 0</code>, <code>D[1] = C</code>.</li>
-    <li><strong><code>0x21a</code> (B≠0 gated passthrough):</strong> exact dual of <code>0x216</code> — <code>D[0] = (B != 0) ? A : 0</code>, <code>D[1] = C</code>.</li>
-    <li><strong><code>0x233</code> (zero+C split):</strong> <code>D[0] = 0</code>, <code>D[1] = C</code>.</li>
-    <li><strong><code>0x204</code>, <code>0x21e</code>, <code>0x21f</code>, <code>0x22c</code>:</strong> accumulator passthroughs (<code>C → D</code>, ignoring <code>A</code>/<code>B</code>), while <code>0x21d</code> traps illegal.</li>
-  </ul>
-  <p>
-    Even more treacherous is the opposite direction — instructions that <strong><code>nvdisasm -b SM120</code> decodes with zero errors yet crash live silicon</strong>. Our SM120 ISA closure (<a href="https://github.com/kacper-daftcode/cubit"><code>cubit</code></a>) proved that <strong><code>LDCU.256</code> (<code>0xdac</code>)</strong> decodes cleanly in NVIDIA's own disassembler (<code>13.1.80</code>), yet empirically traps with <strong><code>CUDA_ERROR_ILLEGAL_INSTRUCTION (715) / Xid 13</code></strong> on <code>GB202GL</code> hardware — live SM120 kernels must use <code>LDCU.128</code> (<code>0x77ac</code>).
-  </p>
-
-  <h2><span class="idx">03</span> Hardware Bugs &amp; Scheduling Cliffs That Break Real Kernels</h2>
-
-  <h3>3.1 The <code>ISETP.GE</code> (<code>0x6270</code>) + <code>QMMA</code> Second-Iteration Crash</h3>
-  <p>
-    While building persistent FlashAttention kernels on RTX 5090, we hit a reproducible SM120 hardware fault: a top-tested loop using <strong><code>ISETP.GE</code> (<code>0x6270</code>)</strong> as its exit test beside a <code>QMMA.16816</code> body completes iteration 0 cleanly and crashes with <code>ILLEGAL_INSTRUCTION</code> on iteration 1 re-entry — even with <code>S13</code> stalls, zero <code>BSSY</code>, and byte-identical QMMA encodings.
-  </p>
-  <p>
-    <code>ISETP.LT</code> (<code>0x1270</code>), <code>ISETP.EQ</code> (<code>0x2270</code>), and <code>ISETP.NE</code> (<code>0x5270</code>) never trigger the fault. Because LLVM canonicalizes standard <code>for (i = 0; i &lt; N; i++)</code> loops into top-tested <code>icmp sge</code>, rewriting the loop to a bottom-tested <code>do { ... } while (i &lt; limit)</code> (<code>ISETP.LT</code>) eliminates the trap completely.
-  </p>
-
-  <h3>3.2 The 4-Block/SM Barrier Drain Cliff &amp; 6-Scoreboard Collision</h3>
-  <p>
-    SM120 has exactly <strong>6 per-warp write scoreboards (<code>wbar 0–5</code>)</strong>. Two rules will silently corrupt high-occupancy hand-assembled cubins if ignored:
-  </p>
-  <ul>
-    <li><strong><code>UIADD3</code> barrier drain needs <code>stall ≥ 12</code> above 4 blocks/SM:</strong> Launching <code>&gt;680</code> blocks on RTX 5090 (170 SMs) with <code>stall = 1..11</code> on a pre-branch <code>UIADD3</code> barrier drain triggers <code>CUDA_ERROR_ILLEGAL_ADDRESS (700)</code>; <code>stall = 12..15</code> passes 100% at 24 blocks/SM (<code>G=4080</code>).</li>
-    <li><strong>6-scoreboard recycling overwrites tracking:</strong> Putting 7+ concurrent <code>LDG</code>/<code>LDC</code> groups in flight recycles a <code>wbar</code> slot; waiting on it only guarantees the <em>newest</em> load, leaving the earlier load reading zeros. And on SM120, warp-cooperative <code>QMMA</code>/<code>HMMA</code> instructions must never carry wait masks directly — drain on the preceding instruction instead.</li>
-  </ul>
-
-  <h3>3.3 Master Table: Silicon-Verified SM120 (573 Cells) &amp; B300 (633 Cells) Hazard Laws</h3>
-  <p>
-    Every entry below was isolated by mutating one single control field in a working cubin on RTX PRO 6000 (<code>sm_120</code>) or HGX B300 (<code>sm_103a</code>) and verified inside <a href="https://github.com/kacper-daftcode/cubit"><code>cubit</code></a>:
+    Cross-referencing our measured <a href="https://github.com/kacper-daftcode/blackwell-isa"><code>sm120.json</code> / <code>sm103a.json</code></a> tables, our 6-template RTX 5090 brute-force sweep (<strong>369 unique passing 12-bit opcodes</strong>, of which <strong>132 are still unlisted</strong> in public <code>sm120.json</code>!), and NVIDIA's internal scheduling tables (<strong>235 unique mnemonics, 101 absent from public ISA tables</strong>) yields a remarkable zoo of exotic Blackwell hardware instructions:
   </p>
 
   <table>
     <thead>
       <tr>
-        <th>Hardware Hazard</th>
-        <th class="num">Silicon Floor</th>
-        <th>Empirical Failure Mode</th>
+        <th>Instruction / Family</th>
+        <th class="num">12-bit Op / Arch</th>
+        <th>What It Actually Is</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl">
+        <td><strong><code>QADD4</code> / <code>QMUL4</code></strong> (<code>.E4M3x4.E2M1x4</code>)</td>
+        <td class="num"><code>0x27d</code> / <code>0x27c</code> (B300)</td>
+        <td>4-wide mixed FP8×FP4 vector add &amp; multiply with <code>.SATFINITE</code> in one instruction (<code>QFMA4</code> also appears in sched tables).</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>CREDUX</code></strong> (<code>F32.{MAX,MAXABS,MIN}</code>)</td>
+        <td class="num"><code>0x2cc</code> (B300)</td>
+        <td>Hardware cross-warp / cluster reduction directly into a uniform register (<code>UR</code>), replacing SMEM tree reductions.</td>
+      </tr>
+      <tr>
+        <td><strong><code>FHADD</code></strong> (mixed half + F32)</td>
+        <td class="num"><code>0x221</code> (both)</td>
+        <td>Adds selected F16/BF16 half (<code>H0</code>/<code>H1</code>) to full FP32; verified bit-exact across 5,984 outputs on both B300 &amp; B200.</td>
+      </tr>
+      <tr>
+        <td><strong><code>VHMNMX</code> / <code>VIMNMX3</code></strong></td>
+        <td class="num"><code>0x247</code> / <code>0x20f</code> (B300)</td>
+        <td>3-operand vector FP16/BF16 &amp; integer min/max with optional fused <code>.RELU</code>.</td>
+      </tr>
+      <tr>
+        <td><strong><code>B2R</code></strong> / <strong><code>QSPC</code></strong> / <strong><code>RPCMOV</code></strong></td>
+        <td class="num"><code>0x31c</code> / <code>0x3aa</code> / <code>0x352-3</code></td>
+        <td>Barrier-to-register read (<code>B2R.RESULT</code>), pointer address-space query (<code>QSPC</code>), and return-PC move (<code>RPCMOV</code>).</td>
+      </tr>
+      <tr>
+        <td><strong><code>UGETNEXTWORKID</code></strong> / <strong><code>ACQBULK</code></strong> / <strong><code>PREEXIT</code></strong></td>
+        <td class="num"><code>0x3ca</code> / <code>0x82e</code> / <code>0x82d</code></td>
+        <td>Hardware persistent-CTA work stealing (<code>BROADCAST</code>/<code>SELFCAST</code>), bulk resource acquire, and warp early-exit hint.</td>
+      </tr>
+      <tr>
+        <td><strong>Unlisted <code>0x200</code> mutators</strong> (<code>0x216</code>, <code>0x21a</code>, <code>0x233</code>, <code>0x203</code>, <code>0x34e</code>, <code>0x3c0</code>, <code>0x443</code>…)</td>
+        <td class="num">132 live ops (5090)</td>
+        <td><code>0x216</code>: <code>D[0]=(B==0)?A:0, D[1]=C</code>; <code>0x21a</code>: exact inverse (<code>B!=0</code>); <code>0x233</code>: <code>D[0]=0, D[1]=C</code>; <code>0x204/21e/21f/22c</code>: passthroughs.</td>
+      </tr>
+      <tr>
+        <td><strong><code>TTUOPEN</code> / <code>TTULD</code> / <code>TTUST</code> / <code>TTUGO</code> / <code>TTUCLOSE</code> / <code>TTUMACROFUSE</code></strong></td>
+        <td class="num">sched-table only</td>
+        <td>Raw SASS interface to the hardware Ray-Tracing <strong>Tree Traversal Unit (BVH accelerator)</strong>.</td>
+      </tr>
+      <tr>
+        <td><strong><code>SPARSIFY</code></strong> / <strong><code>SPMETADATA</code></strong> / <strong><code>DECOMPRESS</code></strong> / <strong><code>FSWZADD</code></strong></td>
+        <td class="num">sched-table only</td>
+        <td>Hardware 2:4 pruning + metadata generation, decompression, and fused swizzle-add entries in NVIDIA's scheduling tables.</td>
+      </tr>
+      <tr>
+        <td><strong><code>UDLC{HMMA,IMMA,QMMA,CP,BAR}</code></strong> &amp; <strong><code>UDPC{BLKCP,TMALDG,RM}</code></strong></td>
+        <td class="num">sched-table only</td>
+        <td>Uniform datapath-local / device-producer-consumer copy &amp; tensor instructions alongside <code>NANOTRAP</code>, <code>BPT.PAUSE</code>, <code>UREGPRERELEASE</code>, <code>UTRACEEVENT</code>.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2><span class="idx">04</span> Silent Silicon Quirks &amp; Traps That <code>nvdisasm</code> Hides</h2>
+  <p>
+    Knowing hidden opcodes is fun; surviving the undocumented side effects of <em>documented</em> opcodes is what keeps production kernels from crashing silently at 3 AM. Five empirical traps we had to diagnose on live silicon:
+  </p>
+
+  <h3>4.1 B300 <code>CS2R R2, SRZ</code> Silently Zeroes <code>R3</code> Too</h3>
+  <p>
+    While patching FlashAttention-4 forward on HGX B300 (<code>sm_103a</code>), replacing <code>CS2R R2, SRZ</code> with a 32-bit <code>MOV R2, 0</code> caused an inexplicable <code>CUDA_EXCEPTION_5: Warp Out of range Address</code> on a downstream <code>UTCHMMA tmem[UR19]</code> — completely invisible to <code>compute-sanitizer memcheck</code>. Stepping over the instruction in <code>cuda-gdb</code> with a poisoned register proved the hidden 64-bit hardware semantic:
+  </p>
+
+<pre class="ascii-diagram">cuda-gdb hardware breakpoint at 0x1300 on B300 SXM6 (sm_103a):
+  (cuda-gdb) set $R3 = 0xdeadbeef
+  (cuda-gdb) stepi                 <span class="cm">// executes: CS2R R2, SRZ  (text names ONLY R2!)</span>
+  $R2 = 0x00000000
+  <span class="rd">$R3 = 0x00000000</span>                 <span class="cm">// HW silently wrote the 64-bit pair R2:R3!</span>
+  /*1350*/ R2UR UR19, R3           <span class="cm">// consumer depended on R3 == 0 -> TMEM addr!</span></pre>
+
+  <h3>4.2 SM120 <code>HMMA</code> BF16 <code>a1 ↔ a2</code> Swap, Live B-Bytes &amp; FP4 Shift</h3>
+  <ul>
+    <li><strong><code>HMMA.16816.F32.BF16</code> swaps <code>a1</code> and <code>a2</code> vs SM80/SM90:</strong> On SM120, <code>a1</code> holds rows <code>8–15, k-low</code> and <code>a2</code> holds rows <code>0–7, k-high</code> (the exact opposite of Hopper/Ampere PTX docs). Discovered when sparse FlashAttention PV GEMMs zeroed out rows 8–15 on RTX 5090.</li>
+    <li><strong><code>QMMA.16832</code> B-fragment only reads 32 of 256 bytes:</strong> Lanes <code>0–3</code> hold all <code>K=0..31</code> bytes (<code>lane*8 + byte</code>); lanes <code>4–31</code> (224 bytes) are completely ignored by hardware.</li>
+    <li><strong>FP4 (<code>E2M1</code>) lives in bits <code>[5:2]</code>, not <code>[3:0]</code>:</strong> After <code>ld.matrix.b4x16_p64</code>, nibbles must be shifted left by 2 (<code>0b0000ABCD → 0b00ABCD00</code>) — because plain QMMA implements FP4 via <code>E2M3</code> (format <code>0x28</code>) + exponent scaling (shape <code>0xEC</code>).</li>
+  </ul>
+
+  <h3>4.3 <code>LDCU.256</code> Trap, <code>ISETP.GE + QMMA</code> Bug &amp; Master Hazard Table</h3>
+  <ul>
+    <li><strong><code>LDCU.256</code> (<code>0xdac</code>) traps <code>Xid 13</code>:</strong> Decodes with zero errors in <code>nvdisasm 13.1.80 -b SM120</code>, yet faults with <code>CUDA_ERROR_ILLEGAL_INSTRUCTION (715)</code> on <code>GB202GL</code> — always emit <code>LDCU.128</code> (<code>0x77ac</code>) on live SM120.</li>
+    <li><strong><code>ISETP.GE</code> (<code>0x6270</code>) + <code>QMMA</code> 2nd-iteration crash:</strong> A top-tested loop using signed <code>ISETP.GE</code> beside <code>QMMA.16816</code> finishes iteration 0 and traps <code>ILLEGAL_INSTRUCTION</code> on iteration 1 re-entry (even at <code>S13</code> with zero <code>BSSY</code>). Switching to a bottom-tested <code>ISETP.LT</code> (<code>0x1270</code>) fixes it completely.</li>
+    <li><strong>4-block/SM <code>UIADD3</code> barrier drain cliff:</strong> Above 4 blocks/SM on RTX 5090 (<code>G &gt; 680</code>), a pre-branch <code>UIADD3</code> barrier drain with <code>stall = 1..11</code> faults with <code>CUDA 700</code>; <code>stall = 12..15</code> passes 100% at 24 blocks/SM. And recycling SM120's 6 write scoreboards (<code>wbar 0–5</code>) with 7+ concurrent loads silently drops completion tracking of the oldest load.</li>
+  </ul>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Silicon Hazard (573 SM120 + 633 B300 cells)</th>
+        <th class="num">Measured Floor</th>
+        <th>Failure Mode When Violated</th>
       </tr>
     </thead>
     <tbody>
       <tr class="hl">
         <td><strong><code>UBLKCP.S.G</code> (TMA bulk load)</strong></td>
         <td class="num"><code>S12</code> (no Y)</td>
-        <td>Issue law, not latency: <code>S01/S02/S04/S08</code> fail with <code>CUDA_ERROR_LAUNCH_FAILED</code>; <code>S12</code> clean.</td>
+        <td>Hardware issue law: <code>S01/S02/S04/S08</code> → <code>CUDA_ERROR_LAUNCH_FAILED</code>; <code>S12</code> clean.</td>
       </tr>
       <tr>
         <td><strong><code>QMMA</code> operand WAR hold</strong></td>
         <td class="num"><code>8 cy</code></td>
-        <td>Overwriting A/B or accum regs 2–4 cy after <code>QMMA</code> corrupts bits <em>even behind a waited read barrier</em>.</td>
+        <td>Fixed-latency overwrite 2–4 cy after <code>QMMA</code> corrupts bits even behind a waited read barrier.</td>
       </tr>
       <tr>
         <td><strong><code>F2F.BF16.F32</code> conversion</strong></td>
         <td class="num">Scoreboard</td>
-        <td>Hidden variable-latency op: reading without a write barrier returns wrong bits at every stall up to <code>S15</code>.</td>
+        <td>Hidden variable-latency op: reading without write barrier gives wrong bits even at <code>S15</code>.</td>
       </tr>
       <tr class="hl2">
         <td><strong><code>@P</code> guard &amp; <code>LDGSTS</code> trailing <code>P2</code></strong></td>
         <td class="num"><code>S13</code> (no Y)</td>
-        <td>Razor-sharp <code>12 → 13</code> cliff (99.2–100% wrong at <code>S12</code>; 6,377/6,377 B300 <code>ptxas</code> pairs emit <code>S13</code>).</td>
+        <td>Razor-sharp <code>12 → 13</code> cliff (99.2–100% wrong at <code>S12</code>; 6,377/6,377 B300 <code>ptxas</code> pairs use <code>S13</code>).</td>
       </tr>
       <tr>
         <td><strong>B300 <code>STS</code> vs <code>STS.128</code> address</strong></td>
         <td class="num"><code>2</code> vs <code>5/3/0</code></td>
-        <td>Lowering <code>LEA/IADD3/IMAD → STS.128</code> below <code>5</code> faults with <code>0xe30 MISALIGNED_ADDRESS</code> on B300.</td>
+        <td>Lowering <code>LEA/IADD3/IMAD → STS.128</code> below <code>5</code> triggers <code>0xe30 MISALIGNED_ADDRESS</code> on B300.</td>
       </tr>
       <tr>
         <td><strong>B300 <code>ALU ↔ IMAD</code> crossing</strong></td>
         <td class="num"><code>S05</code> (+1 cy)</td>
-        <td>Same-domain passes at <code>S04</code>; crossing <code>ALU ↔ IMAD</code> fails 655,360/655,360 threads at <code>S04</code>.</td>
-      </tr>
-      <tr>
-        <td><strong><code>USETMAXREG.TRY_ALLOC</code> &amp; <code>SYNCS.PHASECHK</code></strong></td>
-        <td class="num">Barrier + <code>S02</code></td>
-        <td>Without write barrier: <code>TRY_ALLOC</code> hangs at all stalls; <code>PHASECHK</code> fails 327,680/327,680 threads at <code>S15</code>.</td>
+        <td>Same-domain clean at <code>S04</code>; crossing <code>ALU ↔ IMAD</code> fails 655,360/655,360 threads at <code>S04</code>.</td>
       </tr>
       <tr>
         <td><strong>Multi-register grid alignment</strong></td>
         <td class="num">64b %2 · 128b %4</td>
-        <td>Odd <code>IMAD.WIDE</code> pair or off-grid <code>LDG/STG/IADD.64</code> traps <code>CUDA 715</code> (23/23 probe kernels).</td>
+        <td>Odd <code>IMAD.WIDE</code> pair or off-grid <code>LDG/STG/IADD.64</code> traps <code>CUDA 715</code> (23/23 probes).</td>
       </tr>
     </tbody>
   </table>
 
-  <h2><span class="idx">04</span> Production Payoff: <code>L2::evict_first</code> &amp; 769-Op MoE Prefill SASS</h2>
+  <h2><span class="idx">05</span> Production Payoff: <code>L2::evict_first</code> &amp; 769-Op MoE Prefill SASS</h2>
   <p>
-    None of this stays academic. Putting these exact silicon rules to work in <a href="https://github.com/kacper-daftcode/vLLM-Moet"><code>vLLM-Moet</code></a> for <strong>GLM-5.3 753B EXL3</strong> produced two bare-metal SM120 cubin families generated directly through <code>cubit</code>:
+    Putting these exact hardware laws into <a href="https://github.com/kacper-daftcode/vLLM-Moet"><code>vLLM-Moet</code></a> for <strong>GLM-5.3 753B EXL3</strong> produced two bare-metal SM120 cubin families assembled directly with <a href="https://github.com/kacper-daftcode/cubit"><code>cubit</code></a>:
   </p>
   <ul>
-    <li><strong><code>x4c-ws8-v3</code> (prefill):</strong> Replaces an <strong>11,219-instruction</strong> baseline with a <strong>769–808 instruction</strong> warp-specialized CTA (8 MMA warps @ 32×32 tiles + <code>Y=1</code> on <code>HMMA</code>, 8 DECODE warps, <code>LDG.E.EF</code> on <code>dk</code> weights cutting <code>dk3/dk4</code> by −8.2%/−8.5%, plus deterministic token-major <code>x4c_out</code> hitting <strong>1.56 TB/s = 92% GDDR7 peak</strong>). Result on 8× RTX PRO 6000: <strong>6,023 tok/s</strong> cold 131K prefill (<strong>+25.5%</strong> vs prior EXL3, <strong>+11%..+22%</strong> faster than NVFP4).</li>
-    <li><strong><code>m8_l2ef</code> (decode):</strong> Synthesizes SM120's L2 cache-policy descriptor <strong><code>UR6:UR7 = 0x12f00000</code> (<code>L2::evict_first</code>)</strong> directly onto streaming weight <code>LDGSTS.E.64</code> loads (<code>24× uk</code>, <code>4× dk</code>) inside <code>.regcount 64</code> cubins while keeping activation loads cached on <code>UR4</code>. Result: <strong>−53% to −56% KV L2 eviction</strong> and <strong>−6.1% to −8.0% E2E decode latency</strong> at <code>C=8..32</code> with exact parity (<code>mean|Δlp| = 0.0000</code>, <code>top-1 = 1.000</code>).</li>
+    <li><strong><code>x4c-ws8-v3</code> (prefill):</strong> Replaces an <strong>11,219-instruction</strong> baseline with a <strong>769–808 instruction</strong> warp-specialized CTA (8 MMA warps @ 32×32 tiles + <code>Y=1</code> on <code>HMMA</code>, 8 DECODE warps, <code>LDG.E.EF</code> on <code>dk</code> weights cutting <code>dk3/dk4</code> by −8.2%/−8.5%, deterministic token-major <code>x4c_out</code> hitting <strong>1.56 TB/s = 92% GDDR7 peak</strong>) → <strong>6,023 tok/s</strong> cold 131K prefill on 8× PRO 6000 (<strong>+25.5%</strong> vs prior EXL3, <strong>+11%..+22%</strong> faster than NVFP4).</li>
+    <li><strong><code>m8_l2ef</code> (decode):</strong> Synthesizes SM120's L2 cache-policy descriptor <strong><code>UR6:UR7 = 0x12f00000</code> (<code>L2::evict_first</code>)</strong> directly onto streaming weight <code>LDGSTS.E.64</code> loads (<code>24× uk</code>, <code>4× dk</code>) inside <code>.regcount 64</code> cubins while keeping activations hot on <code>UR4</code> → <strong>−53% to −56% KV L2 eviction</strong> and <strong>−6.1% to −8.0% E2E decode step latency</strong> at <code>C=8..32</code> with exact parity (<code>mean|Δlp| = 0.0000</code>, <code>top-1 = 1.000</code>).</li>
   </ul>
 
 <pre><span class="cm">// cubit SM120 SASS: synthesizing L2::evict_first (0x12f00000) for 1-shot MoE weights</span>
 [B------:R-:W-:Y:S01] <span class="kw">UMOV</span>          <span class="hi">UR6</span>, 0x12f00000 ;               <span class="cm">// L2::evict_first policy descriptor</span>
 [B------:R-:W-:Y:S01] <span class="kw">UMOV</span>          <span class="hi">UR7</span>, URZ ;                      <span class="cm">// even-aligned pair UR6:UR7</span>
-[B------:R-:W0:Y:S02] <span class="kw">LDGSTS.E.64</span>   [R_smem], desc[<span class="hi">UR6</span>][R_wt.64] ;  <span class="cm">// stream 151-201 MB weights -> evict first</span>
-[B------:R-:W1:Y:S02] <span class="kw">LDGSTS.E.128</span>  [R_act_s], desc[UR4][R_act.64] ;<span class="cm">// keep shared 64 KB activations + KV hot</span></pre>
+[B------:R-:W0:Y:S02] <span class="kw">LDGSTS.E.64</span>   [R_smem], desc[<span class="hi">UR6</span>][R_wt.64] ;  <span class="cm">// 151-201 MB weights -> evict first</span>
+[B------:R-:W1:Y:S02] <span class="kw">LDGSTS.E.128</span>  [R_act_s], desc[UR4][R_act.64] ;<span class="cm">// keep shared activations + KV hot</span></pre>
 
   <figure>
     <img src="../assets/figs/fig8_glm53_exl3_sass.png" alt="GLM-5.3 753B ws8-v3 Prefill and m8_l2ef Decode">
-    <figcaption><strong>Figure 1 — Production Silicon Impact (8× RTX PRO 6000, GLM-5.3 753B):</strong> (A) <code>ws8-v3</code> warp-specialized SASS + deterministic gather beats NVFP4 across 131K–500K cold prefill. (B) <code>m8_l2ef</code> trims E2E decode step latency by 6–8% by stopping weight streaming from thrashing L2 KV cache.</figcaption>
+    <figcaption><strong>Figure 1 — Production Silicon Impact (8× RTX PRO 6000, GLM-5.3 753B):</strong> (A) <code>ws8-v3</code> warp-specialized SASS + deterministic gather beats NVFP4 across 131K–500K cold prefill. (B) <code>m8_l2ef</code> trims E2E decode step latency by 6–8% by stopping one-shot weights from thrashing KV cache in L2.</figcaption>
   </figure>
 
   <div class="post-nav">
-    <a href="sm120-alu-subunits.html">← #005 sm120 alu map</a>
+    <a href="sm120-alu-subunits.html">← #005 sm120 execution overlap</a>
     <a href="25gh-rtx5090-open-sass.html">#003 25.36 gh/s rtx 5090 →</a>
   </div>
 </article>
