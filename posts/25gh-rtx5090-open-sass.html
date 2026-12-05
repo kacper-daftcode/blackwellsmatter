@@ -3,41 +3,42 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>#001 Hitting 25.36 GH/s on RTX 5090 — blackwellsmatter.com</title>
+<title>#003 Hitting 25.36 GH/s on RTX 5090 — blackwellsmatter.com</title>
 <link rel="stylesheet" href="../assets/style.css">
 </head>
 <body>
 
 <header class="nav">
   <div class="nav-inner">
-    <a class="brand" href="../index.html"><span class="brand-bracket">[</span>BlackwellsMatter<span class="brand-bracket">]</span></a>
-    <nav class="nav-links">
-      <a href="../index.html#dispatches" class="active">dispatches</a>
-      <a href="../index.html#stack">stack</a>
-      <a href="../index.html#laws">silicon laws</a>
-      <a href="../card.html">x-card</a>
-    </nav>
-    <div class="measured-pill"><span class="dot-live"></span>MEASURED</div>
+    <a class="brand" href="../index.html">blackwellsmatter<span>.com</span></a>
+    <div class="nav-right">
+      <nav class="nav-links">
+        <a href="../index.html#posts" class="active">notes</a>
+        <a href="../index.html#tools">tools</a>
+        <a href="../card.html">cards</a>
+      </nav>
+      <div class="measured-pill"><span class="dot-live"></span>MEASURED</div>
+    </div>
   </div>
 </header>
 
 <article class="article">
-  <div class="article-crumb"><a href="../index.html">← blackwellsmatter.com</a> / dispatches / #001 · 2026-12-05</div>
+  <div class="article-crumb"><a href="../index.html">← blackwellsmatter.com</a> / #003 · 2026-12-05</div>
 
-  <div class="hero-card" style="margin: 0 0 28px; padding: 24px 28px 20px;">
-    <div class="hero-card-top">
-      <div class="hero-brand">DISPATCH #001 · SM120 BARE-METAL SASS</div>
-      <div class="measured-pill"><span class="dot-live"></span>5/5 GATES PASSED</div>
+  <header class="article-head">
+    <div class="article-kicker">
+      <span>note #003 · sm120 bare-metal sass</span>
+      <span>rtx 5090 600w · rtx pro 6000 · 5/5 gates</span>
     </div>
-    <h1 class="hero-title" style="font-size:28px; margin-top:8px;">Hitting 25.36 GH/s on RTX 5090: Beating Closed-Source Blackwell Assembly by 20%+ with an Open-Source SASS Stack</h1>
-    <p class="hero-sub">secp256k1 Pollard's Kangaroo · cubit + blackwell-isa · zero nvcc/ptxas · 0 OPEX errors · +26.74% iso-clock on RTX PRO 6000</p>
+    <h1 class="article-title">Hitting 25.36 GH/s on RTX 5090: Beating Closed-Source Blackwell Assembly by 20%+ with an Open-Source SASS Stack</h1>
+    <p class="article-sub">secp256k1 Pollard's Kangaroo · cubit + blackwell-isa · zero nvcc/ptxas · 0 OPEX errors · +26.74% iso-clock on RTX PRO 6000</p>
     <div class="telemetry-grid">
       <div><div class="t-val em">25.36</div><div class="t-lbl">GH/S BOOST PEAK</div><div class="t-sub">26.23 A-only · +21.1% vs RC</div></div>
       <div><div class="t-val">23.48</div><div class="t-lbl">GH/S STEADY 600W</div><div class="t-sub">23.13–23.37 live -dp 14 (+21.8%)</div></div>
       <div><div class="t-val">+26.7%</div><div class="t-lbl">PRO 6000 ISO</div><div class="t-sub">16.51 vs 13.03 @ 1582 MHz</div></div>
       <div><div class="t-val">0 OPEX</div><div class="t-lbl">NVDISASM AUDIT</div><div class="t-sub">vs 171 in RC · 60B+ EC exact</div></div>
     </div>
-  </div>
+  </header>
 
   <h2><span class="idx">01</span> Why Open-Source SASS Beat Proprietary Assembly</h2>
   <p>
@@ -221,23 +222,20 @@ git clone https://github.com/kacper-daftcode/cubit.git &amp;&amp; cd cubit &amp;
 <span class="cm"># Browse the SM120 / SM103a / SM100a / SM121a ISA tables:</span>
 <span class="cm"># https://kacper-daftcode.github.io/blackwell-isa/</span></pre>
 
-  <div class="hero-foot" style="border-top:1px solid var(--border); padding-top:18px; margin-top:26px;">
-    <a class="btn" href="../index.html">← All Dispatches</a>
-    <div class="hero-actions">
-      <a class="btn" href="../card.html?card=0">View 16:9 X-Card</a>
-      <a class="btn primary" href="rtx-p2p-gsp-unlock.html">Next: #002 rtx-p2p →</a>
-    </div>
+  <div class="post-nav">
+    <a href="gb202-undocumented-silicon.html">← #004 undocumented gb202</a>
+    <a href="rtx-p2p-gsp-unlock.html">#002 112.5 gb/s rtx-p2p →</a>
   </div>
 </article>
 
 <footer class="footer">
   <div class="footer-inner">
-    <div><strong>blackwellsmatter.com</strong> · Dispatch #001 · 2026-12-05</div>
+    <div>blackwellsmatter.com · #003 · 2026-12-05</div>
     <div class="footer-links">
+      <a href="../index.html">notes</a>
+      <a href="../card.html?card=0">x-card</a>
       <a href="https://github.com/kacper-daftcode/cubit">cubit</a>
       <a href="https://github.com/kacper-daftcode/blackwell-isa">blackwell-isa</a>
-      <a href="https://github.com/kacper-daftcode/rtx-p2p">rtx-p2p</a>
-      <a href="https://github.com/kacper-daftcode/mercury">mercury</a>
     </div>
   </div>
 </footer>

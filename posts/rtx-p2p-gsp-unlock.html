@@ -10,46 +10,56 @@
 
 <header class="nav">
   <div class="nav-inner">
-    <a class="brand" href="../index.html"><span class="brand-bracket">[</span>BlackwellsMatter<span class="brand-bracket">]</span></a>
-    <nav class="nav-links">
-      <a href="../index.html#dispatches" class="active">dispatches</a>
-      <a href="../index.html#stack">stack</a>
-      <a href="../index.html#laws">silicon laws</a>
-      <a href="../card.html">x-card</a>
-    </nav>
-    <div class="measured-pill"><span class="dot-live"></span>MEASURED</div>
+    <a class="brand" href="../index.html">blackwellsmatter<span>.com</span></a>
+    <div class="nav-right">
+      <nav class="nav-links">
+        <a href="../index.html#posts" class="active">notes</a>
+        <a href="../index.html#tools">tools</a>
+        <a href="../card.html">cards</a>
+      </nav>
+      <div class="measured-pill"><span class="dot-live"></span>MEASURED</div>
+    </div>
   </div>
 </header>
 
 <article class="article">
-  <div class="article-crumb"><a href="../index.html">← blackwellsmatter.com</a> / dispatches / #002 · 2026-12-05</div>
+  <div class="article-crumb"><a href="../index.html">← blackwellsmatter.com</a> / #002 · 2026-12-05</div>
 
-  <div class="hero-card" style="margin: 0 0 28px; padding: 24px 28px 20px;">
-    <div class="hero-card-top">
-      <div class="hero-brand">DISPATCH #002 · GSP FIRMWARE &amp; PCIE DMA</div>
-      <div class="measured-pill"><span class="dot-live"></span>ZERO DRIVER PATCHES</div>
+  <header class="article-head">
+    <div class="article-kicker">
+      <span>note #002 · gsp firmware &amp; pcie dma</span>
+      <span>stock drivers 575–610.x · zero kernel patches</span>
     </div>
-    <h1 class="hero-title" style="font-size:28px; margin-top:8px;">112.5 GB/s PCIe P2P on Consumer RTX 5090 via One GSP Registry Key</h1>
-    <p class="hero-sub">rtx-p2p · stock NVIDIA drivers 575–610.x · RMDisableFeatureDisablement=1 · 595.x 5-key force profile · RTX 5090 / 5080 / 5060 Ti</p>
+    <h1 class="article-title">112.5 GB/s PCIe P2P on Consumer RTX 5090 via One GSP Registry Key</h1>
+    <p class="article-sub">rtx-p2p · RMDisableFeatureDisablement=1 · 595.x 5-key force profile · ReBAR-off safe · RTX 5090 / 5080 / 5060 Ti</p>
     <div class="telemetry-grid">
       <div><div class="t-val em">112.5</div><div class="t-lbl">GB/S D2D INTRA-NUMA</div><div class="t-sub">112.4 GB/s cross-NUMA · 8× 5090</div></div>
       <div><div class="t-val">0</div><div class="t-lbl">KERNEL PATCHES</div><div class="t-sub">single /etc/modprobe.d drop-in</div></div>
       <div><div class="t-val">9</div><div class="t-lbl">EBREAK GUARDS</div><div class="t-sub">bypassed cleanly inside GSP</div></div>
       <div><div class="t-val">256 MiB</div><div class="t-lbl">REBAR-OFF SAFE</div><div class="t-sub">works even with ReBAR disabled</div></div>
     </div>
-  </div>
+  </header>
 
   <h2><span class="idx">01</span> The Artificial PCIe P2P Lockout on GeForce Blackwell</h2>
   <p>
     Consumer GeForce RTX 50-series GPUs share the exact same PCIe Gen5 DMA hardware as RTX PRO Blackwell cards, yet stock NVIDIA drivers disable direct GPU-to-GPU PCIe peer-to-peer transfers — forcing multi-GPU LLM inference (TP=2/4/8) and collective all-reduce traffic through host RAM staging. Previously, unlocking PCIe P2P meant compiling and maintaining out-of-tree kernel driver forks on every driver upgrade.
   </p>
   <p>
-    Reverse engineering Blackwell's RISC-V GSP firmware (<code>gsp_elf_9.bin</code>) revealed that the consumer P2P restriction isn't a missing hardware wire — it is enforced by a software feature-disablement gate guarded by nine <code>ebreak</code> checks, controlled by a single undocumented GSP registry key: <strong><code>RMDisableFeatureDisablement=1</code></strong>.
+    Reverse engineering Blackwell's RISC-V GSP firmware revealed that the consumer P2P restriction is enforced by a software feature-disablement gate guarded by nine <code>ebreak</code> checks, controlled by a single undocumented GSP registry key: <strong><code>RMDisableFeatureDisablement=1</code></strong>.
   </p>
 
-  <h2><span class="idx">02</span> Driver Evolution: Minimal (575/580) vs. Force Profile (595.x+) vs. Static BAR1</h2>
+<pre class="ascii-diagram">Stock consumer driver:
+  GPU 0 ──► Host RAM (bounce) ──► GPU 1     [GSP feature-gate blocks direct BAR1 P2P]
+
+With /etc/modprobe.d/nvidia-p2p.conf (RMDisableFeatureDisablement=1; ...):
+  ┌───────────┐   PCIe Gen5 direct DMA (112.5 GB/s)   ┌───────────┐
+  │ RTX 5090  ├──────────────────────────────────────►│ RTX 5090  │
+  │  (GPU 0)  │◄──────────────────────────────────────┤  (GPU 1)  │
+  └───────────┘     0 kernel patches · stock driver   └───────────┘</pre>
+
+  <h2><span class="idx">02</span> Driver Profiles: Minimal (575/580) vs. Force (595.x+) vs. Static BAR1</h2>
   <p>
-    Community silicon reports on <a href="https://github.com/kacper-daftcode/rtx-p2p"><code>kacper-daftcode/rtx-p2p</code></a> uncovered three clean profiles covering every Blackwell GeForce SKU and driver branch from <code>575.x</code> through <code>610.x</code>:
+    Community silicon reports on <a href="https://github.com/kacper-daftcode/rtx-p2p"><code>kacper-daftcode/rtx-p2p</code></a> established three clean profiles covering consumer Blackwell SKUs across drivers <code>575.x</code> through <code>610.x</code>:
   </p>
 
   <table>
@@ -62,24 +72,24 @@
     </thead>
     <tbody>
       <tr>
-        <td><strong><code>minimal</code></strong> (default)</td>
+        <td><strong><code>minimal</code></strong></td>
         <td><code>RMDisableFeatureDisablement=1; RMEnablePcieP2P=1</code></td>
         <td>RTX 5090 on <code>575.x / 580.x / 590.x</code> with direct PCIe switch / PHB topology.</td>
       </tr>
       <tr class="hl">
         <td><strong><code>force</code> (<code>--595</code>)</strong></td>
         <td><code>RMDisableFeatureDisablement=1; RMEnablePcieP2P=1; RMForceP2PType=1; RMPcieP2PType=1; ForceP2P=0x11</code></td>
-        <td><strong>Driver <code>595.x+</code></strong>, <code>CNS</code> chipsets, dual-socket <code>NODE/SYS</code>, or UEFI ReBAR-off hosts. Verified on 8× RTX 5090 (<code>595.99.02</code>) at <strong>112.5 / 112.4 GB/s</strong> D2D even with 256 MiB BAR1!</td>
+        <td><strong>Driver <code>595.x+</code></strong>, <code>CNS</code> chipsets, dual-socket <code>NODE/SYS</code>, or UEFI ReBAR-off hosts. Verified on 8× RTX 5090 (<code>595.99.02</code>) at <strong>112.5 / 112.4 GB/s</strong> D2D even with 256 MiB BAR1.</td>
       </tr>
       <tr class="hl2">
-        <td><strong><code>rtx5060</code> (<code>--static-bar1</code>)</strong></td>
+        <td><strong><code>rtx5060</code></strong></td>
         <td><code>force</code> keys + <code>RMForceStaticBar1=1</code></td>
         <td>Dual RTX 5060 Ti (<code>GB206</code>, verified on <code>610.43.03</code>) and dual RTX 5080 (<code>GB203</code>, headless at boot).</td>
       </tr>
     </tbody>
   </table>
 
-  <h2><span class="idx">03</span> One-Command Reversible Setup &amp; Verification</h2>
+  <h2><span class="idx">03</span> Reversible Setup &amp; Verification</h2>
 
 <pre><span class="cm"># Clone rtx-p2p and enable the 595.x force profile (backs up existing modprobe.d config)</span>
 git clone https://github.com/kacper-daftcode/rtx-p2p.git &amp;&amp; cd rtx-p2p
@@ -88,29 +98,26 @@ sudo ./scripts/enable-p2p.sh --force             <span class="cm"># apply (or --
 
 <span class="cm"># Verify topology, BAR1, IOMMU/ACS flags, and cudaDeviceCanAccessPeer</span>
 ./scripts/verify-p2p.sh
-python3 scripts/p2p-bandwidth.py --verify        <span class="cm"># measures per-pair P2P vs HOST-STAGED GB/s</span></pre>
+python3 scripts/p2p-bandwidth.py --verify        <span class="cm"># per-pair P2P vs HOST-STAGED GB/s</span></pre>
 
   <div class="callout">
-    <div class="callout-title">NCCL &amp; vLLM Checklist for Multi-GPU Blackwell</div>
-    <p>If <code>nvidia-smi topo -p2p r</code> shows <code>OK</code> on reads/writes but <code>NS</code> on atomics (normal for consumer PCIe P2P), pass <code>--disable-custom-all-reduce</code> in vLLM and set <code>NCCL_P2P_LEVEL=SYS</code> (with <code>iommu=pt</code> and PCIe ACS disabled in BIOS or via <code>setpci</code> for root-complex topologies).</p>
+    <div class="callout-title">NCCL &amp; vLLM Multi-GPU Checklist</div>
+    <p>If <code>nvidia-smi topo -p2p r</code> shows <code>OK</code> on reads/writes and <code>NS</code> on atomics (normal for consumer PCIe P2P), pass <code>--disable-custom-all-reduce</code> in vLLM and set <code>NCCL_P2P_LEVEL=SYS</code> (with <code>iommu=pt</code> and PCIe ACS disabled in BIOS or via <code>setpci</code> for root-complex topologies).</p>
   </div>
 
-  <div class="hero-foot" style="border-top:1px solid var(--border); padding-top:18px; margin-top:26px;">
-    <a class="btn" href="25gh-rtx5090-open-sass.html">← Prev: #001 25.36 GH/s</a>
-    <div class="hero-actions">
-      <a class="btn" href="https://github.com/kacper-daftcode/rtx-p2p">GitHub: rtx-p2p</a>
-      <a class="btn primary" href="mercury-949-ptxas-knobs.html">Next: #003 Mercury →</a>
-    </div>
+  <div class="post-nav">
+    <a href="25gh-rtx5090-open-sass.html">← #003 25.36 gh/s rtx 5090</a>
+    <a href="mercury-949-ptxas-knobs.html">#001 mercury 949 ptxas knobs →</a>
   </div>
 </article>
 
 <footer class="footer">
   <div class="footer-inner">
-    <div><strong>blackwellsmatter.com</strong> · Dispatch #002 · 2026-12-05</div>
+    <div>blackwellsmatter.com · #002 · 2026-12-05</div>
     <div class="footer-links">
-      <a href="../index.html">home</a>
-      <a href="https://github.com/kacper-daftcode/rtx-p2p">rtx-p2p</a>
+      <a href="../index.html">notes</a>
       <a href="../card.html?card=1">x-card</a>
+      <a href="https://github.com/kacper-daftcode/rtx-p2p">rtx-p2p</a>
     </div>
   </div>
 </footer>

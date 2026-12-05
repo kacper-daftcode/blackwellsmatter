@@ -3,58 +3,68 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>#003 Mercury: 949 Hidden ptxas Scheduling Knobs — blackwellsmatter.com</title>
+<title>#001 Mercury: 949 Hidden ptxas Scheduling Knobs — blackwellsmatter.com</title>
 <link rel="stylesheet" href="../assets/style.css">
 </head>
 <body>
 
 <header class="nav">
   <div class="nav-inner">
-    <a class="brand" href="../index.html"><span class="brand-bracket">[</span>BlackwellsMatter<span class="brand-bracket">]</span></a>
-    <nav class="nav-links">
-      <a href="../index.html#dispatches" class="active">dispatches</a>
-      <a href="../index.html#stack">stack</a>
-      <a href="../index.html#laws">silicon laws</a>
-      <a href="../card.html">x-card</a>
-    </nav>
-    <div class="measured-pill"><span class="dot-live"></span>MEASURED</div>
+    <a class="brand" href="../index.html">blackwellsmatter<span>.com</span></a>
+    <div class="nav-right">
+      <nav class="nav-links">
+        <a href="../index.html#posts" class="active">notes</a>
+        <a href="../index.html#tools">tools</a>
+        <a href="../card.html">cards</a>
+      </nav>
+      <div class="measured-pill"><span class="dot-live"></span>MEASURED</div>
+    </div>
   </div>
 </header>
 
 <article class="article">
-  <div class="article-crumb"><a href="../index.html">← blackwellsmatter.com</a> / dispatches / #003 · 2026-12-05</div>
+  <div class="article-crumb"><a href="../index.html">← blackwellsmatter.com</a> / #001 · 2026-12-05</div>
 
-  <div class="hero-card" style="margin: 0 0 28px; padding: 24px 28px 20px;">
-    <div class="hero-card-top">
-      <div class="hero-brand">DISPATCH #003 · COMPILER INTERNALS &amp; LD_PRELOAD</div>
-      <div class="measured-pill"><span class="dot-live"></span>W^X LOCK-FREE</div>
+  <header class="article-head">
+    <div class="article-kicker">
+      <span>note #001 · compiler internals &amp; ld_preload</span>
+      <span>ptxas 12.8.93 · w^x lock-free trampolines</span>
     </div>
-    <h1 class="hero-title" style="font-size:28px; margin-top:8px;">Mercury: Unlocking All 949 Hidden Scheduling Knobs Inside ptxas</h1>
-    <p class="hero-sub">mercury · x86_64 LD_PRELOAD · ROT13 knob table · W^X out-of-line trampolines · thread-safe under --split-compile</p>
+    <h1 class="article-title">Mercury: Exposing All 949 ROT13-Obfuscated Scheduling Knobs Inside ptxas 12.8.93</h1>
+    <p class="article-sub">mercury · x86_64 LD_PRELOAD · triple target validation · immutable r-x trampolines · safe under --split-compile</p>
     <div class="telemetry-grid">
-      <div><div class="t-val em">949</div><div class="t-lbl">INTERNAL KNOBS</div><div class="t-sub">37 categories · O(1) override table</div></div>
-      <div><div class="t-val">W^X</div><div class="t-lbl">OUT-OF-LINE HOOKS</div><div class="t-sub">r-x trampoline · zero runtime RWX</div></div>
-      <div><div class="t-val">1.6M</div><div class="t-lbl">8-THREAD STRESS</div><div class="t-sub">safe under ptxas --split-compile</div></div>
-      <div><div class="t-val">0 B</div><div class="t-lbl">DISK BINARY PATCH</div><div class="t-sub">pure LD_PRELOAD · skips non-12.8</div></div>
+      <div><div class="t-val em">949</div><div class="t-lbl">INTERNAL KNOBS</div><div class="t-sub">37 categories · O(1) table</div></div>
+      <div><div class="t-val">W^X</div><div class="t-lbl">OUT-OF-LINE HOOKS</div><div class="t-sub">r-x trampoline · zero RWX</div></div>
+      <div><div class="t-val">1.6M</div><div class="t-lbl">8-THREAD STRESS</div><div class="t-sub">safe under --split-compile</div></div>
+      <div><div class="t-val">0 B</div><div class="t-lbl">DISK BINARY PATCH</div><div class="t-sub">clean skip on CUDA 13.0</div></div>
     </div>
-  </div>
+  </header>
 
   <h2><span class="idx">01</span> Inside ptxas's ROT13-Obfuscated Knob Table</h2>
   <p>
-    Behind NVIDIA's public <code>ptxas</code> CLI flags sits a massive internal compiler tuning surface: <strong>949 integer and boolean scheduling, register-allocation, scoreboard, and latency knobs</strong> spanning 37 categories — stored in an internal table with ROT13-obfuscated ASCII names (starting at entry <code>0</code>: <code>AddWaitForCCOrPOffDeck</code>).
+    Behind NVIDIA's public <code>ptxas</code> flags sits an internal compiler tuning surface of <strong>949 integer and boolean scheduling, register-allocation, scoreboard, and latency knobs</strong> spanning 37 categories — stored inside <code>ptxas</code> with ROT13-obfuscated ASCII names (starting at entry <code>0</code>: <code>AddWaitForCCOrPOffDeck</code>).
   </p>
   <p>
-    <a href="https://github.com/kacper-daftcode/mercury"><code>mercury</code></a> is a standalone C11 <code>LD_PRELOAD</code> library that decodes all 949 knob names at startup and intercepts <code>knob_check_value</code> and <code>knob_get_int</code> inside <code>ptxas 12.8.93</code> (CUDA 12.8) — allowing kernel engineers to sweep and diff SM120 SASS heuristics from a plain-text INI file without touching the compiler binary on disk.
+    <a href="https://github.com/kacper-daftcode/mercury"><code>mercury</code></a> is a standalone C11 <code>LD_PRELOAD</code> library that decodes all 949 knob names at startup and intercepts <code>knob_check_value</code> and <code>knob_get_int</code> inside <code>ptxas 12.8.93</code> (CUDA 12.8), letting kernel engineers sweep and diff SM120 SASS heuristics from a plain-text INI file without touching the binary on disk.
   </p>
 
-  <h2><span class="idx">02</span> Hardening Runtime Hooks: Triple Verification &amp; W^X Trampolines</h2>
-  <p>
-    Early binary-hooking prototypes commonly mutate live <code>.text</code> bytes on every call (restore → call original → re-patch), which leaves code pages permanently <code>RWX</code> and races immediately under multi-threaded compilation (<code>ptxas --split-compile 4</code>). Our hardened <code>mercury</code> architecture eliminates all three hazards:
-  </p>
+  <h2><span class="idx">02</span> Triple Target Validation &amp; Lock-Free W^X Trampolines</h2>
+
+<pre class="ascii-diagram">Startup (constructor, runs once before main):
+  1. Verify /proc/self/maps RX mapping
+  2. Match exact 13-byte ptxas 12.8.93 prologues + ROT13 sentinel [0]
+     └─ mismatch (e.g. ptxas 13.0.88 or child proc) ──► clean notice, exit untouched!
+  3. Emit relocated 13B prologue + back-jump onto dedicated <span class="kw">r-x</span> trampoline page
+  4. Patch entry once (movabs rax, hook; jmp rax; nop) → restore .text to <span class="kw">r-x</span>
+
+Runtime (--split-compile N, lock-free across all threads):
+  ptxas caller ──► entry jmp ──► mercury_hook() ──► O(1) override[knob_id]
+                                      │ (not overridden)
+                                      └──► r-x trampoline (13B orig + jmp entry+13)</pre>
+
   <ul>
-    <li><strong>Triple Target Safety Gate:</strong> Before reading or patching any fixed address, <code>mercury</code> verifies <code>/proc/self/maps</code> permissions, matches the exact 13-byte <code>ptxas 12.8.93</code> prologues of both target functions, and confirms the ROT13 sentinel at entry 0. Running against CUDA 13's <code>ptxas 13.0.88</code> or unrelated child processes logs a clean notice and exits untouched with zero crash.</li>
-    <li><strong>Immutable W^X Out-of-Line Trampolines:</strong> Both relocated 13-byte non-RIP-relative prologues + back-jumps are emitted once onto a dedicated <code>PROT_READ | PROT_EXEC</code> trampoline page, target entry points are patched once with <code>movabs rax, hook; jmp rax; nop</code>, caches are flushed via <code>__builtin___clear_cache</code>, and target <code>.text</code> pages are immediately restored to <code>PROT_READ | PROT_EXEC</code>.</li>
-    <li><strong>Full 949-Knob O(1) Direct Table:</strong> Direct-indexed 949-entry override arrays support overriding all 949 knobs simultaneously in O(1) time with zero locks, verified under an 8-thread 1.6M-call stress test and real <code>ptxas 12.8.93 --split-compile 4</code>.</li>
+    <li><strong>Zero runtime self-modification:</strong> Earlier hooking prototypes restored/re-patched live <code>.text</code> bytes on every call, leaving code pages permanently <code>RWX</code> and racing immediately under multi-threaded compilation (<code>ptxas --split-compile 4</code>). Out-of-line <code>PROT_READ | PROT_EXEC</code> trampolines are immutable once installed and verified under an 8-thread 1.6M-call stress test.</li>
+    <li><strong>Full 949-knob O(1) direct table:</strong> Direct-indexed 949-entry override arrays support overriding every knob simultaneously with zero locks and zero linear scan.</li>
   </ul>
 
 <pre><span class="cm"># Build &amp; run self-contained test suite (gcc &amp; clang -Wall -Wextra -Wpedantic -Werror)</span>
@@ -65,20 +75,17 @@ make &amp;&amp; make test
 LD_PRELOAD=./mercury.so MERCURY_KNOBS=examples/aggressive_sched.txt \
     ptxas -arch=sm_120 -O3 examples/test_kernel.ptx -o /tmp/out.cubin</pre>
 
-  <div class="hero-foot" style="border-top:1px solid var(--border); padding-top:18px; margin-top:26px;">
-    <a class="btn" href="rtx-p2p-gsp-unlock.html">← Prev: #002 rtx-p2p</a>
-    <div class="hero-actions">
-      <a class="btn" href="https://github.com/kacper-daftcode/mercury">GitHub: mercury</a>
-      <a class="btn primary" href="sm120-sm103-moe-sass-tricks.html">Next: #004 MoE SASS →</a>
-    </div>
+  <div class="post-nav">
+    <a href="rtx-p2p-gsp-unlock.html">← #002 112.5 gb/s rtx-p2p</a>
+    <a href="../index.html">all notes →</a>
   </div>
 </article>
 
 <footer class="footer">
   <div class="footer-inner">
-    <div><strong>blackwellsmatter.com</strong> · Dispatch #003 · 2026-12-05</div>
+    <div>blackwellsmatter.com · #001 · 2026-12-05</div>
     <div class="footer-links">
-      <a href="../index.html">home</a>
+      <a href="../index.html">notes</a>
       <a href="https://github.com/kacper-daftcode/mercury">mercury</a>
       <a href="../card.html">x-card</a>
     </div>

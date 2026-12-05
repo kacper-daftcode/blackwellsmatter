@@ -3,48 +3,45 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>BlackwellsMatter — Bare-Metal NVIDIA Blackwell Research &amp; Open-Source SASS</title>
-<meta name="description" content="Low-level NVIDIA Blackwell (SM120 / SM100 / SM103a) hardware research, bare-metal SASS assembly via cubit + blackwell-isa, PCIe P2P unlocking, and silicon-measured benchmarks.">
+<title>blackwellsmatter.com — Bare-Metal NVIDIA Blackwell Notes</title>
+<meta name="description" content="Ascetic low-level engineering notes on NVIDIA Blackwell silicon: SM120 ALU subunit overlap, undocumented opcodes, bare-metal SASS via cubit, and GSP firmware.">
 <link rel="stylesheet" href="assets/style.css">
 </head>
 <body>
 
 <header class="nav">
   <div class="nav-inner">
-    <a class="brand" href="index.html"><span class="brand-bracket">[</span>BlackwellsMatter<span class="brand-bracket">]</span></a>
-    <nav class="nav-links">
-      <a href="#dispatches" class="active">dispatches</a>
-      <a href="#stack">stack</a>
-      <a href="#laws">silicon laws</a>
-      <a href="card.html">x-card</a>
-    </nav>
-    <div class="measured-pill"><span class="dot-live"></span>MEASURED</div>
+    <a class="brand" href="index.html">blackwellsmatter<span>.com</span></a>
+    <div class="nav-right">
+      <nav class="nav-links">
+        <a href="#posts" class="active">notes</a>
+        <a href="#tools">tools</a>
+        <a href="card.html">cards</a>
+      </nav>
+      <div class="measured-pill"><span class="dot-live"></span>MEASURED</div>
+    </div>
   </div>
 </header>
 
-<main class="container">
+<main class="wrap">
 
-  <!-- Signature Telemetry Hero Card -->
-  <section class="hero-card">
-    <div class="hero-card-top">
-      <div class="hero-brand">blackwellsmatter.com</div>
-      <div class="measured-pill"><span class="dot-live"></span>MEASURED</div>
-    </div>
-
+  <!-- Ascetic frameless ASCII-art header -->
+  <section class="ascii-hero">
     <div class="dot-art-wrap">
-      <pre class="dot-art" aria-label="Isometric Blackwell GB202 silicon die dot-matrix illustration">
+      <pre class="dot-art">
                                                ·•••·••••·
                                          .·••••· ·●●●●• ·••••·
                                     .••••··..●●●●•.·•.•●●●●..·••••·
-                               .••••····•●●●●··•.·●●●●•.•··●●●●•··•·••••.
-                          ·••••··•••●●●●•••••●●●●••••••●●●●•••••●●●●••●••••••·
-                     ·•••···••••●●●•••••••●●•••●•••●●•••●•••●●●●•●●●●●●●●●●••·••••·
-               .·•••··•●●●•••●••●●●•••●••●●●•••●••●●●●••●●●●●●●●●●●●●●●●••●•••●●●•·••••·
-          .••••· ·•●●•••••••●●•••••••●●•••••••●●●••••●●●●●●●●●•●●●●•••••••●●•••••••●●•·.·•••·.
-      .•••. .•●●●•·•··•●●●•··•·•●●●•··•·•●●●•··•••●●●●●●•••●●●●•·•··•●●●•·•··•●●●•··•·•●●●•. ·•••.
-      ·●●••·  .. ·●●●•..·..●●●●·.·..•●●●·.•••●●●●●•••·•●●●•.·· ·●●●•..·.·●●●●..·..•●●●· ..  .·•••.
-      ·●●●●●●●••·.   .•●●●·..·.·●●●•·•••●●●●●•••..•●●•·.·..•●●●· ·..•●●●·.·..·●●●•.   ..·••······.
-       .·••●●●●●●●●●•·.   .••●••••●●●●●●●·•·.••●•·....·•●••....·•●••....·•●••.   .··••········..
+                               .·•••·  .·•••··..····•····..··•••·.  ·•••·.
+                          .·•••·  .·••••·   .·•●●●●●●●●●●●•·.   ·••••·.  ·•••·.
+                     .·•••·  .·•••·   .·•●●●●●●●●●●●●●●●●●●●●●●●•·.   ·•••·.  ·•••·.
+                 ·•••·  .·•••·  .·•●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●•·.  ·•••·.  ·•••·
+            .·•••·  .·•••·  .·•●●●●●•·..·•••···················•••·..·●●●●●•·.  ·•••·.  ·•••·.
+       .·•••·  .·•••·  .·•●●●●●●•·.  .·•••·····..···•••···..·····•••·.  .·●●●●●●•·.  ·•••·.  ·•••·.
+   .·•••·  .·•••·  .·•●●●●●●●•·  .·•••········.·•●●●●●●●●●•·.········•••·.  ·•●●●●●●●•·.  ·•••·.  ·•••·.
+  ·•••••.  ·•••·.  ·•●●●●●●●●•·.  .·•••·····.·•●●●●●●●●●●●●●•·.·····•••·.  .·•●●●●●●●●•·  .·•••·  .•••••·
+   ··••••••.  ·•••·.  ·•●●●●●●●●•·  .·•••······.·•●●●●●●●•·.······•••·.  ·•●●●●●●●●•·  .·•••·  .••••••··
+        ·•••••·  ·•••·.  ·•●●●●●●●●•·.  .·•••···················•••·.  .·•●●●●●●●●•·  .·•••·  ·•••••·
              ·••●●●●●●●●●••·  ·•●●●●•··.··••··.·.··••··.·.··••··.····•••.   .··••········..
 ··.               .·•●●●●●●●●●••·.  .······························.   .·•••········..                 .
 ..·····.               .·•●●●●●●●●●••·.  .....···......···.....  ..·••·········.                     .
@@ -56,261 +53,162 @@
                                 .·····.                            .  .
                                      .·····..                 .</pre>
     </div>
-    <div class="dot-art-credit">silicon · gb202 sm120 die · 128-bit sass</div>
 
-    <h1 class="hero-title"><a href="posts/25gh-rtx5090-open-sass.html">25.36 GH/s on RTX 5090 — Open-Source SASS</a></h1>
-    <p class="hero-sub">secp256k1 Pollard's Kangaroo · bare-metal SM120 via cubit + blackwell-isa · zero nvcc/ptxas · 170 SM · 600 W</p>
-
-    <div class="telemetry-grid">
-      <div>
-        <div class="t-val em">25.36</div>
-        <div class="t-lbl">GH/S BOOST PEAK</div>
-        <div class="t-sub">26.23 KernelA-only · +21.1% vs RC</div>
-      </div>
-      <div>
-        <div class="t-val">23.13</div>
-        <div class="t-lbl">GH/S LIVE · -DP 14</div>
-        <div class="t-sub">23.48 steady · +21.8% live · Err: 0</div>
-      </div>
-      <div>
-        <div class="t-val">94.2%</div>
-        <div class="t-lbl">IMAD.WIDE FLOOR</div>
-        <div class="t-sub">620.03 cy/op · 0/128 RF bank clash</div>
-      </div>
-      <div>
-        <div class="t-val">0 OPEX</div>
-        <div class="t-lbl">NVDISASM ENCODING</div>
-        <div class="t-sub">vs 171 in RC cubin · 60B+ EC exact</div>
-      </div>
-    </div>
-
-    <div class="hero-foot">
-      <div>RTX 5090 · 600 W PL · 96 MB L2 · 5/5 Silicon Gates · 2026-12-05 · +26.7% PRO 6000 iso-clock</div>
-      <div class="hero-actions">
-        <a class="btn primary" href="posts/25gh-rtx5090-open-sass.html">Read Dispatch #001 →</a>
-        <a class="btn" href="card.html">Screenshot Card</a>
+    <div class="hero-manifesto">
+      <p>
+        Bare-metal dispatches on <strong>NVIDIA Blackwell</strong> silicon (SM120, SM103a, SM100a).
+        Empirical SASS probes, hidden ALU execution ports, undocumented opcodes, and open-source assemblers — <strong>no NDA, silicon-verified only</strong>.
+      </p>
+      <div class="hero-coord">
+        GB202 · GB100 · B300<br>
+        128-bit SASS · 0 OPEX
       </div>
     </div>
   </section>
 
-  <!-- Dispatches -->
-  <section id="dispatches">
-    <div class="sec-head">
-      <h2><span class="sec-idx">01</span>Dispatches</h2>
-      <span class="sec-note">bare-metal sm120 / sm100 / sm103a · silicon-verified only</span>
+  <!-- Blog Feed -->
+  <section id="posts">
+    <div class="sec-label">
+      <span>field notes</span>
+      <span>5 published · newest first</span>
     </div>
 
-    <div class="dispatch-list">
-      <a class="dispatch" href="posts/25gh-rtx5090-open-sass.html">
-        <div class="d-num">#001<span class="d-date">2026-12-05</span></div>
-        <div>
-          <div class="d-title">Hitting 25.36 GH/s on RTX 5090: Beating Closed-Source Blackwell Assembly by 20%+</div>
-          <p class="d-desc">How programmatic 128-bit SM120 SASS generated by <code>cubit</code> + <code>blackwell-isa</code> surpassed RetiredCoder's closed-source <code>RCKangaroo v4.0</code> — uncovering a 56-warp inverter spin-convoy, a two-faced 81 MB DRAM-power L2 cliff, and dual-warp phase-locking laws.</p>
-          <div class="d-tags">
-            <span class="tag em">SM120</span>
-            <span class="tag">cubit</span>
-            <span class="tag">secp256k1</span>
-            <span class="tag">0 OPEX</span>
-            <span class="tag">async 2-stream</span>
+    <div class="post-list">
+
+      <a class="post-item" href="posts/sm120-alu-subunits.html">
+        <div class="post-meta">
+          <div class="post-meta-left">
+            <span class="post-num">#005</span>
+            <span>2026-12-05</span>
+            <span class="post-topic">sm120 · alu ports · quadrants</span>
           </div>
+          <span class="post-metric">IMAD | SHF = 0.94</span>
         </div>
-        <div class="d-stat">25.36 GH/s<small>+21.8% live · +26.7% iso</small></div>
+        <h2 class="post-title">The Hidden SM120 ALU Subunit Map: Why IMAD | SHF Hits 0.94 While ncu Reads 36%</h2>
+        <p class="post-excerpt">
+          Hardware counter probes on locked-clock RTX PRO 6000 reveal the physical port topology invisible to Nsight Compute: FP16 ALU (<code>HFMA2</code>/<code>HADD2</code>) shares silicon with <code>IMAD</code>, <code>LOP3</code> and <code>PRMT</code> collide on port B, only <code>A | S</code> nears dual-issue, and flipping <code>Y=1</code> on <code>HMMA</code> collapses 26% intra-quadrant warp skew to <code>0.02%</code>.
+        </p>
+        <pre class="ascii-strip"><span class="dm">SMSP port pair (16w, 1680 MHz)</span>   <span class="dm">instr/cyc</span>   <span class="dm">verdict</span>
+<span class="hi">A | A</span>  IMAD | HFMA2 / HADD2       0.50  █████░░░░░   <span class="dm">same physical math pipe</span>
+<span class="hi">A | B</span>  IMAD | LOP3 / PRMT         0.66  ██████▋░░░   <span class="dm">budget B-port &lt;= 33%</span>
+<span class="em">A | S</span>  IMAD | SHF  / SGXT         <span class="em">0.94</span>  <span class="em">█████████▍</span>   <span class="em">near dual-issue ceiling</span></pre>
       </a>
 
-      <a class="dispatch" href="posts/rtx-p2p-gsp-unlock.html">
-        <div class="d-num">#002<span class="d-date">2026-12-05</span></div>
-        <div>
-          <div class="d-title">112.5 GB/s PCIe P2P on Consumer RTX 5090 via One GSP Registry Key — Zero Driver Patches</div>
-          <p class="d-desc">Bypassing NVIDIA's GSP feature gate and nine <code>ebreak</code> crash guards on stock drivers using <code>RMDisableFeatureDisablement=1</code>, plus the 595.x 5-key force profile (verified across 8× RTX 5090 even with ReBAR off) and <code>RMForceStaticBar1=1</code> for RTX 5060 Ti / 5080.</p>
-          <div class="d-tags">
-            <span class="tag em">rtx-p2p</span>
-            <span class="tag">GSP firmware</span>
-            <span class="tag">595.x</span>
-            <span class="tag">PCIe DMA</span>
+      <a class="post-item" href="posts/gb202-undocumented-silicon.html">
+        <div class="post-meta">
+          <div class="post-meta-left">
+            <span class="post-num">#004</span>
+            <span>2026-12-05</span>
+            <span class="post-topic">gb202 · sm103a · undocumented isa</span>
           </div>
+          <span class="post-metric">144/256 OMMA.SF · -56% L2</span>
         </div>
-        <div class="d-stat">112.5 GB/s<small>8× 5090 · 0 kernel patch</small></div>
+        <h2 class="post-title">Inside Undocumented GB202 &amp; B300 Silicon: OMMA.SF Sweeps, 0x200 Opcodes, ISETP.GE Bugs &amp; L2::evict_first SASS</h2>
+        <p class="post-excerpt">
+          What happens when you brute-force every format byte of <code>OMMA.SF</code> on an RTX 5090, sweep <code>0x200–0x2FF</code>, hit the <code>ISETP.GE + QMMA</code> loop crash, trap <code>Xid 13</code> on <code>LDCU.256</code>, and synthesize <code>UR6:UR7=0x12f00000</code> inside production GLM-5.3 MoE cubins.
+        </p>
+        <pre class="ascii-strip"><span class="dm">OMMA.SF hi[23:16] sweep (RTX 5090):</span>  <span class="hi">██</span><span class="rd">✗</span><span class="hi">███</span><span class="rd">✗</span><span class="hi">███</span><span class="rd">✗</span>○<span class="rd">✗✗✗✗</span>  <span class="em">00=UE8M0.4X (undoc OK)</span>  <span class="rd">11=UE4M3.2X (715 trap)</span>
+<span class="dm">silicon laws:</span>  UBLKCP.S.G <span class="hi">S12</span> · QMMA WAR <span class="hi">8 cy</span> · @P / LDGSTS.P <span class="hi">S13</span> · LDCU.256 <span class="rd">Xid 13</span></pre>
       </a>
 
-      <a class="dispatch" href="posts/mercury-949-ptxas-knobs.html">
-        <div class="d-num">#003<span class="d-date">2026-12-05</span></div>
-        <div>
-          <div class="d-title">Mercury: Unlocking All 949 Hidden Scheduling Knobs Inside ptxas via Lock-Free W^X Trampolines</div>
-          <p class="d-desc">Reverse-engineering <code>ptxas 12.8.93</code>'s ROT13-obfuscated knob table and replacing self-modifying runtime patches with out-of-line W^X-clean trampolines safe under <code>--split-compile</code> — letting kernel engineers sweep compiler heuristics from plain INI files.</p>
-          <div class="d-tags">
-            <span class="tag em">mercury</span>
-            <span class="tag">LD_PRELOAD</span>
-            <span class="tag">ptxas</span>
-            <span class="tag">W^X</span>
+      <a class="post-item" href="posts/25gh-rtx5090-open-sass.html">
+        <div class="post-meta">
+          <div class="post-meta-left">
+            <span class="post-num">#003</span>
+            <span>2026-12-05</span>
+            <span class="post-topic">sm120 · cubit · secp256k1</span>
           </div>
+          <span class="post-metric">25.36 GH/s · +21.8% live</span>
         </div>
-        <div class="d-stat">949 knobs<small>O(1) · thread-safe</small></div>
+        <h2 class="post-title">Hitting 25.36 GH/s on RTX 5090: Beating Closed-Source Blackwell Assembly by 20%+ with Open-Source SASS</h2>
+        <p class="post-excerpt">
+          Rebuilding Pollard's Kangaroo from scratch in <code>cubit</code> — uncovering a 56-warp inverter spin-convoy, a two-faced 81 MB DRAM-power L2 cliff on 600 W RTX 5090, dual-warp SMSP phase locking (<code>620.03 cy/op</code>), and <code>+26.74%</code> iso-clock on RTX PRO 6000 with <code>0 OPEX</code>.
+        </p>
       </a>
 
-      <a class="dispatch" href="posts/sm120-sm103-moe-sass-tricks.html">
-        <div class="d-num">#004<span class="d-date">2026-12-05</span></div>
-        <div>
-          <div class="d-title">SM120 &amp; B300 Bare-Metal MoE Tricks: Dual-ALU Pairing, Quadrant Yield Flags, L2::evict_first SASS &amp; Silicon Hazard Laws</div>
-          <p class="d-desc">Extracting surgical low-level tricks from production Blackwell LLM serving (<code>vLLM-Moet</code> + <code>cubit</code>): hidden <code>IMAD | SHF = 0.94</code> subunit pairing, <code>HMMA Y=1</code> collapsing 26% intra-quadrant skew to <code>0.02%</code>, <code>UR6:UR7=0x12f00000</code> cutting KV L2 eviction by 56%, and SM120 / B300 silicon stall floors.</p>
-          <div class="d-tags">
-            <span class="tag em">vLLM-Moet</span>
-            <span class="tag">SM120 / B300</span>
-            <span class="tag">EXL3 SASS</span>
-            <span class="tag">L2::evict_first</span>
+      <a class="post-item" href="posts/rtx-p2p-gsp-unlock.html">
+        <div class="post-meta">
+          <div class="post-meta-left">
+            <span class="post-num">#002</span>
+            <span>2026-12-05</span>
+            <span class="post-topic">gsp firmware · pcie p2p</span>
           </div>
+          <span class="post-metric">112.5 GB/s · 0 patches</span>
         </div>
-        <div class="d-stat">0.94 A|S<small>6,023 tok/s · -56% L2 evict</small></div>
+        <h2 class="post-title">112.5 GB/s PCIe P2P on Consumer RTX 5090 via One GSP Registry Key</h2>
+        <p class="post-excerpt">
+          Bypassing NVIDIA's consumer PCIe peer-to-peer lockout and nine GSP <code>ebreak</code> guards on stock <code>575–610.x</code> drivers via <code>RMDisableFeatureDisablement=1</code>, plus the <code>595.x</code> 5-key force profile (verified with ReBAR off) and <code>RMForceStaticBar1=1</code> for RTX 5060 Ti / 5080.
+        </p>
       </a>
+
+      <a class="post-item" href="posts/mercury-949-ptxas-knobs.html">
+        <div class="post-meta">
+          <div class="post-meta-left">
+            <span class="post-num">#001</span>
+            <span>2026-12-05</span>
+            <span class="post-topic">ptxas · ld_preload · w^x</span>
+          </div>
+          <span class="post-metric">949 knobs · lock-free</span>
+        </div>
+        <h2 class="post-title">Mercury: Exposing All 949 ROT13-Obfuscated Scheduling Knobs Inside ptxas 12.8.93</h2>
+        <p class="post-excerpt">
+          Decoding <code>ptxas</code>'s internal ROT13 knob table and replacing self-modifying runtime RWX hooks with triple-validated, lock-free W^X out-of-line trampolines safe under <code>--split-compile</code>.
+        </p>
+      </a>
+
     </div>
   </section>
 
-  <!-- Open-Source Stack -->
-  <section id="stack">
-    <div class="sec-head">
-      <h2><span class="sec-idx">02</span>Open-Source Blackwell Stack</h2>
-      <span class="sec-note">no NDA · no proprietary compiler · reproducible on silicon</span>
+  <!-- Quiet terminal list of open-source tools -->
+  <section id="tools">
+    <div class="sec-label">
+      <span>open-source tools</span>
+      <span>reproducible on silicon</span>
     </div>
 
-    <div class="stack-card" style="margin-bottom: 14px; border-color: rgba(16, 185, 129, 0.32);">
-      <div>
-        <div class="stack-top">
-          <a class="stack-name" href="https://github.com/kacper-daftcode/vLLM-Moet">vLLM-Moet</a>
-          <span class="stack-lang">SASS · CUDA · Python</span>
-        </div>
-        <p class="stack-desc">Production frontier MoE serving on Blackwell (RTX PRO 6000, RTX 5090, HGX B300): DeepSeek-V4.1-Flash (772 tok/s decode, 512K context, MoET hybrid on 1–4× 5090), GLM-5.3 753B EXL3 3.08/3.24 bpw (warp-specialized <code>ws8-v3</code> &amp; <code>m8_l2ef</code> SASS cubins, 750K on 4× PRO 6000), Ripple-65B, Inkling-2, and Kimi-K3.1 on B300.</p>
-      </div>
-      <div class="stack-meta">
-        <span class="metric">772 tok/s DSV4.1 · 6,023 tok/s GLM-5.3 PF · bit-exact parity</span>
-        <span><a href="https://github.com/kacper-daftcode/vLLM-Moet">GitHub →</a></span>
-      </div>
+    <div class="tool-list">
+      <a class="tool-row" href="https://github.com/kacper-daftcode/blackwell-isa">
+        <span class="tool-name">blackwell-isa</span>
+        <span class="tool-desc">164,759 machine-readable 128-bit SASS variants (SM120 100.00% measured)</span>
+        <span class="tool-go">github ↗</span>
+      </a>
+      <a class="tool-row" href="https://github.com/kacper-daftcode/cubit">
+        <span class="tool-name">cubit</span>
+        <span class="tool-desc">Standalone Rust Blackwell SASS assembler, disassembler &amp; verifier (1.81M round-trip)</span>
+        <span class="tool-go">github ↗</span>
+      </a>
+      <a class="tool-row" href="https://github.com/kacper-daftcode/vLLM-Moet">
+        <span class="tool-name">vLLM-Moet</span>
+        <span class="tool-desc">Bare-metal SM120 / B300 MoE serving &amp; EXL3 / DeepSeek-V4.1 SASS cubins</span>
+        <span class="tool-go">github ↗</span>
+      </a>
+      <a class="tool-row" href="https://github.com/kacper-daftcode/rtx-p2p">
+        <span class="tool-name">rtx-p2p</span>
+        <span class="tool-desc">Zero-patch PCIe P2P unlock for GeForce RTX 50-series (112.5 GB/s D2D)</span>
+        <span class="tool-go">github ↗</span>
+      </a>
+      <a class="tool-row" href="https://github.com/kacper-daftcode/mercury">
+        <span class="tool-name">mercury</span>
+        <span class="tool-desc">W^X-clean LD_PRELOAD trampoline exposing 949 internal ptxas scheduling knobs</span>
+        <span class="tool-go">github ↗</span>
+      </a>
+      <a class="tool-row" href="card.html">
+        <span class="tool-name">x-cards</span>
+        <span class="tool-desc">16:9 halftone silicon telemetry cards (?clean=1 screenshot mode)</span>
+        <span class="tool-go">open →</span>
+      </a>
     </div>
-
-    <div class="stack-grid">
-      <div class="stack-card">
-        <div>
-          <div class="stack-top">
-            <a class="stack-name" href="https://github.com/kacper-daftcode/blackwell-isa">blackwell-isa</a>
-            <span class="stack-lang">JSON · HTML</span>
-          </div>
-          <p class="stack-desc">Machine-readable 128-bit SASS ISA databases and searchable online references for SM120 (GB202), SM103a (B300), SM100a (B200), and SM121a (GB10).</p>
-        </div>
-        <div class="stack-meta">
-          <span class="metric">164,759 variants · SM120 100.00%</span>
-          <span><a href="https://kacper-daftcode.github.io/blackwell-isa/">Browse ISA →</a></span>
-        </div>
-      </div>
-
-      <div class="stack-card">
-        <div>
-          <div class="stack-top">
-            <a class="stack-name" href="https://github.com/kacper-daftcode/cubit">cubit</a>
-            <span class="stack-lang">Rust · Python</span>
-          </div>
-          <p class="stack-desc">Standalone Blackwell SASS assembler, disassembler, register allocator, and legality verifier. Compiles <code>.sass</code> directly to ELF <code>.cubin</code> without <code>nvcc</code> or <code>ptxas</code>.</p>
-        </div>
-        <div class="stack-meta">
-          <span class="metric">1,811,600 / 1,811,600 round-trip</span>
-          <span><a href="https://github.com/kacper-daftcode/cubit">GitHub →</a></span>
-        </div>
-      </div>
-
-      <div class="stack-card">
-        <div>
-          <div class="stack-top">
-            <a class="stack-name" href="https://github.com/kacper-daftcode/rtx-p2p">rtx-p2p</a>
-            <span class="stack-lang">GSP · Shell · CUDA</span>
-          </div>
-          <p class="stack-desc">Unlocks direct PCIe peer-to-peer DMA on consumer GeForce RTX 5090 / 5080 / 5060 Ti using stock NVIDIA drivers via GSP registry keys — zero kernel module patches.</p>
-        </div>
-        <div class="stack-meta">
-          <span class="metric">112.5 GB/s D2D · 575–610.x</span>
-          <span><a href="https://github.com/kacper-daftcode/rtx-p2p">GitHub →</a></span>
-        </div>
-      </div>
-
-      <div class="stack-card">
-        <div>
-          <div class="stack-top">
-            <a class="stack-name" href="https://github.com/kacper-daftcode/mercury">mercury</a>
-            <span class="stack-lang">C11 · LD_PRELOAD</span>
-          </div>
-          <p class="stack-desc">W^X-clean, lock-free <code>LD_PRELOAD</code> trampoline hook exposing all 949 ROT13-obfuscated scheduling, scoreboard, and latency knobs inside <code>ptxas 12.8.93</code>.</p>
-        </div>
-        <div class="stack-meta">
-          <span class="metric">949 / 949 knobs · 0 crashes</span>
-          <span><a href="https://github.com/kacper-daftcode/mercury">GitHub →</a></span>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- Silicon Laws Quick-Reference -->
-  <section id="laws">
-    <div class="sec-head">
-      <h2><span class="sec-idx">03</span>Measured GB202 / SM120 Silicon Laws</h2>
-      <span class="sec-note">empirically verified on RTX 5090 &amp; RTX PRO 6000</span>
-    </div>
-
-    <table>
-      <thead>
-        <tr>
-          <th style="width:26%;">Hardware Law</th>
-          <th style="width:26%;">Measured Value</th>
-          <th>Architectural Implication</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr>
-          <td><strong>Register Granule Shadow</strong></td>
-          <td><code>R0..R(N-3)</code> usable</td>
-          <td>Touching <code>R(N-2)</code> or <code>R(N-1)</code> at <code>.regcount N</code> traps with <code>ILLEGAL_INSTRUCTION</code> (except <code>USETMAXREG</code>).</td>
-        </tr>
-        <tr>
-          <td><strong><code>@P</code> Guard Latency Floor</strong></td>
-          <td><code>S13</code> (13 cycles)</td>
-          <td>Predicate producer → <code>@P</code> guard or guarded branch fails at <code>S12</code> on silicon; <code>S00</code> acts as HW interlock.</td>
-        </tr>
-        <tr>
-          <td><strong>Dual-Warp SMSP Phase Lock</strong></td>
-          <td><code>620.03</code> vs <code>677.00 cy</code></td>
-          <td>2 warps/SMSP must run out-of-phase (<code>2:2</code> tail); <code>BAR.SYNC</code> lockstep costs +57 cy/op, <code>1:1</code> tail starves partner warp.</td>
-        </tr>
-        <tr>
-          <td><strong>Two-Faced RTX 5090 L2 Cliff</strong></td>
-          <td><code>81 MB</code> pwr / <code>85 MB</code> cy</td>
-          <td>On 96 MB L2 @ 600 W, DRAM spill power cuts SM clock by -225 to -323 MHz starting at 81–83 MB before cycle stalls appear.</td>
-        </tr>
-        <tr>
-          <td><strong>Multi-Reg Grid Alignment</strong></td>
-          <td>64b even · 128b ×4</td>
-          <td>Odd <code>IMAD.WIDE</code> accumulator <code>c:c+1</code>, unaligned wide <code>LDG/STG/LDSM</code>, or off-grid MMA fragments fault hardware.</td>
-        </tr>
-        <tr>
-          <td><strong>Dual-ALU Issue Pairing</strong></td>
-          <td><code>IMAD | SHF = 0.94</code></td>
-          <td>Class S (<code>SHF</code>, <code>SGXT</code>) dual-issues cleanly beside Class A (<code>IMAD</code>); <code>HFMA2</code>/<code>HADD2</code> share Class A with <code>IMAD</code>.</td>
-        </tr>
-        <tr>
-          <td><strong><code>UBLKCP.S.G</code> &amp; <code>QMMA</code> Hold</strong></td>
-          <td><code>S12</code> · <code>8 cy</code> WAR</td>
-          <td><code>UBLKCP.S.G</code> fails launch below <code>S12</code>; overwriting <code>QMMA</code> operands within 4 cy corrupts bits even behind a read barrier.</td>
-        </tr>
-      </tbody>
-    </table>
   </section>
 
 </main>
 
 <footer class="footer">
   <div class="footer-inner">
-    <div><strong>blackwellsmatter.com</strong> · open-source NVIDIA Blackwell bare-metal research · MIT</div>
+    <div>blackwellsmatter.com · MIT · silicon-verified notes</div>
     <div class="footer-links">
-      <a href="https://github.com/kacper-daftcode/vLLM-Moet">vLLM-Moet</a>
-      <a href="https://github.com/kacper-daftcode/cubit">cubit</a>
-      <a href="https://github.com/kacper-daftcode/blackwell-isa">blackwell-isa</a>
-      <a href="https://github.com/kacper-daftcode/rtx-p2p">rtx-p2p</a>
-      <a href="https://github.com/kacper-daftcode/mercury">mercury</a>
-      <a href="card.html">x-card</a>
+      <a href="https://github.com/kacper-daftcode/blackwellsmatter">source</a>
+      <a href="https://kacper-daftcode.github.io/blackwell-isa/">isa reference</a>
+      <a href="card.html">cards</a>
     </div>
   </div>
 </footer>

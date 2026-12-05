@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>#005 The Hidden SM120 ALU Subunit Map — blackwellsmatter.com</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+
+<header class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="../index.html">blackwellsmatter<span>.com</span></a>
+    <div class="nav-right">
+      <nav class="nav-links">
+        <a href="../index.html#posts" class="active">notes</a>
+        <a href="../index.html#tools">tools</a>
+        <a href="../card.html">cards</a>
+      </nav>
+      <div class="measured-pill"><span class="dot-live"></span>MEASURED</div>
+    </div>
+  </div>
+</header>
+
+<article class="article">
+  <div class="article-crumb"><a href="../index.html">← blackwellsmatter.com</a> / #005 · 2026-12-05</div>
+
+  <header class="article-head">
+    <div class="article-kicker">
+      <span>note #005 · sm120 microarchitecture</span>
+      <span>rtx pro 6000 @ 1680 mhz · rtx 5090</span>
+    </div>
+    <h1 class="article-title">The Hidden SM120 ALU Subunit Map: Why IMAD | SHF Hits 0.94 While ncu Reads 36%</h1>
+    <p class="article-sub">empirical SMSP port probing via cubit · Class A / B / S overlap · 8–32 op integration window · HMMA × ALU quadrants · 100-op chain latencies</p>
+    <div class="telemetry-grid">
+      <div><div class="t-val em">0.94</div><div class="t-lbl">IMAD | SHF ISSUE</div><div class="t-sub">near dual-rate per SMSP</div></div>
+      <div><div class="t-val">0.50</div><div class="t-lbl">IMAD | HFMA2</div><div class="t-sub">FP16 shares INT32 math!</div></div>
+      <div><div class="t-val">0.02%</div><div class="t-lbl">HMMA Y=1 SKEW</div><div class="t-sub">down from 26% intra-quad</div></div>
+      <div><div class="t-val">4.22 cy</div><div class="t-lbl">ALU CHAIN FLOOR</div><div class="t-sub">5.91 IMAD.WIDE · 8.36 MUFU</div></div>
+    </div>
+  </header>
+
+  <h2><span class="idx">01</span> The Counter Illusion in Nsight Compute</h2>
+  <p>
+    When you write hand-scheduled Blackwell SASS kernels for quantized LLM decode (EXL3 / 2-bit / 3-bit MUL1 trellis GEMVs in <a href="https://github.com/kacper-daftcode/vLLM-Moet"><code>vLLM-Moet</code></a>) or 256-bit modular arithmetic, you quickly run into a baffling Nsight Compute signature: every per-subpipe utilization counter sits comfortably below <strong>36%</strong>, yet warp stalls scream <code>math_pipe_throttle</code> and throughput hits a brick wall.
+  </p>
+  <p>
+    The reason is simple: NVIDIA's ISA pipe taxonomy (<code>INT_ARITH</code> vs <code>FP_ARITH</code> vs <code>ALU</code>) does <strong>not</strong> match the physical execution ports inside an SM120 sub-partition (SMSP). To map what actually overlaps in silicon — and what silently contends — we wrote self-contained bare-metal SASS probes in <a href="https://github.com/kacper-daftcode/cubit"><code>cubit</code></a> on a locked-clock RTX PRO 6000 Blackwell (<code>1680 MHz</code>, 1 CTA of 16 warps on 1 SM, deterministic ×3, fresh process per variant).
+  </p>
+  <p>
+    The critical detail in the probe methodology is pairing classes <strong>on the same scheduler</strong> via <code>warpid &amp; 0x4</code> (giving each of the 4 SMSP schedulers 2 warps of Class X + 2 warps of Class Y, each issuing 512 back-to-back ops with 8-register ILP rotation at <code>S01</code>, timed with <code>SR_CLOCKLO</code>). Pairing on the scheduler isolates physical execution-unit sharing from cross-quadrant arbitration.
+  </p>
+
+  <h2><span class="idx">02</span> Physical Port Topology of One SM120 SMSP</h2>
+
+<pre class="ascii-diagram">                    ┌─────────────────────────────────────────────────────┐
+                    │         SM120 SMSP Warp Scheduler (1 of 4)          │
+                    │     4 resident warps · in-order issue · 8-32 op     │
+                    │             class-mix integration window            │
+                    └───────┬──────────────────┬──────────────────┬───────┘
+                            │                  │                  │
+              ┌─────────────▼──────┐   ┌───────▼────────┐   ┌─────▼────────────┐
+              │  <span class="kw">CLASS A ("MATH")</span>  │   │ <span class="am">PORT B (LOGIC)</span> │   │   <span class="hi">TENSOR PIPE</span>    │
+              │                    │   │                │   │  (independent)   │
+              │  IMAD   · IDP.4A   │   │  LOP3  · PRMT  │   │  HMMA.16816.F32  │
+              │  HFMA2  · HADD2    │   │                │   │  QMMA.16832.F32  │
+              │  FFMA*  (shared    │   │  ┌──────────┐  │   │  63.83 cy/warp   │
+              │   16-core/RF port) │   │  │ <span class="kw">CLASS S</span>  │  │   │  (full F32 rate  │
+              └────────────────────┘   │  │ SHF·SGXT │  │   │   on PRO 6000)   │
+                                       │  └──────────┘  │   └──────────────────┘
+                                       └────────────────┘
+  Measured combined issue rate / scheduler (4w/SMSP, 1680 MHz):
+    A alone / A|A / B|B / B|S  ────────►  0.50  █████░░░░░   (saturated single port)
+    A | B  (IMAD | LOP3/PRMT)  ────────►  0.66  ██████▋░░░   (partial overlap)
+    <span class="kw">A | S  (IMAD | SHF/SGXT)   ────────►  0.94  █████████▍   (near dual-issue!)</span>
+    A | Tensor (IMAD | HMMA)   ────────►  independent domain (4.69 / 32.0 control)</pre>
+
+  <figure>
+    <img src="../assets/figs/fig7_sm120_alu_subunits.png" alt="SM120 ALU Subunit Map and HMMA Quadrant Sharing">
+    <figcaption><strong>Figure 1 — SM120 Silicon Port Map (RTX PRO 6000 @ 1680 MHz):</strong> (A) Pairwise and 3-class ALU issue ceilings per scheduler. (B) Cross-quadrant vs co-resident <code>HMMA × EXL3-ALU</code> interference and the <code>Y=1</code> yield-flag skew collapse.</figcaption>
+  </figure>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Scheduler Pairing (16w, 4w/SMSP)</th>
+        <th class="num">instr / cyc / sched</th>
+        <th>Silicon Verdict</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Any single class (<code>IMAD</code>, <code>IDP.4A</code>, <code>HFMA2</code>, <code>HADD2</code>, <code>LOP3</code>, <code>PRMT</code>, <code>SHF</code>, <code>SGXT</code>)</td>
+        <td class="num">0.50</td>
+        <td>Hard ceiling; single warp w/ 8-way ILP = <code>2.13 cy/instr</code> (0.47/cyc).</td>
+      </tr>
+      <tr>
+        <td>Within <strong>Class A</strong>: <code>IMAD | IDP</code>, <code>IMAD | HFMA2</code>, <code>IMAD | HADD2</code></td>
+        <td class="num">0.50</td>
+        <td>FP16 ALU shares the integer multiply unit — zero overlap.</td>
+      </tr>
+      <tr>
+        <td>Within <strong>Port B/S</strong>: <code>LOP3 | PRMT</code>, <code>LOP3 | SHF</code>, <code>PRMT | SHF</code>, <code>SGXT | LOP3/PRMT</code></td>
+        <td class="num">0.50</td>
+        <td><code>LOP3 ≡ PRMT</code> on one port; <code>SHF/SGXT</code> also share B against B.</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>Class A | B</strong> (<code>IMAD | LOP3</code>, <code>IMAD | PRMT</code>, <code>HADD2 | LOP3</code>)</td>
+        <td class="num">0.66</td>
+        <td>Moderate co-issue. Keep <code>LOP3 + PRMT ≤ 33%</code> of the stream.</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>Class A | S</strong> (<code>IMAD | SHF</code>, <code>IMAD | SGXT</code>)</td>
+        <td class="num">0.94</td>
+        <td><strong>Only near dual-rate ALU pair on SM120.</strong> Shift/extract is almost free beside A.</td>
+      </tr>
+      <tr>
+        <td>3-class stream: 2:1 B-heavy (<code>33:0:67</code>) → <code>ucb2</code> (<code>56:19:25</code>) → <code>ucb3</code> (<code>48:36:17</code>)</td>
+        <td class="num">0.576 → 0.745</td>
+        <td>Real 3-class mixes beat pairwise interpolation; <code>nvcc</code> cb2 sustains <code>0.74</code>.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2><span class="idx">03</span> Three Surprising Corollaries in Real Kernels</h2>
+
+  <h3>3.1 Why <code>FFMA</code> + <code>IMAD.WIDE</code> Fails, and 3-Source Ops Hit the RF Read-Port Wall</h3>
+  <p>
+    During our <a href="25gh-rtx5090-open-sass.html">25.36 GH/s secp256k1 campaign</a>, we tried offloading 256-bit arithmetic onto FP32 <code>FFMA</code> in parallel with integer <code>IMAD.WIDE</code>. Silicon rejected the fantasy immediately: every interleaved <code>FFMA</code> cost <strong>+2.00 cy</strong>, and running a heterogeneous <code>FFMA</code> warp beside an <code>IMAD.WIDE</code> warp slowed the partner <code>MulMod256</code> from <strong>722 → 1,152 cy</strong> (<code>0.807×</code> net). They share the same 16 FP32/INT32 cores and register-file collector.
+  </p>
+  <p>
+    The exact same RF read-port ceiling surfaced in our EXL3 decode probe (<code>clockbench_exl3</code>, <code>w=8</code>): 2-source/lightweight pairs <code>SGXT + IMAD</code> and <code>PRMT + IMAD</code> run in full parallel at <strong>16.02 cy</strong> (<code>0.996× max</code>), while 3-source <code>IDP.4A</code> or <code>HFMA2</code> paired with <code>SGXT</code> / <code>PRMT</code> / <code>IADD3</code> slow to <strong>23.7–24.1 cy</strong> (<code>1.50× max</code>, bounded by 3-source register-file read ports).
+  </p>
+
+  <h3>3.2 Two Surgical Op-Swaps That Beat <code>nvcc</code></h3>
+  <ul>
+    <li><strong><code>LOP3</code> bitmask → <code>SGXT.U32</code> (Port B → Class S):</strong> Zero-extending a bitfield with <code>SGXT.U32 Rd, Ra, imm</code> is bit-equivalent to an <code>AND</code> mask in <code>LOP3</code>, but moves off Port B onto Class S — where it runs at <code>0.94</code> combined rate beside an <code>IMAD → IDP.4A → HFMA2</code> codebook chain. (We originally had to reverse-engineer and add <code>SGXT.U32</code>'s immediate-width encoding to <code>blackwell-isa</code> / <code>cubit</code> just to unlock this rule!)</li>
+    <li><strong><code>PRMT</code> lo+hi fold → <code>HADD2.H1H1A</code> (Port B → Class A):</strong> In B-heavy streams (<code>&gt;33%</code> <code>LOP3+PRMT</code>), replacing every lo+hi FP16 fold's <code>PRMT</code> with <code>HADD2.H1H1A Rd, w, w</code> (<code>h0 = lo + hi</code>, bit-exact) shifts work onto Class A and delivered <strong>1.20×</strong> over the <code>nvcc</code> wave kernel on K1-cb0. Watch the balance, though: in an already A-heavy stream, moving packing onto <code>IMAD</code> measured <em>worse</em> (<code>0.660</code> vs <code>0.694</code>).</li>
+  </ul>
+
+  <h3>3.3 The 8–32 Op Integration Window (Stop Shuffling Instructions!)</h3>
+  <p>
+    A classic GPU micro-optimization myth is alternating instruction classes op-by-op to "keep both pipes fed." Our SM120 block-length sweep disproved it:
+  </p>
+
+<pre class="ascii-diagram">block size    1-op interleave    8-op blocks    32-op blocks    128-op blocks
+cyc/instr          6.11             6.17            6.54             7.40
+verdict        (baseline)       ≈ identical      partial drop    relief lost</pre>
+
+  <p>
+    The SMSP hardware integrates class mix across an <strong>~8–32 instruction window</strong>. Trying to interleave tiles op-by-op on our production <code>ucb2</code> GEMV actually regressed wall time by <strong>+0.6 µs</strong> (SHFL prefetch) and <strong>+2.0 µs</strong> (full interleave). Why? Because SASS issue is strictly <strong>in-order</strong>: placing a scoreboard wait in the middle of a stream blocks the entire warp even when independent instructions sit behind it. Keep scoreboard waits clustered at phase heads unless you hoist producers many slices ahead.
+  </p>
+
+  <h2><span class="idx">04</span> Quadrant Interference &amp; The <code>HMMA Y=1</code> Skew Collapse</h2>
+  <p>
+    When mixing tensor warps (<code>HMMA.16816.F32</code>) and ALU dequantization warps (<code>EXL3-ALU</code>) inside one warp-specialized CTA (like GLM-5.3's <code>x4c-ws8-v3</code>: 8 MMA + 8 DECODE warps), warp-to-quadrant assignment (<code>wid % 4</code>) dominates tail latency:
+  </p>
+
+<pre class="ascii-diagram">Quadrant placement (wid % 4)             Combined S/W   Warp Completion Skew
+──────────────────────────────────────── ────────────   ───────────────────────
+Cross-quadrant: (0,1), (0,2), (0,3)      <span class="kw">2.000</span>          0.0%  (1.000x / 1.000x)
+Same-quadrant:  (0,4) phase-separated    1.775          ~12%  (co-resident only)
+Warp-spec 8+4:  HMMA with <span class="rd">Y=0</span>            1.78           <span class="rd">26.0%</span> (3.54M .. 4.48M cy)
+Warp-spec 8+4:  HMMA with <span class="kw">Y=1</span> (ALU Y=0)  <span class="kw">1.82</span>           <span class="kw">0.02%</span> (4.437M .. 4.438M cy)</pre>
+
+  <p>
+    One single control bit — setting the SASS yield hint <strong><code>Y=1</code> on <code>HMMA</code></strong> while keeping <code>Y=0</code> on the co-resident ALU decode warps (setting <code>Y=1</code> on ALU hurts <code>HMMA</code>!) — collapsed a 26% intra-quadrant completion spread down to <strong>0.02%</strong> and lifted total CTA throughput. Note also that on RTX PRO 6000 (workstation silicon), <code>HMMA.16816.F32</code> runs at full rate (<code>63.83 cy/warp</code>, identical to <code>HMMA.16816.F16</code> and <code>QMMA.16832.F32</code>) — unlike GeForce consumer SKUs where FP32 accumulation is half-rate.
+  </p>
+
+  <h2><span class="idx">05</span> Reference: SM120 Measured Serial Chain Latencies (RTX 5090)</h2>
+  <p>
+    Measured directly on RTX 5090 (<code>sm120_hw_latencies.json</code>, 100-instruction dependent chains, median cycles ÷ 100):
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Latency Tier</th>
+        <th class="num">Measured (cy/op)</th>
+        <th>Instructions (RTX 5090, 100-op chain)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl">
+        <td><strong>Core ALU / FP32 / FP16</strong></td>
+        <td class="num"><code>4.22</code></td>
+        <td><code>IADD3</code>, <code>IMAD</code>, <code>IMAD.SHL</code>, <code>LEA</code>, <code>LOP3</code>, <code>PRMT</code>, <code>SHF</code>, <code>SGXT</code>, <code>BMSK</code>, <code>SEL</code>, <code>MOV</code>, <code>IABS</code>, <code>VIMNMX</code>, <code>S2R</code>, <code>FFMA</code>, <code>FADD</code>, <code>FMUL</code>, <code>FMNMX</code>, <code>HFMA2</code>, <code>HADD2</code>, <code>HMUL2</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>Wide / High Multiply</strong></td>
+        <td class="num"><code>5.63 – 5.91</code></td>
+        <td><code>IMAD.HI</code> (<code>5.63 cy</code>), <code>IMAD.WIDE</code> (<code>5.91 cy</code>)</td>
+      </tr>
+      <tr>
+        <td><strong>SFU / Bit / Convert</strong></td>
+        <td class="num"><code>8.36</code></td>
+        <td><code>MUFU.{RCP,RSQ,SQRT,EX2,LG2,SIN,COS,TANH}</code>, <code>F2F</code>, <code>F2I</code>, <code>FRND</code>, <code>POPC</code>, <code>BREV</code>, <code>FLO</code></td>
+      </tr>
+      <tr>
+        <td><strong>FP64 (GB202 1:64)</strong></td>
+        <td class="num"><code>15.61 – 18.37</code></td>
+        <td><code>DFMA</code> (<code>15.61 cy</code>), <code>DADD</code> (<code>18.33 cy</code>), <code>DMUL</code> (<code>18.37 cy</code>)</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="callout">
+    <div class="callout-title">Reproduce on Your Own Card</div>
+    <p>The full probe notes and quadrant benchmarks live in <a href="https://github.com/kacper-daftcode/vLLM-Moet/blob/main/docs/sm120-alu-subunits.md"><code>vLLM-Moet/docs/sm120-alu-subunits.md</code></a> and assemble cleanly with <a href="https://github.com/kacper-daftcode/cubit"><code>cubit</code></a>.</p>
+  </div>
+
+  <div class="post-nav">
+    <a href="../index.html">← all notes</a>
+    <a href="gb202-undocumented-silicon.html">#004 undocumented gb202 silicon →</a>
+  </div>
+</article>
+
+<footer class="footer">
+  <div class="footer-inner">
+    <div>blackwellsmatter.com · #005 · 2026-12-05</div>
+    <div class="footer-links">
+      <a href="../index.html">notes</a>
+      <a href="../card.html?card=3">x-card</a>
+      <a href="https://github.com/kacper-daftcode/vLLM-Moet">vLLM-Moet</a>
+      <a href="https://github.com/kacper-daftcode/cubit">cubit</a>
+    </div>
+  </div>
+</footer>
+</body>
+</html>
