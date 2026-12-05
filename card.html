@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Telemetry Card — blackwellsmatter.com</title>
+<link rel="stylesheet" href="assets/style.css">
+<style>
+  body {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    background: #060607;
+  }
+  .toolbar {
+    width: 100%;
+    max-width: 1120px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 14px;
+    font: 500 12px/1 var(--mono);
+  }
+  .toolbar .tabs { display: flex; gap: 8px; flex-wrap: wrap; }
+  .tab-btn {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: var(--muted);
+    font: 600 11.5px/1 var(--mono);
+    padding: 8px 12px;
+    border-radius: 3px;
+    cursor: pointer;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+  }
+  .tab-btn.active, .tab-btn:hover { border-color: var(--em); color: var(--em-hi); }
+  .shot-frame {
+    width: 100%;
+    max-width: 1120px;
+    aspect-ratio: 16 / 9;
+    background: #0a0a0b;
+    border: 1px solid #1e1e24;
+    padding: 36px 48px 30px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    position: relative;
+    overflow: hidden;
+  }
+  .shot-frame .dot-art {
+    font-size: 11.6px;
+    line-height: 1.03;
+    letter-spacing: 0.14em;
+  }
+  .shot-frame .hero-title { font-size: 36px; margin-bottom: 8px; }
+  .shot-frame .hero-sub { font-size: 14px; margin-bottom: 20px; }
+  .shot-frame .t-val { font-size: 30px; }
+  .shot-frame .t-lbl { font-size: 11px; }
+  .shot-frame .t-sub { font-size: 11.5px; }
+  .clean-mode .toolbar { display: none !important; }
+  .clean-mode { padding: 0; background: #0a0a0b; }
+  .clean-mode .shot-frame { border: none; max-width: 1280px; }
+</style>
+</head>
+<body>
+
+<div class="toolbar">
+  <div class="tabs">
+    <a class="tab-btn" href="index.html">← Home</a>
+    <button class="tab-btn active" onclick="setCard(0, this)">#001 · 25.36 GH/s 5090</button>
+    <button class="tab-btn" onclick="setCard(1, this)">#002 · 112.5 GB/s rtx-p2p</button>
+    <button class="tab-btn" onclick="setCard(2, this)">#003 · cubit + blackwell-isa</button>
+  </div>
+  <div style="color: var(--dim);">Tip: append <code>?clean=1</code> for chrome-free 16:9 X screenshot</div>
+</div>
+
+<div class="shot-frame" id="card">
+  <div class="hero-card-top">
+    <div class="hero-brand">BlackwellsMatter</div>
+    <div class="measured-pill"><span class="dot-live"></span>MEASURED</div>
+  </div>
+
+  <div class="dot-art-wrap">
+    <pre class="dot-art">
+                                               ·•••·••••·
+                                         .·••••· ·●●●●• ·••••·
+                                    .••••··..●●●●•.·•.•●●●●..·••••·
+                               .••••····•●●●●··•.·●●●●•.•··●●●●•··•·••••.
+                          ·••••··•••●●●●•••••●●●●••••••●●●●•••••●●●●••●••••••·
+                     ·•••···••••●●●•••••••●●•••●•••●●•••●•••●●●●•●●●●●●●●●●••·••••·
+               .·•••··•●●●•••●••●●●•••●••●●●•••●••●●●●••●●●●●●●●●●●●●●●●••●•••●●●•·••••·
+          .••••· ·•●●•••••••●●•••••••●●•••••••●●●••••●●●●●●●●●•●●●●•••••••●●•••••••●●•·.·•••·.
+      .•••. .•●●●•·•··•●●●•··•·•●●●•··•·•●●●•··•••●●●●●●•••●●●●•·•··•●●●•·•··•●●●•··•·•●●●•. ·•••.
+      ·●●••·  .. ·●●●•..·..●●●●·.·..•●●●·.•••●●●●●•••·•●●●•.·· ·●●●•..·.·●●●●..·..•●●●· ..  .·•••.
+      ·●●●●●●●••·.   .•●●●·..·.·●●●•·•••●●●●●•••..•●●•·.·..•●●●· ·..•●●●·.·..·●●●•.   ..·••······.
+       .·••●●●●●●●●●•·.   .••●••••●●●●●●●·•·.••●•·....·•●••....·•●••....·•●••.   .··••········..
+             ·••●●●●●●●●●••·  ·•●●●●•··.··••··.·.··••··.·.··••··.····•••.   .··••········..
+··.               .·•●●●●●●●●●••·.  .······························.   .·•••········..                 .
+..·····.               .·•●●●●●●●●●••·.  .....···......···.....  ..·••·········.                     .
+      .·····..              .·••●●●●●●●●●•·.   . .··•·. .   .··••·········.                  .  .
+          ..·····..              .·••●●●●●●●●●••·      .··••········..
+                .·····..               ·••●●●●●●●●●••••········..
+                     ..·····.               .·•●●●●●•·····..                 .
+                          .······.               .·•·..                 .  ..
+                                .·····.                            .  .
+                                     .·····..                 .</pre>
+  </div>
+
+  <div>
+    <div class="dot-art-credit" id="c-credit">silicon · gb202 sm120 die · 128-bit sass</div>
+    <h1 class="hero-title" id="c-title">25.36 GH/s on RTX 5090</h1>
+    <p class="hero-sub" id="c-sub">secp256k1 Pollard's Kangaroo · bare-metal SM120 SASS via cubit + blackwell-isa · zero nvcc/ptxas · 600 W</p>
+
+    <div class="telemetry-grid" id="c-grid">
+      <div>
+        <div class="t-val em">25.36</div>
+        <div class="t-lbl">GH/S BOOST PEAK</div>
+        <div class="t-sub">26.23 KernelA-only · +21.1% vs RC</div>
+      </div>
+      <div>
+        <div class="t-val">23.13</div>
+        <div class="t-lbl">GH/S LIVE · -DP 14</div>
+        <div class="t-sub">23.48 steady · +21.8% live · Err: 0</div>
+      </div>
+      <div>
+        <div class="t-val">94.2%</div>
+        <div class="t-lbl">IMAD.WIDE FLOOR</div>
+        <div class="t-sub">620.03 cy/op · 0/128 RF bank clash</div>
+      </div>
+      <div>
+        <div class="t-val">0 OPEX</div>
+        <div class="t-lbl">NVDISASM ENCODING</div>
+        <div class="t-sub">vs 171 in RC cubin · 60B+ EC exact</div>
+      </div>
+    </div>
+
+    <div class="hero-foot" style="padding-top:16px;">
+      <div id="c-foot">RTX 5090 · 600 W PL · 170 SM · 96 MB L2 · 5/5 Silicon Gates · +26.7% PRO 6000 iso-clock · 2026-12-05</div>
+      <div style="color: var(--muted);">blackwellsmatter.com</div>
+    </div>
+  </div>
+</div>
+
+<script>
+const CARDS = [
+  {
+    credit: "silicon · gb202 sm120 die · 128-bit sass",
+    title: "25.36 GH/s on RTX 5090",
+    sub: "secp256k1 Pollard's Kangaroo · bare-metal SM120 SASS via cubit + blackwell-isa · zero nvcc/ptxas · 600 W",
+    cols: [
+      ["25.36", "GH/S BOOST PEAK", "26.23 KernelA-only · +21.1% vs RC", true],
+      ["23.13", "GH/S LIVE · -DP 14", "23.48 steady · +21.8% live · Err: 0", false],
+      ["94.2%", "IMAD.WIDE FLOOR", "620.03 cy/op · 0/128 RF bank clash", false],
+      ["0 OPEX", "NVDISASM ENCODING", "vs 171 in RC cubin · 60B+ EC exact", false],
+    ],
+    foot: "RTX 5090 · 600 W PL · 170 SM · 96 MB L2 · 5/5 Silicon Gates · +26.7% PRO 6000 iso-clock · 2026-12-05"
+  },
+  {
+    credit: "gsp firmware · gb20x · RMDisableFeatureDisablement=1",
+    title: "rtx-p2p on Consumer RTX 50-Series",
+    sub: "Direct PCIe peer-to-peer DMA on stock NVIDIA drivers · zero kernel patches · 575–610.x · 595.x force profile",
+    cols: [
+      ["112.5", "GB/S D2D INTRA-NUMA", "112.4 GB/s cross-NUMA · 8× RTX 5090", true],
+      ["0", "DRIVER PATCHES", "single /etc/modprobe.d drop-in", false],
+      ["9", "EBREAK GUARDS BYPASSED", "GSP firmware feature-gate unlock", false],
+      ["ReBAR OFF", "256 MIB BAR1 OK", "works on 5090 / 5080 / 5060 Ti", false],
+    ],
+    foot: "8× RTX 5090 · Driver 595.99.02 · dual 5060 Ti 610.43.03 · reversible modprobe.d · 2026-12-05"
+  },
+  {
+    credit: "open-source sass toolchain · sm120 / sm103a / sm100a / sm121a",
+    title: "cubit + blackwell-isa",
+    sub: "Reverse-engineered Blackwell ISA databases + Rust SASS assembler/disassembler · standalone ELF cubins",
+    cols: [
+      ["1.81M", "STRICT ROUND-TRIP", "1,811,600 / 1,811,600 SM120 words", true],
+      ["164,759", "ENCODING VARIANTS", "SM120 100.00% measured (0 missing)", false],
+      ["157/157", "BYTE-EXACT CUBINS", "FlashInfer · DeepGEMM · b12x MoE", false],
+      ["4 ARCHS", "BLACKWELL TARGETS", "RTX 5090 · B300 · B200 · DGX Spark", false],
+    ],
+    foot: "Rust 1.87+ · zero nvcc / ptxas · fail-closed silicon guards · MIT License · 2026-12-05"
+  }
+];
+
+function setCard(idx, btn) {
+  const c = CARDS[idx];
+  document.getElementById("c-credit").textContent = c.credit;
+  document.getElementById("c-title").textContent = c.title;
+  document.getElementById("c-sub").textContent = c.sub;
+  document.getElementById("c-foot").textContent = c.foot;
+  document.getElementById("c-grid").innerHTML = c.cols.map(([v, l, s, em]) =>
+    `<div><div class="t-val${em ? ' em' : ''}">${v}</div><div class="t-lbl">${l}</div><div class="t-sub">${s}</div></div>`
+  ).join("");
+  document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+  if (btn) btn.classList.add("active");
+}
+
+const params = new URLSearchParams(location.search);
+if (params.get("clean") === "1") document.body.classList.add("clean-mode");
+if (params.has("card")) setCard(Number(params.get("card")) || 0, null);
+</script>
+</body>
+</html>

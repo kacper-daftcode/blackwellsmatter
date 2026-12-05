@@ -1,0 +1,417 @@
+#!/usr/bin/env python3
+"""
+Generate dark-mode obsidian 300-DPI figures + high-resolution halftone dot-matrix
+Blackwell GB202 silicon art for blackwellsmatter.com!
+"""
+import math, os
+import numpy as np
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+from matplotlib.patches import FancyBboxPatch
+
+OUT = "/workspace/blackwellsmatter/assets/figs"
+os.makedirs(OUT, exist_ok=True)
+
+# Obsidian cyberpunk hardware-lab palette (matching 0xSero aesthetic!)
+BG      = "#0E0E11"
+PANEL   = "#141418"
+GRID    = "#22222A"
+EDGE    = "#2D2D38"
+INK     = "#F2F2F5"
+MUTED   = "#8E8E9A"
+DIM     = "#5A5A66"
+RC_C    = "#52525E"
+S9_C    = "#3B82F6"
+S10_C   = "#0EA5E9"
+EM_C    = "#10B981"
+EM_HI   = "#34D399"
+CORAL   = "#EF4444"
+AMBER   = "#F59E0B"
+INDIGO  = "#818CF8"
+
+plt.rcParams.update({
+    "font.family": "sans-serif",
+    "font.sans-serif": ["Noto Sans", "DejaVu Sans"],
+    "axes.edgecolor": EDGE,
+    "axes.linewidth": 0.9,
+    "axes.titlesize": 11.0,
+    "axes.titleweight": "bold",
+    "axes.titlecolor": INK,
+    "axes.labelsize": 9.0,
+    "axes.labelcolor": "#D4D4DC",
+    "xtick.color": MUTED,
+    "ytick.color": MUTED,
+    "xtick.labelsize": 8.4,
+    "ytick.labelsize": 8.4,
+    "legend.frameon": True,
+    "legend.facecolor": PANEL,
+    "legend.edgecolor": EDGE,
+    "legend.fontsize": 7.9,
+    "text.color": INK,
+    "figure.facecolor": BG,
+    "axes.facecolor": BG,
+})
+
+
+def make_dot_matrix_art():
+    """
+    Generate a high-resolution halftone dot-matrix illustration (108 x 24)
+    inspired by 0xSero's Creation-of-Adam dot art:
+    Two sleek diagonal geometric/organic waves converging on a glowing
+    Blackwell GB202 SM120 128-bit die core (pure dot halftone ' .·:•●').
+    """
+    W, H = 108, 22
+    chars = " .·:•●"
+    grid = np.zeros((H, W), dtype=float)
+
+    for y in range(H):
+        ny = (y / (H - 1)) * 2.0 - 1.0  # -1..1
+        for x in range(W):
+            nx = (x / (W - 1)) * 2.0 - 1.0  # -1..1
+            val = 0.0
+
+            # Left reaching silicon bus / wave (like left hand silhouette made of circuit traces)
+            if nx < -0.04:
+                # Curved sweeping ridge reaching toward (-0.06, -0.05)
+                cx = (nx + 0.05)
+                ridge_y = -0.18 + 0.55 * (cx ** 2) - 0.14 * math.sin(nx * 5.2)
+                d = abs(ny - ridge_y)
+                # Broad sculpted silhouette tapering at fingertip near center
+                width = 0.42 * min(1.0, abs(cx) * 2.2 + 0.16)
+                if d < width:
+                    t = 1.0 - (d / width) ** 1.7
+                    # Add crisp horizontal silicon scan-line modulation
+                    scan = 0.72 + 0.28 * math.cos(y * 1.9 + nx * 9.0)
+                    # Sculpted finger/bus prongs near tip
+                    prong = 1.0
+                    if -0.35 < nx < -0.04:
+                        prong = 0.65 + 0.35 * math.cos((ny - ridge_y) * 18.0)
+                    val = max(val, t * scan * prong * (0.95 if nx > -0.82 else 0.65))
+
+            # Right reaching Blackwell SM grid / wave reaching toward (+0.06, -0.05)
+            if nx > 0.04:
+                cx = (nx - 0.05)
+                ridge_y = 0.14 - 0.48 * (cx ** 2) + 0.12 * math.cos(nx * 5.0)
+                d = abs(ny - ridge_y)
+                width = 0.44 * min(1.0, abs(cx) * 2.1 + 0.16)
+                if d < width:
+                    t = 1.0 - (d / width) ** 1.65
+                    # Micro-grid SM tile texture on right side (architectural silicon!)
+                    tile = 0.78 + 0.22 * (1.0 if ((x % 4 != 0) and (y % 2 == 0)) else -0.35)
+                    val = max(val, t * tile * (0.96 if nx < 0.85 else 0.68))
+
+            # Glowing central spark gap (128-bit SASS spark between left & right!)
+            r_spark = math.hypot(nx * 1.6, (ny + 0.02) * 1.2)
+            if r_spark < 0.24:
+                spark = (1.0 - r_spark / 0.24) ** 1.4
+                val = max(val, spark * 0.95)
+
+            # Subtle isometric GB202 die grid ghost in far upper/lower corners
+            if abs(nx) > 0.55 and abs(ny) > 0.52:
+                if (x % 6 == 0) and (y % 3 == 0):
+                    val = max(val, 0.20)
+
+            grid[y, x] = np.clip(val, 0.0, 1.0)
+
+    lines = []
+    for y in range(H):
+        row = []
+        for x in range(W):
+            v = grid[y, x]
+            if v < 0.14:
+                row.append(" ")
+            else:
+                idx = min(len(chars) - 1, int(v * (len(chars) - 1) + 0.35))
+                row.append(chars[idx])
+        lines.append("".join(row).rstrip())
+    art = "\n".join(lines)
+    open("/workspace/blackwellsmatter/assets/hero_art.txt", "w").write(art + "\n")
+    return art
+
+
+def fig1_dark():
+    fig, ax = plt.subplots(figsize=(8.6, 4.1), dpi=300)
+    metrics = ["Iso-Clock\n2400 MHz", "600 W Boost\n(3-rd avg)", "600 W Steady\n(3-rd avg)", "Live Solver\n-dp 14 (600 W)"]
+    rc   = [17.711, 20.779, 19.477, 18.998]
+    s9   = [19.165, 21.925, 20.995, 20.534]
+    s10d = [21.563, 24.870, 23.163, 22.475]
+    fs   = [21.904, 25.165, 23.476, 23.130]
+    x = np.arange(len(metrics)); w = 0.19
+
+    b1 = ax.bar(x - 1.5*w, rc,   w, label="RetiredCoder v4.0 (171 OPEX)", color=RC_C,  edgecolor=BG, lw=0.8)
+    b2 = ax.bar(x - 0.5*w, s9,   w, label="Stage 9 v3 (cubit, 0 OPEX)",   color=S9_C,  edgecolor=BG, lw=0.8)
+    b3 = ax.bar(x + 0.5*w, s10d, w, label="Stage 10 Drop-in (0 OPEX)",    color=S10_C, edgecolor=BG, lw=0.8)
+    b4 = ax.bar(x + 1.5*w, fs,   w, label="Stage 10 Full-Stack (async)",  color=EM_C,  edgecolor=BG, lw=0.8)
+
+    for bars, col, bold in [(b1, MUTED, False), (b2, "#93C5FD", False), (b3, "#7DD3FC", False), (b4, EM_HI, True)]:
+        for bar in bars:
+            h = bar.get_height()
+            ax.text(bar.get_x()+bar.get_width()/2, h + 0.30, f"{h:.2f}",
+                    ha="center", va="bottom", fontsize=7.5, fontweight="bold" if bold else "normal", color=col)
+
+    for bar, g in zip(b4, ["+23.7%", "+21.1%", "+20.5%", "+21.8%"]):
+        h = bar.get_height()
+        ax.text(bar.get_x()+bar.get_width()/2, h + 2.05, g, ha="center", va="bottom",
+                fontsize=7.3, fontweight="bold", color="#041A12",
+                bbox=dict(boxstyle="round,pad=0.22", facecolor=EM_HI, edgecolor="none"))
+
+    ax.annotate("Cool Boost: 25.36 GH/s\n(26.23 GH/s KernelA-only)",
+                xy=(1 + 1.5*w, 27.6), xytext=(2.42, 27.5),
+                fontsize=7.4, fontweight="bold", color=EM_HI,
+                bbox=dict(boxstyle="round,pad=0.28", facecolor="#072219", edgecolor=EM_C, lw=0.9),
+                arrowprops=dict(arrowstyle="->", color=EM_HI, lw=1.0, connectionstyle="arc3,rad=0.08"))
+
+    ax.set_ylabel("Throughput (GKeys/s = GH/s)", fontweight="bold")
+    ax.set_title("RTX 5090 (170 SM, 600 W) — End-to-End Throughput Across Regimes", pad=40)
+    ax.set_xticks(x); ax.set_xticklabels(metrics, fontweight="bold", color=INK)
+    ax.set_ylim(0, 31.2)
+    ax.yaxis.grid(True, linestyle="--", alpha=0.55, color=GRID); ax.set_axisbelow(True)
+    ax.spines["top"].set_visible(False); ax.spines["right"].set_visible(False)
+    leg = ax.legend(loc="upper center", bbox_to_anchor=(0.5, 1.19), ncol=2, fontsize=7.8)
+    for t in leg.get_texts(): t.set_color("#D4D4DC")
+    fig.tight_layout()
+    fig.savefig(f"{OUT}/fig1_5090_progression.png", dpi=300, bbox_inches="tight", facecolor=BG)
+    plt.close(fig)
+
+
+def fig2_dark():
+    fig, ax = plt.subplots(figsize=(8.6, 3.45), dpi=300)
+    stages = ["SM120 Pipe Floor\n(73x IMAD.WIDE)", "Stage 10 5090\n(unif_base, inv=7)", "Stage 9 v3\n(inv=7 convoy!)", "RetiredCoder v4.0\n(baseline equiv.)"]
+    arith = np.array([41.11, 44.36, 44.36, 51.80])
+    glue  = np.array([0.00,   8.08, 13.26, 13.80])
+    recvw = np.array([0.00,   0.55,  3.36,  0.40])
+    y = np.arange(len(stages)); h = 0.50
+
+    ax.barh(y, arith, h, label="256-bit Modular Math (63 MulMod + 12 SqrAddMod)", color=S10_C, edgecolor=BG, lw=0.7)
+    ax.barh(y, glue,  h, left=arith, label="SubMod / LDS / L2 / Recv||Send / Post Glue", color=INDIGO, edgecolor=BG, lw=0.7)
+    ax.barh(y, recvw, h, left=arith+glue, label="Inverter Wait (Recv_w — 56w spin-convoy in S9v3)", color=CORAL, edgecolor=BG, lw=0.7)
+
+    notes = [
+        "41.1k cy (hardware IMAD.WIDE floor)",
+        "53.0k cy (83.7% math, 94.2% MulMod floor!)",
+        "61.0k cy (3.36k Recv_w + 12.5k local_inv)",
+        "~66.0k cy (1-way MulMod + 62-IMAD SqrMod)",
+    ]
+    for i, (tot, note) in enumerate(zip(arith+glue+recvw, notes)):
+        ax.text(tot + 0.9, y[i], note, va="center", ha="left", fontsize=7.9,
+                fontweight="bold" if i == 1 else "normal",
+                color=EM_HI if i == 1 else "#D4D4DC")
+
+    ax.axvline(41.11, color=EM_HI, linestyle=":", lw=1.2, alpha=0.85)
+    ax.set_yticks(y); ax.set_yticklabels(stages, fontweight="bold", color=INK)
+    ax.set_xlabel("SM Cycles per Half-Iteration (thousands, SR_CLOCKLO on RTX 5090 @ 2400 MHz)", fontweight="bold")
+    ax.set_title("Half-Iteration SM Cycle Budget — Approaching the Blackwell IMAD.WIDE Floor", pad=32)
+    ax.set_xlim(0, 102)
+    ax.xaxis.grid(True, linestyle="--", alpha=0.55, color=GRID); ax.set_axisbelow(True)
+    ax.spines["top"].set_visible(False); ax.spines["right"].set_visible(False)
+    leg = ax.legend(loc="upper center", bbox_to_anchor=(0.48, 1.19), ncol=2, fontsize=7.5)
+    for t in leg.get_texts(): t.set_color("#D4D4DC")
+    fig.tight_layout()
+    fig.savefig(f"{OUT}/fig2_cycle_budget.png", dpi=300, bbox_inches="tight", facecolor=BG)
+    plt.close(fig)
+
+
+def fig3_dark():
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(8.6, 3.55), dpi=300)
+    ws = [1, 2, 4, 6, 7, 8]
+    cy_min = [32.11, 32.10, 31.92, 31.93, 32.39, 41.49]
+    cy_max = [32.11, 32.31, 32.38, 42.41, 42.40, 43.20]
+    cy_avg = [32.11, 32.20, 32.18, 38.70, 40.73, 42.38]
+
+    ax1.fill_between(ws, cy_min, cy_max, color="#1D4ED8", alpha=0.28, label="Min–Max across warps")
+    ax1.plot(ws, cy_avg, "-o", color="#60A5FA", lw=2.0, ms=5.2, label="Mean SM cy / InvMod256")
+    ax1.plot(ws, cy_max, "--s", color=CORAL, lw=1.3, ms=4.0, label="Slowest warp (batch tail)")
+    ax1.axhline(53.0, color=EM_HI, linestyle=":", lw=1.2)
+    ax1.text(1.1, 53.7, "Producer T_half = 53.0k cy", fontsize=7.5, fontweight="bold", color=EM_HI)
+    ax1.annotate("Solo SMSP\n32.2k cy", xy=(4, 32.18), xytext=(1.8, 26.2),
+                 fontsize=7.4, fontweight="bold", color="#93C5FD",
+                 arrowprops=dict(arrowstyle="->", color="#93C5FD", lw=0.9))
+    ax1.annotate("2 warps/SMSP\n42.4k cy", xy=(8, 42.38), xytext=(5.2, 47.0),
+                 fontsize=7.4, fontweight="bold", color="#FCA5A5",
+                 arrowprops=dict(arrowstyle="->", color=CORAL, lw=0.9))
+    ax1.set_title("A. opt_inv Latency vs SMSP Occupancy", fontsize=10.0)
+    ax1.set_xlabel("Active Warps / Inverter SM (4 SMSPs/SM)", fontweight="bold")
+    ax1.set_ylabel("SM Cycles / InvMod256 (thousands)", fontweight="bold")
+    ax1.set_xticks(ws); ax1.set_ylim(24, 57.5)
+    ax1.grid(True, linestyle="--", alpha=0.5, color=GRID)
+    ax1.spines["top"].set_visible(False); ax1.spines["right"].set_visible(False)
+    l1 = ax1.legend(loc="lower right", fontsize=6.9)
+    for t in l1.get_texts(): t.set_color("#D4D4DC")
+
+    w_cap = [42, 43, 44, 45, 46, 47, 48]
+    gk_s6 = [21.729, 21.778, 21.815, 21.826, 21.849, 21.857, 21.839]
+    ax2.plot(w_cap, gk_s6, "-o", color=EM_HI, lw=2.2, ms=5.8, label="2-Stream inv=6 (164 prod SM, s2k)")
+    ax2.scatter([47], [21.857], s=95, color=EM_C, zorder=5)
+    ax2.annotate("Peak: w=47 (21.90 GH/s\nwith kb164 + fast_loop)",
+                 xy=(47, 21.857), xytext=(42.4, 22.18),
+                 fontsize=7.3, fontweight="bold", color=EM_HI,
+                 bbox=dict(boxstyle="round,pad=0.22", facecolor="#072219", edgecolor=EM_C, lw=0.8),
+                 arrowprops=dict(arrowstyle="->", color=EM_HI, lw=0.9))
+    ax2.axhline(21.563, color=S10_C, linestyle="--", lw=1.2, label="Stage 10 Drop-in (inv=7, 42w: 21.56)")
+    ax2.axhline(19.165, color=CORAL, linestyle=":", lw=1.3, label="Stage 9 v3 (inv=7, 56w convoy: 19.17)")
+    ax2.text(42.1, 19.32, "56-warp spin-convoy storm (-2.40 GH/s!)", fontsize=7.2, fontweight="bold", color="#FCA5A5")
+    ax2.set_title("B. RTX 5090 Inverter Warp Cap Sweep (2400 MHz)", fontsize=10.0)
+    ax2.set_xlabel("Total Active Inverter Warps (across 6 InvSMs)", fontweight="bold")
+    ax2.set_ylabel("Total Throughput (GKeys/s)", fontweight="bold")
+    ax2.set_xticks(w_cap); ax2.set_ylim(18.9, 22.85)
+    ax2.grid(True, linestyle="--", alpha=0.5, color=GRID)
+    ax2.spines["top"].set_visible(False); ax2.spines["right"].set_visible(False)
+    l2 = ax2.legend(loc="center left", bbox_to_anchor=(0.01, 0.36), fontsize=6.9)
+    for t in l2.get_texts(): t.set_color("#D4D4DC")
+
+    fig.tight_layout()
+    fig.savefig(f"{OUT}/fig3_optinv_and_convoy.png", dpi=300, bbox_inches="tight", facecolor=BG)
+    plt.close(fig)
+
+
+def fig4_dark():
+    fig, ax1 = plt.subplots(figsize=(8.6, 3.65), dpi=300)
+    mb_iso  = [74, 78, 81, 85, 89]
+    psm_iso = [139.00, 139.07, 138.80, 138.46, 133.58]
+    mb_600  = [72.5, 81, 83, 85, 87, 89]
+    clk_600 = [2610, 2580, 2475, 2385, 2325, 2287]
+
+    ax1.axvspan(70, 81.2, color="#10B981", alpha=0.09)
+    ax1.axvspan(81.2, 85.2, color="#F59E0B", alpha=0.11)
+    ax1.axvspan(85.2, 91.5, color="#EF4444", alpha=0.11)
+
+    l1 = ax1.plot(mb_iso, psm_iso, "-o", color="#60A5FA", lw=2.3, ms=6.0,
+                  label="Iso-Clock Efficiency @ 2400 MHz (MKeys/s/prod-SM, left)")
+    ax1.set_xlabel("Active L2 Working Set on RTX 5090 — 96 MB Physical L2 (MB)", fontweight="bold")
+    ax1.set_ylabel("Iso-Clock Efficiency (MKeys/s / prod-SM)", fontweight="bold", color="#93C5FD")
+    ax1.tick_params(axis="y", labelcolor="#93C5FD")
+    ax1.set_ylim(128.5, 143.8); ax1.set_xlim(70.5, 91.2)
+    ax1.grid(True, linestyle="--", alpha=0.45, color=GRID)
+    ax1.spines["top"].set_visible(False)
+
+    ax2 = ax1.twinx()
+    l2 = ax2.plot(mb_600, clk_600, "-s", color=CORAL, lw=2.4, ms=6.0,
+                  label="Unconstrained 600 W Steady SM Clock (MHz, right)")
+    ax2.set_ylabel("600 W Steady SM Clock (MHz)", fontweight="bold", color="#FCA5A5")
+    ax2.tick_params(axis="y", labelcolor="#FCA5A5")
+    ax2.set_ylim(2220, 2745); ax2.spines["top"].set_visible(False)
+
+    ax1.text(75.8, 143.2, "SAFE ZONE (<81 MB)\n0 GDDR7 spill, 2610 MHz", ha="center", va="top",
+             fontsize=7.5, fontweight="bold", color=EM_HI)
+    ax1.text(83.2, 143.2, "POWER CLIFF\n81–85 MB (-225 MHz!)", ha="center", va="top",
+             fontsize=7.4, fontweight="bold", color="#FCD34D")
+    ax1.text(88.3, 143.2, "CYCLE + PWR\nTHRASH (>85 MB)", ha="center", va="top",
+             fontsize=7.4, fontweight="bold", color="#FCA5A5")
+
+    ax2.annotate("GS=24 Champion\n72.5 MB @ 2610 MHz", xy=(72.5, 2604), xytext=(72.0, 2445),
+                 fontsize=7.5, fontweight="bold", color=EM_HI,
+                 bbox=dict(boxstyle="round,pad=0.24", facecolor="#072219", edgecolor=EM_C, lw=0.9),
+                 arrowprops=dict(arrowstyle="->", color=EM_HI, lw=1.0))
+    ax2.annotate("GS=28 (166 SM)\n89 MB -> 2287 MHz (-323 MHz!)", xy=(88.85, 2287), xytext=(79.5, 2248),
+                 fontsize=7.4, fontweight="bold", color="#FCA5A5",
+                 bbox=dict(boxstyle="round,pad=0.24", facecolor="#290D0E", edgecolor=CORAL, lw=0.9),
+                 arrowprops=dict(arrowstyle="->", color=CORAL, lw=1.0))
+
+    lines = l1 + l2
+    leg = ax1.legend(lines, [l.get_label() for l in lines], loc="upper center", bbox_to_anchor=(0.5, 1.16), ncol=2, fontsize=7.4)
+    for t in leg.get_texts(): t.set_color("#D4D4DC")
+    ax1.set_title("The Two-Faced L2 Cliff on RTX 5090: DRAM Power Throttling Hits Before Cycle Stalls", pad=30)
+    fig.tight_layout()
+    fig.savefig(f"{OUT}/fig4_l2_power_cliff.png", dpi=300, bbox_inches="tight", facecolor=BG)
+    plt.close(fig)
+
+
+def fig5_dark():
+    fig, ax = plt.subplots(figsize=(8.6, 3.6), dpi=300)
+    labels = ["RetiredCoder\nv4.0 (inv=7)", "Stage 6\n(1-way cubit)", "Stage 9 v3\n(2-way drop-in)", "Stage 10\nDrop-in (Track A)", "Track B v1\n(GS28+inv4+KBt)", "Track B v2\n(Full Stack s4k)"]
+    vals_1582 = [13.027, 14.462, 15.616, 15.900, 16.306, 16.511]
+    vals_1672 = [13.809, 15.285, 16.523, 16.805, 17.253, 17.450]
+    colors    = [RC_C, "#3B82F6", "#2563EB", S10_C, "#059669", EM_C]
+    x = np.arange(len(labels)); w = 0.55
+    bars = ax.bar(x, vals_1672, w, color=colors, edgecolor=BG, lw=0.8)
+
+    for i, (bar, v67, v58) in enumerate(zip(bars, vals_1672, vals_1582)):
+        pct = 100.0 * (v58 / vals_1582[0] - 1.0)
+        pstr = "baseline" if i == 0 else f"+{pct:.1f}%"
+        ax.text(bar.get_x()+bar.get_width()/2, v67 + 0.25, f"{v67:.2f} GH/s",
+                ha="center", va="bottom", fontsize=7.9,
+                fontweight="bold" if i >= 3 else "normal",
+                color=EM_HI if i == 5 else "#E2E8F0")
+        ax.text(bar.get_x()+bar.get_width()/2, v67 - 1.25, pstr,
+                ha="center", va="center", fontsize=7.5, fontweight="bold", color="#FFFFFF")
+        ax.text(bar.get_x()+bar.get_width()/2, 0.9, f"{v58:.2f}\n@1582",
+                ha="center", va="bottom", fontsize=6.8, color="#E2E8F0", alpha=0.85)
+
+    ax.annotate("Track A Drop-in\n(+22.1% vs RC)", xy=(3, 18.05), xytext=(1.8, 20.1),
+                fontsize=7.4, fontweight="bold", color="#7DD3FC",
+                bbox=dict(boxstyle="round,pad=0.22", facecolor="#082436", edgecolor=S10_C, lw=0.8),
+                arrowprops=dict(arrowstyle="->", color=S10_C, lw=0.9))
+    ax.annotate("Track B v2 Champion\n+26.74% iso-clock vs RC!", xy=(5, 18.70), xytext=(3.55, 20.2),
+                fontsize=7.6, fontweight="bold", color=EM_HI,
+                bbox=dict(boxstyle="round,pad=0.24", facecolor="#072219", edgecolor=EM_C, lw=0.9),
+                arrowprops=dict(arrowstyle="->", color=EM_HI, lw=1.0))
+
+    ax.set_ylabel("Total Throughput @ 1672 MHz (GKeys/s)", fontweight="bold")
+    ax.set_title("RTX PRO 6000 Blackwell (188 SM, 128 MB L2) — Pure Iso-Clock Progression", pad=10)
+    ax.set_xticks(x); ax.set_xticklabels(labels, fontweight="bold", color=INK, fontsize=8.0)
+    ax.set_ylim(0, 22.5)
+    ax.yaxis.grid(True, linestyle="--", alpha=0.55, color=GRID); ax.set_axisbelow(True)
+    ax.spines["top"].set_visible(False); ax.spines["right"].set_visible(False)
+    fig.tight_layout()
+    fig.savefig(f"{OUT}/fig5_pro6000_isoclock.png", dpi=300, bbox_inches="tight", facecolor=BG)
+    plt.close(fig)
+
+
+def fig6_dark():
+    fig, ax = plt.subplots(figsize=(8.6, 3.15), dpi=300)
+    ax.set_xlim(0, 100); ax.set_ylim(0, 38); ax.axis("off")
+
+    def box(x, y, w, h, text, fc, ec, tc=INK, fs=7.2, bold=True):
+        p = FancyBboxPatch((x, y), w, h, boxstyle="round,pad=0.35,rounding_size=0.8", facecolor=fc, edgecolor=ec, lw=1.0)
+        ax.add_patch(p)
+        ax.text(x+w/2, y+h/2, text, ha="center", va="center", fontsize=fs, fontweight="bold" if bold else "normal", color=tc)
+
+    ax.text(1.0, 35.5, "A. RetiredCoder v4.0 — Synchronous Monolithic Loop (163 Prod + 7 Inv SM, STEP=1000)", fontsize=8.9, fontweight="bold", color=MUTED)
+    ax.text(1.0, 30.2, "GPU\n(null)", fontsize=7.4, fontweight="bold", color=MUTED, va="center")
+    ax.text(1.0, 24.0, "CPU\nHost", fontsize=7.4, fontweight="bold", color=MUTED, va="center")
+
+    box(8, 28.0, 29, 4.4, "Monolithic KernelA (170 SM, 56 inv w)\n~49.7 ms (171 OPEX)", "#27272F", "#52525E", fs=6.9)
+    box(37.5, 28.0, 5.2, 4.4, "KB\n1.4", "#32323D", "#52525E", fs=6.7)
+    box(43.2, 28.0, 2.2, 4.4, "C", "#3F3F4D", "#646474", fs=6.7)
+    box(46.0, 28.0, 10.5, 4.4, "GPU IDLE\n~1.5–2.0 ms!", "#2A1215", CORAL, tc="#FCA5A5", fs=6.9)
+    box(57.2, 28.0, 29, 4.4, "Monolithic KernelA (iter t+1)", "#27272F", "#52525E", fs=6.9)
+    box(86.7, 28.0, 5.2, 4.4, "KB", "#32323D", "#52525E", fs=6.7)
+    box(92.4, 28.0, 6.2, 4.4, "IDLE", "#2A1215", CORAL, tc="#FCA5A5", fs=6.7)
+
+    box(46.0, 22.0, 10.5, 4.0, "D2H + AddPts\n+ dbg/lcnt sync", "#2A1F0B", AMBER, tc="#FCD34D", fs=6.5)
+    ax.annotate("", xy=(46.2, 26.2), xytext=(45.2, 28.0), arrowprops=dict(arrowstyle="->", color=AMBER, lw=1.0))
+    ax.annotate("", xy=(57.2, 28.0), xytext=(56.4, 26.0), arrowprops=dict(arrowstyle="->", color=AMBER, lw=1.0))
+
+    ax.plot([1, 99], [19.6, 19.6], linestyle="--", color=GRID, lw=1.0)
+
+    ax.text(1.0, 17.2, "B. Stage 10 Full-Stack (rckangaroo_5090_full) — 2-Stream + Double-Buffered Async Pipeline (STEP=2000)", fontsize=8.9, fontweight="bold", color=EM_HI)
+    ax.text(1.0, 13.0, "streamInv\n(hi-prio)", fontsize=7.0, fontweight="bold", color="#7DD3FC", va="center")
+    ax.text(1.0,  7.7, "streamA\n(164 SM)", fontsize=7.0, fontweight="bold", color=EM_HI, va="center")
+    ax.text(1.0,  2.5, "streamDma\n+ CPU", fontsize=7.0, fontweight="bold", color="#A5B4FC", va="center")
+
+    box(11, 11.2, 36.5, 3.6, "KernelInv (6 SM, 47w K=1, 0 KB LDS, MAX_WARPS=2048)", "#082A3F", S10_C, tc="#E0F2FE", fs=6.9)
+    box(11,  6.0, 36.5, 3.8, "ka5090_fast (164 SM, GS=24, cSlots=20, 60MB L2) -> DPs_dev[0]", "#063526", EM_C, tc="#ECFDF5", fs=6.8)
+    box(48.0, 6.0, 5.2, 3.8, "KB_t\n164", "#064E3B", EM_HI, tc="#ECFDF5", fs=6.6)
+    box(53.6, 6.0, 2.0, 3.8, "C", "#0D5944", EM_HI, tc="#ECFDF5", fs=6.5)
+
+    box(56.0, 11.2, 36.5, 3.6, "KernelInv (iter t+1, queued ahead — 0.00 ms host bubble!)", "#082A3F", S10_C, tc="#E0F2FE", fs=6.9)
+    box(56.0,  6.0, 36.5, 3.8, "ka5090_fast (iter t+1) -> DPs_dev[1]  (2-in-flight queue!)", "#063526", EM_C, tc="#ECFDF5", fs=6.8)
+    box(93.0,  6.0, 5.5, 3.8, "KB_t+C", "#064E3B", EM_HI, tc="#ECFDF5", fs=6.4)
+
+    box(55.8, 0.8, 22.8, 3.6, "Pinned D2H (0.12 ms) + AddPointsToList\n100% hidden under GPU iter t+1", "#1B1B3A", INDIGO, tc="#E0E7FF", fs=6.3)
+    ax.annotate("", xy=(55.8, 3.6), xytext=(55.0, 6.0), arrowprops=dict(arrowstyle="->", color=INDIGO, lw=1.1))
+    ax.text(80.2, 2.6, "0.00 ms GPU idle gap\n+655 MKeys/s live vs Drop-in\n(+4,132 MKeys/s vs RC!)",
+            fontsize=6.9, fontweight="bold", color=EM_HI, va="center")
+
+    fig.tight_layout()
+    fig.savefig(f"{OUT}/fig6_pipeline_arch.png", dpi=300, bbox_inches="tight", facecolor=BG)
+    plt.close(fig)
+
+
+if __name__ == "__main__":
+    art = make_dot_matrix_art()
+    print("=== HERO DOT-MATRIX ART PREVIEW ===")
+    print(art)
+    fig1_dark(); fig2_dark(); fig3_dark(); fig4_dark(); fig5_dark(); fig6_dark()
+    print("Generated all 6 dark-mode obsidian figures in", OUT)
