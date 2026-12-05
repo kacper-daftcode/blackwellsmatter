@@ -73,6 +73,7 @@
     <button class="tab-btn active" onclick="setCard(0, this)">#001 · 25.36 GH/s 5090</button>
     <button class="tab-btn" onclick="setCard(1, this)">#002 · 112.5 GB/s rtx-p2p</button>
     <button class="tab-btn" onclick="setCard(2, this)">#003 · cubit + blackwell-isa</button>
+    <button class="tab-btn" onclick="setCard(3, this)">#004 · SM120 MoE SASS</button>
   </div>
   <div style="color: var(--dim);">Tip: append <code>?clean=1</code> for chrome-free 16:9 X screenshot</div>
 </div>
@@ -181,6 +182,18 @@ const CARDS = [
       ["4 ARCHS", "BLACKWELL TARGETS", "RTX 5090 · B300 · B200 · DGX Spark", false],
     ],
     foot: "Rust 1.87+ · zero nvcc / ptxas · fail-closed silicon guards · MIT License · 2026-12-05"
+  },
+  {
+    credit: "vllm-moet · sm120 / b300 · bare-metal moe sass",
+    title: "SM120 & B300 Bare-Metal MoE Tricks",
+    sub: "GLM-5.3 753B EXL3 & DeepSeek-V4.1-Flash · cubit SASS · IMAD|SHF dual-ALU · HMMA Y=1 · L2::evict_first",
+    cols: [
+      ["0.94", "IMAD | SHF ISSUE", "vs 0.50 single · 0.66 A|B port", true],
+      ["0.02%", "HMMA Y=1 SKEW", "down from 26% intra-quad skew", false],
+      ["6,023", "TOK/S 131K PREFILL", "ws8-v3 · +25.5% EXL3 · +11% FP4", false],
+      ["-56%", "KV L2 EVICTION", "UR6:UR7=0x12f00000 · -8% decode", false],
+    ],
+    foot: "8× RTX PRO 6000 · HGX B300 sm_103a · 573+633 silicon stall cells · mean|dlp|=0.0000 · 2026-12-05"
   }
 ];
 

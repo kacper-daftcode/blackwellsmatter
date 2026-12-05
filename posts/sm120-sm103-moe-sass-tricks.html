@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>#004 SM120 &amp; B300 Bare-Metal MoE SASS Tricks — blackwellsmatter.com</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+
+<header class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="../index.html"><span class="brand-bracket">[</span>BlackwellsMatter<span class="brand-bracket">]</span></a>
+    <nav class="nav-links">
+      <a href="../index.html#dispatches" class="active">dispatches</a>
+      <a href="../index.html#stack">stack</a>
+      <a href="../index.html#laws">silicon laws</a>
+      <a href="../card.html">x-card</a>
+    </nav>
+    <div class="measured-pill"><span class="dot-live"></span>MEASURED</div>
+  </div>
+</header>
+
+<article class="article">
+  <div class="article-crumb"><a href="../index.html">← blackwellsmatter.com</a> / dispatches / #004 · 2026-12-05</div>
+
+  <div class="hero-card" style="margin: 0 0 28px; padding: 24px 28px 20px;">
+    <div class="hero-card-top">
+      <div class="hero-brand">DISPATCH #004 · VLLM-MOET &amp; CUBIT SILICON TRICKS</div>
+      <div class="measured-pill"><span class="dot-live"></span>RTX PRO 6000 &amp; B300</div>
+    </div>
+    <h1 class="hero-title" style="font-size:28px; margin-top:8px;">SM120 &amp; B300 Bare-Metal MoE Tricks: Dual-ALU Pairing, Quadrant Yield Flags, L2::evict_first SASS &amp; Silicon Hazard Laws</h1>
+    <p class="hero-sub">vLLM-Moet + cubit + blackwell-isa · GLM-5.3 753B EXL3 &amp; DeepSeek-V4.1-Flash · empirical counter probes @ 1680 MHz &amp; B300 sm_103a</p>
+    <div class="telemetry-grid">
+      <div><div class="t-val em">0.94</div><div class="t-lbl">IMAD | SHF ISSUE</div><div class="t-sub">vs 0.50 single / 0.66 A|B</div></div>
+      <div><div class="t-val">0.02%</div><div class="t-lbl">HMMA Y=1 SKEW</div><div class="t-sub">down from 26% intra-quad skew</div></div>
+      <div><div class="t-val">6,023</div><div class="t-lbl">TOK/S 131K PREFILL</div><div class="t-sub">+25.5% vs EXL3 · +11% vs NVFP4</div></div>
+      <div><div class="t-val">-56%</div><div class="t-lbl">KV L2 EVICTION</div><div class="t-sub">UR6:UR7=0x12f00000 · -8% decode</div></div>
+    </div>
+  </div>
+
+  <h2><span class="idx">01</span> Why Low-Level Silicon Law Beats "Just Trusting ncu &amp; ptxas"</h2>
+  <p>
+    While serving 753B-parameter Mixture-of-Experts models (<strong>GLM-5.3 EXL3</strong>, <strong>DeepSeek-V4.1-Flash</strong>, <strong>Inkling-2-Small</strong>) on Blackwell in <a href="https://github.com/kacper-daftcode/vLLM-Moet"><code>vLLM-Moet</code></a>, we repeatedly hit performance walls that Nsight Compute (<code>ncu</code>) hides completely: per-subpipe utilization counters sit below <code>36%</code> while a warp stalls on <code>math_pipe_throttle</code>, warp-specialized <code>HMMA + ALU</code> CTAs suffer unexplained 26% tail skew, and streaming 151–201 MB of expert weights per layer silently destroys KV-cache hit rates in L2.
+  </p>
+  <p>
+    Because <a href="https://github.com/kacper-daftcode/cubit"><code>cubit</code></a> and <a href="https://github.com/kacper-daftcode/blackwell-isa"><code>blackwell-isa</code></a> let us assemble single-instruction micro-probes and complete production MoE cubins directly to 128-bit Blackwell SASS, we mapped the actual execution units, quadrant interference, L2 cache-descriptor registers, and hazard floors on both <strong>RTX PRO 6000 Blackwell (<code>sm_120</code>)</strong> and <strong>HGX B300 (<code>sm_103a</code>)</strong>. Here are the four highest-leverage tricks extracted straight from production silicon.
+  </p>
+
+  <h2><span class="idx">02</span> The SM120 Hidden ALU Subunit Map (<code>IMAD | SHF = 0.94</code>)</h2>
+  <p>
+    In quantized LLM decode kernels (e.g. EXL3 / 2-bit / 3-bit MUL1 trellis dequantization at <code>M=1..8</code>), performance is <strong>ALU-issue-throughput bound</strong>. To expose the real physical execution ports inside each SM120 SMSP scheduler, we ran a 16-warp, 1-CTA probe on locked-clock RTX PRO 6000 (<code>1680 MHz</code>), pairing instruction classes on the <em>exact same scheduler</em> via <code>warpid &amp; 0x4</code> (2+2 warps per scheduler, 512 back-to-back ops, 8-register ILP rotation, timed with <code>SR_CLOCKLO</code>).
+  </p>
+
+  <figure>
+    <img src="../assets/figs/fig7_sm120_alu_subunits.png" alt="SM120 ALU Subunit Map and HMMA Quadrant Sharing">
+    <figcaption><strong>Figure 1 — SM120 Execution Physics (RTX PRO 6000 @ 1680 MHz):</strong> (A) Three hidden ALU classes govern issue rate — only <code>Class A | S</code> (<code>IMAD | SHF/SGXT</code>) approaches dual issue at <code>0.94 instr/cyc/sched</code>. (B) Cross-quadrant <code>HMMA × EXL3-ALU</code> achieves zero interference (<code>S/W = 2.000</code>), while setting <code>Y=1</code> on <code>HMMA</code> in warp-specialized CTAs collapses intra-quadrant skew from <code>26%</code> to <code>0.02%</code>.</figcaption>
+  </figure>
+
+  <table>
+    <thead>
+      <tr>
+        <th>SM120 Scheduler Pairing (16w, 4w/SMSP)</th>
+        <th class="num">Combined instr/cyc/sched</th>
+        <th>Physical Unit Verdict</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Any single class (<code>IMAD</code>, <code>IDP.4A</code>, <code>HFMA2</code>, <code>HADD2</code>, <code>LOP3</code>, <code>PRMT</code>, <code>SHF</code>, <code>SGXT</code>)</td>
+        <td class="num">0.50</td>
+        <td>Hard single-class ceiling (single warp w/ 8-way ILP: <code>2.13 cy/instr</code> ≈ 0.47/cyc).</td>
+      </tr>
+      <tr>
+        <td>Within <strong>Class A ("math")</strong>: <code>IMAD | IDP.4A</code>, <code>IMAD | HFMA2</code>, <code>IMAD | HADD2</code></td>
+        <td class="num">0.50</td>
+        <td><strong>FP16 ALU lives on the integer multiply unit!</strong> ISA pipe names do not match silicon.</td>
+      </tr>
+      <tr>
+        <td>Within <strong>Port B/S</strong>: <code>LOP3 | PRMT</code>, <code>LOP3 | SHF</code>, <code>PRMT | SGXT</code></td>
+        <td class="num">0.50</td>
+        <td>Trading <code>LOP3 ↔ PRMT</code> changes nothing — identical port.</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>Class A | B</strong> (<code>IMAD | LOP3</code>, <code>IMAD | PRMT</code>, <code>HADD2 | LOP3</code>)</td>
+        <td class="num">0.66</td>
+        <td>Partial co-issue; budget <code>LOP3 + PRMT ≤ 33%</code> of total ops.</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>Class A | S</strong> (<code>IMAD | SHF</code>, <code>IMAD | SGXT</code>)</td>
+        <td class="num">0.94</td>
+        <td><strong>Near dual-issue!</strong> Bit-extract via <code>SGXT.U32</code> (S) instead of <code>LOP3</code> AND (B).</td>
+      </tr>
+      <tr>
+        <td><code>IMAD | HMMA</code> (positive control)</td>
+        <td class="num">separate</td>
+        <td>Tensor pipe is a fully independent domain (<code>HMMA.16816.F32</code> = full rate <code>63.83 cy</code> on PRO 6000).</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <ul>
+    <li><strong>Rule 1 — Swap <code>LOP3</code> bit-masks to <code>SGXT.U32</code> (Class S) and <code>PRMT</code> folds to <code>HADD2.H1H1A</code> (Class A):</strong> In an A-dominated codebook decode chain (<code>IMAD → IDP.4A → HFMA2</code>), moving bit-extraction off Port B onto <code>SGXT.U32</code> gives extraction nearly for free (<code>0.94</code> combined rate). Replacing a <code>PRMT</code> in every lo+hi FP16 fold with <code>HADD2.H1H1A Rd, w, w</code> delivered <strong>1.20×</strong> over the <code>nvcc</code> wave kernel on K1-cb0.</li>
+    <li><strong>Rule 2 — Hardware smooths over ~8–32 ops; keep scoreboard waits at phase heads:</strong> 8-op single-class blocks nearly match perfect op-by-op interleaving (<code>6.17</code> vs <code>6.11 cy/instr</code>), while 128-op blocks degrade to <code>7.40</code>. Because SASS issue is strictly in-order, moving a scoreboard wait mid-stream to "interleave" tiles <em>stalls the entire warp</em> (+0.6 to +2.0 µs measured regressions on <code>ucb2</code>).</li>
+    <li><strong>Rule 3 — 3-source RF read-port ceiling:</strong> In <code>clockbench_exl3</code> (<code>w=8</code>), <code>SGXT + IMAD</code> and <code>PRMT + IMAD</code> run in full parallel (<code>16.02 cy</code>, <code>0.996× max</code>), whereas 3-source <code>IDP</code> / <code>HFMA2</code> paired with <code>SGXT</code>/<code>PRMT</code>/<code>IADD3</code> hit <code>23.7–24.1 cy</code> (<code>1.50× max</code>) due to 3-source register-file read-port pressure.</li>
+  </ul>
+
+  <h2><span class="idx">03</span> Quadrant Scheduling &amp; The <code>HMMA Y=1</code> Yield-Flag Miracle</h2>
+  <p>
+    For <strong>GLM-5.3 753B</strong> EXL3 prefill (<code>x4c-ws8-v3</code> in <code>vLLM-Moet</code>), we replaced an <strong>11,219-instruction</strong> baseline kernel with a hand-generated <strong>769–808 instruction</strong> warp-specialized SM120 SASS kernel (<code>gen_exl3_wave_x4c_ws8_v3.py</code>): <strong>8 MMA warps</strong> (32×32 tiles, cutting <code>LDS.128</code> by 33% and reusing each <code>B</code> load across 4 <code>HMMA</code>s) paired with <strong>8 DECODE warps</strong> (symmetric 8-warp <code>LDGSTS</code>, cross-round <code>LDG</code> prefetch, <code>F2FP</code> + <code>STG.E.128</code> epilogue).
+  </p>
+  <p>
+    Our quadrant probe revealed two razor-sharp rules:
+  </p>
+  <ul>
+    <li><strong>Zero Cross-Quadrant Interference:</strong> Pairing an <code>HMMA.16816.F32</code> warp with an <code>EXL3-ALU</code> decode warp on distinct quadrants (<code>wid % 4</code>: <code>(0,1)</code>, <code>(0,2)</code>, <code>(0,3)</code>) measures exact <strong><code>S/W = 2.000</code></strong> (<code>1.000× / 1.000×</code>). Co-locating them in the same quadrant <code>(0,4)</code> costs ~12% per stream (<code>S/W = 1.775</code>).</li>
+    <li><strong>Flipping One Control Bit (<code>Y=1</code> on <code>HMMA</code> Only):</strong> In warp-specialized mixes sharing quadrants (<code>pair_8+4</code>), leaving the SASS yield hint <code>Y=0</code> on <code>HMMA</code> caused a brutal <strong>26% completion skew</strong> across warps (<code>3.54M..4.48M</code> cycles). Setting <strong><code>Y=1</code> on <code>HMMA</code></strong> (while leaving <code>Y=0</code> on EXL3-ALU — setting <code>Y=1</code> on ALU actually hurts <code>HMMA</code>) collapsed the spread to <strong>0.02%</strong> (<code>4.437M..4.438M</code> cycles) and raised combined throughput (<code>1.78 → 1.82</code> streams)!</li>
+  </ul>
+
+  <figure>
+    <img src="../assets/figs/fig8_glm53_exl3_sass.png" alt="GLM-5.3 753B EXL3 SASS Prefill and L2::evict_first Decode">
+    <figcaption><strong>Figure 2 — Production Impact on GLM-5.3 753B (8× RTX PRO 6000, TP4×PP2):</strong> (A) Warp-specialized <code>ws8-v3</code> SASS + deterministic token-major gather boosts cold 131K prefill to <strong>6,023 tok/s</strong> (+25.5% vs prior EXL3, +11% vs NVFP4; +22% at 262K). (B) Synthesizing <code>L2::evict_first</code> (<code>UR6:UR7=0x12f00000</code>) into EXL3 decode SASS cuts KV L2 eviction by 53–56% and trims E2E decode step latency by 6–8% at zero accuracy delta.</figcaption>
+  </figure>
+
+  <h2><span class="idx">04</span> Synthesizing <code>L2::evict_first</code> (<code>0x12f00000</code>) Directly in Decode SASS</h2>
+  <p>
+    On MoE down-projections (<code>dk</code>, <code>N=6144</code>) and wide decode batches, 48 CTAs share the exact same 64 KB activation slab and hot KV cache while streaming <strong>151–201 MB of single-use expert weights</strong> through L2. Left with default cache policies, those one-shot weights evict the KV cache and activations on every layer.
+  </p>
+  <p>
+    In <code>gen_exl3_m8_l2ef.py</code>, we synthesized SM120's L2 cache-policy descriptor directly into the <code>.regcount 64</code> decode cubins: loading <code>0x12f00000</code> (<code>L2::evict_first</code>) into <code>UR6:UR7</code> and attaching it to all streaming weight <code>LDGSTS.E.64</code> loads (<code>24× uk</code>, <code>4× dk</code>) — while keeping activation <code>LDGSTS.E</code> loads on normal <code>UR4</code> and normal <code>STG.E.U16</code> stores. On <code>ws8-v3</code> prefill, tagging <code>dk</code> weight loads <code>LDG.E.EF</code> cut <code>dk3</code> by <strong>-8.2%</strong>, <code>dk4</code> by <strong>-8.5%</strong>, and the downstream deterministic <code>x4c_out</code> gather (which replaced <code>atomicAdd</code> scatter to hit <strong>0.600 ms/layer = 1.56 TB/s = 92% GDDR7 peak</strong>) by <strong>-4.0%</strong>.
+  </p>
+
+<pre><span class="cm">// cubit SM120 SASS idiom: L2::evict_first cache descriptor on streaming MoE weights (m8_l2ef)</span>
+[B------:R-:W-:Y:S01] <span class="kw">UMOV</span>          <span class="hi">UR6</span>, 0x12f00000 ;               <span class="cm">// SM120 L2::evict_first policy lo</span>
+[B------:R-:W-:Y:S01] <span class="kw">UMOV</span>          <span class="hi">UR7</span>, URZ ;                      <span class="cm">// cache descriptor pair UR6:UR7</span>
+[B------:R-:W0:Y:S02] <span class="kw">LDGSTS.E.64</span>   [R_smem], desc[<span class="hi">UR6</span>][R_wt.64] ;  <span class="cm">// 1-shot weights -> evict first!</span>
+[B------:R-:W1:Y:S02] <span class="kw">LDGSTS.E.128</span>  [R_act_s], desc[UR4][R_act.64] ;<span class="cm">// shared activations stay hot in L2</span>
+
+<span class="cm">// Warp-specialized 8 MMA + 8 DECODE: Y=1 on HMMA collapses 26% intra-quadrant skew -> 0.02%</span>
+[B0-----:R-:W-:<span class="hi">Y</span>:S02] <span class="kw">HMMA.16816.F32</span> R32, R16, R24, R32 ;            <span class="cm">// Y=1 yields smoothly to ALU partner</span></pre>
+
+  <p>
+    Result on 8× RTX PRO 6000 (<code>TP4×PP2</code>, 1M context): <strong>-53% to -56% KV L2 eviction</strong>, <strong>-6.1% to -8.0% end-to-end decode step latency</strong> across <code>C=8..32</code> (<strong>1,104–1,122 tok/s</strong> at <code>C=32</code>, and <strong>646 tok/s</strong> on 4× PRO 6000 with <code>EXL3 3.08</code> + <code>Exl3Arena</code> passing 3/3 needle at <strong>750K context</strong>), with <strong><code>mean|Δlp| = 0.0000</code></strong> and <strong><code>top-1 = 1.000</code></strong> exact parity!
+  </p>
+
+  <h2><span class="idx">05</span> Silicon Hazard Laws Measured Across SM120 &amp; B300 (<code>sm_103a</code>)</h2>
+  <p>
+    Building <code>cubit</code>'s opt-in scheduler (<code>CUBIT_SYNC_CLASSES=1</code>, <code>CUBIT_SCHED2_LAT=sm120|sm103a</code>, <code>CUBIT_FLAG_RULE=1</code> — matching <code>ptxas</code>'s yield flag on <strong>17,704 / 17,704 words</strong> across five SM120 listings) forced us to empirically probe 633 pair latency cells on B300 (<code>sm_103a</code>) and 573 three-column-verified cells on SM120. Every single law below broke real MoE kernels until locked into silicon-verified rules:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Hardware Hazard (SM120 / B300 <code>sm_103a</code>)</th>
+        <th class="num">Measured Floor</th>
+        <th>Failure Mode if Violated on Silicon</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl">
+        <td><strong><code>UBLKCP.S.G</code> (TMA Bulk Load)</strong></td>
+        <td class="num"><code>S12</code> (no Y)</td>
+        <td>Hardware issue law, not latency: <code>S01/S02/S04/S08</code> fail with <code>CUDA_ERROR_LAUNCH_FAILED</code>; <code>S12</code> clean.</td>
+      </tr>
+      <tr>
+        <td><strong><code>QMMA</code> Operand Hold vs Fixed Overwriter</strong></td>
+        <td class="num"><code>8 cy</code> (WAR)</td>
+        <td>Overwriting A/B or accum regs 2–4 cy after <code>QMMA</code> corrupts bits — <em>even behind a waited read barrier!</em></td>
+      </tr>
+      <tr>
+        <td><strong><code>F2F.BF16.F32</code> Conversion</strong></td>
+        <td class="num">Scoreboard</td>
+        <td>Hidden variable-latency op: reading without a write barrier returns wrong bits at <em>every</em> stall up to <code>S15</code>.</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>@P</code> Guard &amp; <code>LDGSTS</code> Trailing Predicate <code>P2</code></strong></td>
+        <td class="num"><code>S13</code> (no Y)</td>
+        <td>Razor-sharp <code>12 → 13</code> cliff on SM120 &amp; B300 (<code>99.2–100%</code> wrong at <code>S12</code>; 6,377/6,377 B300 <code>ptxas</code> pairs use <code>S13</code>).</td>
+      </tr>
+      <tr>
+        <td><strong>B300 <code>STS</code> vs <code>STS.128</code> Address Latency</strong></td>
+        <td class="num"><code>2</code> vs <code>5/3/0</code></td>
+        <td>Lowering <code>LEA/IADD3/IMAD → STS.128</code> below <code>5</code> triggers <code>0xe30 MISALIGNED_ADDRESS</code> on B300.</td>
+      </tr>
+      <tr>
+        <td><strong>B300 <code>ALU ↔ IMAD</code> Cross-Path Penalty</strong></td>
+        <td class="num"><code>5 cy</code> (+1)</td>
+        <td><code>ALU → ALU</code> and <code>IMAD → IMAD</code> pass at <code>S04</code>, but crossing <code>ALU ↔ IMAD</code> fails 655,360/655,360 threads at <code>S04</code> (needs <code>S05</code>).</td>
+      </tr>
+      <tr>
+        <td><strong><code>USETMAXREG.TRY_ALLOC</code> &amp; <code>SYNCS.PHASECHK</code></strong></td>
+        <td class="num">Barrier + <code>S02</code></td>
+        <td>Without write barrier: <code>TRY_ALLOC</code> hangs at all stalls; <code>PHASECHK</code> fails 327,680/327,680 threads even at <code>S15</code>.</td>
+      </tr>
+      <tr>
+        <td><strong><code>LDCU.256</code> (<code>0xdac</code>) on SM120 Silicon</strong></td>
+        <td class="num">Traps <code>Xid 13</code></td>
+        <td>Decodes cleanly in <code>nvdisasm -b SM120</code>, yet traps <code>ILLEGAL_INSTRUCTION (715)</code> on GB202GL — use <code>LDCU.128</code>!</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="callout">
+    <div class="callout-title">Open-Source Reproducibility — Every Probe &amp; Generator Is Public</div>
+    <p>Every ALU subunit probe (<code>docs/sm120-alu-subunits.md</code>), quadrant test (<code>probe_t3_quadrant_sm120.py</code>), and EXL3 SASS generator (<code>gen_exl3_wave_x4c_ws8_v3.py</code>, <code>gen_exl3_m8_l2ef.py</code>) lives in <a href="https://github.com/kacper-daftcode/vLLM-Moet"><code>kacper-daftcode/vLLM-Moet</code></a>, and all 573 SM120 + 633 B300 silicon latency cells ship inside <a href="https://github.com/kacper-daftcode/cubit"><code>kacper-daftcode/cubit</code></a>.</p>
+  </div>
+
+  <div class="hero-foot" style="border-top:1px solid var(--border); padding-top:18px; margin-top:26px;">
+    <a class="btn" href="mercury-949-ptxas-knobs.html">← Prev: #003 Mercury</a>
+    <div class="hero-actions">
+      <a class="btn" href="../card.html?card=3">View 16:9 X-Card</a>
+      <a class="btn primary" href="https://github.com/kacper-daftcode/vLLM-Moet">GitHub: vLLM-Moet →</a>
+    </div>
+  </div>
+</article>
+
+<footer class="footer">
+  <div class="footer-inner">
+    <div><strong>blackwellsmatter.com</strong> · Dispatch #004 · 2026-12-05</div>
+    <div class="footer-links">
+      <a href="../index.html">home</a>
+      <a href="https://github.com/kacper-daftcode/vLLM-Moet">vLLM-Moet</a>
+      <a href="https://github.com/kacper-daftcode/cubit">cubit</a>
+      <a href="https://github.com/kacper-daftcode/blackwell-isa">blackwell-isa</a>
+      <a href="../card.html?card=3">x-card</a>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

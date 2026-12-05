@@ -409,9 +409,143 @@ def fig6_dark():
     plt.close(fig)
 
 
+def fig7_sm120_alu_subunits():
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.2, 4.0))
+    fig.patch.set_facecolor(BG)
+
+    # Panel A: SM120 ALU Subunit Pairing Throughput (RTX PRO 6000 @ 1680 MHz, 16w)
+    labels = [
+        "Any single class\n(IMAD/HFMA2/LOP3/SHF)",
+        "Within Class A\n(IMAD | HFMA2)",
+        "Within Port B/S\n(LOP3 | PRMT / SHF)",
+        "2:1 B-heavy\n(33:0:67 stream)",
+        "Class A | B\n(IMAD | LOP3/PRMT)",
+        "MUL1 3-bit down\n(48:36:17 ucb3)",
+        "Class A | S\n(IMAD | SHF/SGXT)",
+    ]
+    vals = [0.50, 0.50, 0.50, 0.576, 0.66, 0.745, 0.94]
+    cols = [RC_C, RC_C, RC_C, AMBER, S10_C, INDIGO, EM_C]
+    y = np.arange(len(labels))
+    bars = ax1.barh(y, vals, height=0.62, color=cols, edgecolor=BG, linewidth=0.8)
+    ax1.axvline(0.50, color=MUTED, linestyle="--", linewidth=0.9, alpha=0.6)
+    ax1.axvline(1.00, color=EM_HI, linestyle=":", linewidth=0.9, alpha=0.5)
+    for b, v in zip(bars, vals):
+        ax1.text(v + 0.015, b.get_y() + b.get_height()/2, f"{v:.2f}" if v in (0.50, 0.66, 0.94) else f"{v:.3f}",
+                 va="center", fontsize=8.0, fontweight="bold", color=EM_HI if v >= 0.9 else INK)
+    ax1.set_yticks(y); ax1.set_yticklabels(labels, fontsize=7.6, color="#D4D4DC")
+    ax1.set_xlim(0, 1.08)
+    ax1.set_xlabel("Combined instr / cycle / SMSP scheduler")
+    ax1.set_title("A. SM120 Hidden ALU Subunit Map (1680 MHz)", pad=8, fontsize=9.8)
+    ax1.grid(axis="x", linestyle="--", color=GRID); ax1.set_axisbelow(True)
+    ax1.spines["top"].set_visible(False); ax1.spines["right"].set_visible(False)
+
+    # Panel B: HMMA x EXL3-ALU Quadrant Sharing & Y=1 Yield-Flag Skew Collapse
+    cats = ["Cross-Quad\n(0,1)/(0,2)/(0,3)", "Same-Quad\n(0,4) Y=0", "Warp-Spec 8+4\nHMMA Y=0", "Warp-Spec 8+4\nHMMA Y=1"]
+    sw = [2.000, 1.775, 1.78, 1.82]
+    skew = [0.0, 12.0, 26.0, 0.02]
+    x = np.arange(len(cats))
+    b_sw = ax2.bar(x - 0.17, sw, width=0.33, color=[S10_C, AMBER, CORAL, EM_C], edgecolor=BG, label="Combined streams (S/W)")
+    ax2_r = ax2.twinx()
+    b_sk = ax2_r.bar(x + 0.17, skew, width=0.33, color=["#2B2B36", "#5C3A16", "#7F1D1D", "#065F46"],
+                     edgecolor=[EDGE, AMBER, CORAL, EM_HI], linewidth=1.0, hatch="///", label="Warp completion skew (%)")
+
+    for b, v in zip(b_sw, sw):
+        ax2.text(b.get_x() + b.get_width()/2, v + 0.03, f"{v:.2f}" if v != 2.0 else "2.00",
+                 ha="center", va="bottom", fontsize=7.8, fontweight="bold", color=INK)
+    for b, v in zip(b_sk, skew):
+        lbl = f"{v:.2f}%" if v == 0.02 else f"{v:.0f}%"
+        ax2_r.text(b.get_x() + b.get_width()/2, v + 0.8, lbl,
+                   ha="center", va="bottom", fontsize=7.6, fontweight="bold",
+                   color=EM_HI if v == 0.02 else ("#FCA5A5" if v >= 20 else MUTED))
+
+    ax2.set_xticks(x); ax2.set_xticklabels(cats, fontsize=7.6)
+    ax2.set_ylim(0, 2.55); ax2_r.set_ylim(0, 34)
+    ax2.set_ylabel("Combined Streams (S/W)", color="#D4D4DC")
+    ax2_r.set_ylabel("Intra-Quad Warp Skew (%)", color="#FCA5A5")
+    ax2_r.tick_params(axis="y", colors="#FCA5A5")
+    ax2.set_title("B. HMMA × EXL3-ALU Quadrants & Y=1 Skew Collapse", pad=8, fontsize=9.8)
+    ax2.grid(axis="y", linestyle="--", color=GRID); ax2.set_axisbelow(True)
+    ax2.spines["top"].set_visible(False); ax2_r.spines["top"].set_visible(False)
+    ax2_r.spines["right"].set_color(EDGE)
+
+    ax2_r.annotate("Y=1 on HMMA:\n26% -> 0.02% skew!", xy=(3.17, 3.2), xytext=(0.45, 29.0),
+                   color=EM_HI, fontsize=7.6, fontweight="bold", zorder=10,
+                   bbox=dict(boxstyle="round,pad=0.32", fc="#08241C", ec=EM_C, lw=1.0),
+                   arrowprops=dict(arrowstyle="->", color=EM_HI, lw=1.25, connectionstyle="arc3,rad=-0.16"))
+
+    fig.tight_layout()
+    fig.savefig(f"{OUT}/fig7_sm120_alu_subunits.png", dpi=300, bbox_inches="tight", facecolor=BG)
+    plt.close(fig)
+
+
+def fig8_glm53_exl3_sass():
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.2, 4.0))
+    fig.patch.set_facecolor(BG)
+
+    # Panel A: GLM-5.3 753B Cold Prefill (8x RTX PRO 6000, TP4xPP2)
+    ctxs = ["131K Cold", "262K Cold", "500K Cold"]
+    nvfp4 = [5425, 4621, 3700]
+    prior = [4801, 4231, 3700]
+    ws8v3 = [6023, 5722, 5261]
+    x = np.arange(len(ctxs)); w = 0.25
+    b1 = ax1.bar(x - w, nvfp4, w, color=RC_C, label="NVFP4 baseline (300 W)")
+    b2 = ax1.bar(x,     prior, w, color=S9_C, label="EXL3 3.24 prior (375 W)")
+    b3 = ax1.bar(x + w, ws8v3, w, color=EM_C, label="EXL3 ws8-v3 + det-gather")
+
+    deltas = ["+25.5% vs EXL3\n+11% vs NVFP4", "+35.2% vs EXL3\n+23.8% vs NVFP4", "+42.2%"]
+    for i, (b, v) in enumerate(zip(b3, ws8v3)):
+        ax1.text(b.get_x() + b.get_width()/2, v + 100, f"{v:,}", ha="center", va="bottom",
+                 fontsize=8.0, fontweight="bold", color=EM_HI)
+    for bars in (b1, b2):
+        for b in bars:
+            v = b.get_height()
+            ax1.text(b.get_x() + b.get_width()/2, v + 80, f"{v:,}", ha="center", va="bottom",
+                     fontsize=7.0, color=MUTED)
+
+    ax1.set_xticks(x); ax1.set_xticklabels(ctxs, fontweight="bold")
+    ax1.set_ylim(0, 7200)
+    ax1.set_ylabel("Cold Prefill Throughput (tok/s)")
+    ax1.set_title("A. GLM-5.3 753B Prefill — ws8-v3 SASS (8× PRO 6000)", pad=8, fontsize=9.6)
+    ax1.legend(loc="upper right", fontsize=7.3)
+    ax1.grid(axis="y", linestyle="--", color=GRID); ax1.set_axisbelow(True)
+    ax1.spines["top"].set_visible(False); ax1.spines["right"].set_visible(False)
+
+    # Panel B: m8_l2ef (L2::evict_first SASS) Decode Step Latency (8x PRO 6000)
+    concs = ["C=8", "C=16", "C=32"]
+    base_ms = [48.85, 67.15, 90.40]
+    l2ef_ms = [45.15, 62.00, 84.85]
+    pct = ["-7.6%", "-7.7%", "-6.1%"]
+    x2 = np.arange(len(concs)); w2 = 0.32
+    r1 = ax2.bar(x2 - w2/2, base_ms, w2, color=S9_C, label="Baseline EXL3 decode")
+    r2 = ax2.bar(x2 + w2/2, l2ef_ms, w2, color=EM_C, label="m8_l2ef (UR6:UR7=0x12f00000)")
+    for b, v in zip(r1, base_ms):
+        ax2.text(b.get_x() + b.get_width()/2, v + 1.4, f"{v:.1f} ms", ha="center", fontsize=7.5, color=MUTED)
+    for b, v, p in zip(r2, l2ef_ms, pct):
+        ax2.text(b.get_x() + b.get_width()/2, v + 1.4, f"{v:.1f} ms", ha="center", fontsize=7.8, fontweight="bold", color=INK)
+        ax2.text(b.get_x() + b.get_width()/2, v - 8.5, p, ha="center", fontsize=7.6, fontweight="bold", color="#041F17",
+                 bbox=dict(boxstyle="round,pad=0.18", fc=EM_HI, ec="none"))
+
+    ax2.text(0.03, 0.77, "-53% to -56% KV L2 eviction\nmean|dlp| = 0.0000 · top-1 = 1.000",
+             transform=ax2.transAxes, va="top", fontsize=7.5, fontweight="bold", color=EM_HI,
+             bbox=dict(boxstyle="round,pad=0.32", fc="#08241C", ec=EM_C, lw=0.9))
+
+    ax2.set_xticks(x2); ax2.set_xticklabels(concs, fontweight="bold")
+    ax2.set_ylim(0, 122)
+    ax2.set_ylabel("Decode Step Latency (ms/step, lower is better)")
+    ax2.set_title("B. m8_l2ef L2::evict_first Decode SASS (8× PRO 6000)", pad=8, fontsize=9.6)
+    ax2.legend(loc="upper left", fontsize=7.3)
+    ax2.grid(axis="y", linestyle="--", color=GRID); ax2.set_axisbelow(True)
+    ax2.spines["top"].set_visible(False); ax2.spines["right"].set_visible(False)
+
+    fig.tight_layout()
+    fig.savefig(f"{OUT}/fig8_glm53_exl3_sass.png", dpi=300, bbox_inches="tight", facecolor=BG)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     art = make_dot_matrix_art()
     print("=== HERO DOT-MATRIX ART PREVIEW ===")
     print(art)
     fig1_dark(); fig2_dark(); fig3_dark(); fig4_dark(); fig5_dark(); fig6_dark()
-    print("Generated all 6 dark-mode obsidian figures in", OUT)
+    fig7_sm120_alu_subunits(); fig8_glm53_exl3_sass()
+    print("Generated all 8 dark-mode obsidian figures in", OUT)

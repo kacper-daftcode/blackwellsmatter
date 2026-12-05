@@ -147,20 +147,20 @@
         <div class="d-stat">949 knobs<small>O(1) · thread-safe</small></div>
       </a>
 
-      <div class="dispatch queued">
-        <div class="d-num">#004<span class="d-date">QUEUED</span></div>
+      <a class="dispatch" href="posts/sm120-sm103-moe-sass-tricks.html">
+        <div class="d-num">#004<span class="d-date">2026-12-05</span></div>
         <div>
-          <div class="d-title">SM100 / SM120 Bare-Metal MoE &amp; Sparse-MLA Tricks: TMEM, Dual-ALU &amp; Zero-Stall Tensor Loops</div>
-          <p class="d-desc">Extracting surgical low-level tricks from production Blackwell LLM serving (vLLM-Moet): <code>IMAD | SHF = 0.94</code> dual-ALU pairing, <code>HMMA × ALU</code> quadrant scheduling, <code>CUBIT_TENSOR_YIELD=holds</code> beating <code>ptxas</code> on FC1/FC2, and <code>tcgen05</code> TMEM arbitration on B300.</p>
+          <div class="d-title">SM120 &amp; B300 Bare-Metal MoE Tricks: Dual-ALU Pairing, Quadrant Yield Flags, L2::evict_first SASS &amp; Silicon Hazard Laws</div>
+          <p class="d-desc">Extracting surgical low-level tricks from production Blackwell LLM serving (<code>vLLM-Moet</code> + <code>cubit</code>): hidden <code>IMAD | SHF = 0.94</code> subunit pairing, <code>HMMA Y=1</code> collapsing 26% intra-quadrant skew to <code>0.02%</code>, <code>UR6:UR7=0x12f00000</code> cutting KV L2 eviction by 56%, and SM120 / B300 silicon stall floors.</p>
           <div class="d-tags">
-            <span class="tag">SM100 / SM103a</span>
-            <span class="tag">SM120</span>
-            <span class="tag">MoE</span>
-            <span class="tag">tcgen05</span>
+            <span class="tag em">vLLM-Moet</span>
+            <span class="tag">SM120 / B300</span>
+            <span class="tag">EXL3 SASS</span>
+            <span class="tag">L2::evict_first</span>
           </div>
         </div>
-        <div class="d-stat">IN LAB<small>next dispatch</small></div>
-      </div>
+        <div class="d-stat">0.94 A|S<small>6,023 tok/s · -56% L2 evict</small></div>
+      </a>
     </div>
   </section>
 
@@ -169,6 +169,20 @@
     <div class="sec-head">
       <h2><span class="sec-idx">02</span>Open-Source Blackwell Stack</h2>
       <span class="sec-note">no NDA · no proprietary compiler · reproducible on silicon</span>
+    </div>
+
+    <div class="stack-card" style="margin-bottom: 14px; border-color: rgba(16, 185, 129, 0.32);">
+      <div>
+        <div class="stack-top">
+          <a class="stack-name" href="https://github.com/kacper-daftcode/vLLM-Moet">vLLM-Moet</a>
+          <span class="stack-lang">SASS · CUDA · Python</span>
+        </div>
+        <p class="stack-desc">Production frontier MoE serving on Blackwell (RTX PRO 6000, RTX 5090, HGX B300): DeepSeek-V4.1-Flash (772 tok/s decode, 512K context, MoET hybrid on 1–4× 5090), GLM-5.3 753B EXL3 3.08/3.24 bpw (warp-specialized <code>ws8-v3</code> &amp; <code>m8_l2ef</code> SASS cubins, 750K on 4× PRO 6000), Ripple-65B, Inkling-2, and Kimi-K3.1 on B300.</p>
+      </div>
+      <div class="stack-meta">
+        <span class="metric">772 tok/s DSV4.1 · 6,023 tok/s GLM-5.3 PF · bit-exact parity</span>
+        <span><a href="https://github.com/kacper-daftcode/vLLM-Moet">GitHub →</a></span>
+      </div>
     </div>
 
     <div class="stack-grid">
@@ -274,7 +288,12 @@
         <tr>
           <td><strong>Dual-ALU Issue Pairing</strong></td>
           <td><code>IMAD | SHF = 0.94</code></td>
-          <td>Class S (<code>SHF</code>, <code>SGXT</code>) dual-issues cleanly beside Class A (<code>IMAD</code>); <code>FFMA</code> shares 16 INT32/FP32 cores + RF collector.</td>
+          <td>Class S (<code>SHF</code>, <code>SGXT</code>) dual-issues cleanly beside Class A (<code>IMAD</code>); <code>HFMA2</code>/<code>HADD2</code> share Class A with <code>IMAD</code>.</td>
+        </tr>
+        <tr>
+          <td><strong><code>UBLKCP.S.G</code> &amp; <code>QMMA</code> Hold</strong></td>
+          <td><code>S12</code> · <code>8 cy</code> WAR</td>
+          <td><code>UBLKCP.S.G</code> fails launch below <code>S12</code>; overwriting <code>QMMA</code> operands within 4 cy corrupts bits even behind a read barrier.</td>
         </tr>
       </tbody>
     </table>
@@ -286,6 +305,7 @@
   <div class="footer-inner">
     <div><strong>blackwellsmatter.com</strong> · open-source NVIDIA Blackwell bare-metal research · MIT</div>
     <div class="footer-links">
+      <a href="https://github.com/kacper-daftcode/vLLM-Moet">vLLM-Moet</a>
       <a href="https://github.com/kacper-daftcode/cubit">cubit</a>
       <a href="https://github.com/kacper-daftcode/blackwell-isa">blackwell-isa</a>
       <a href="https://github.com/kacper-daftcode/rtx-p2p">rtx-p2p</a>
