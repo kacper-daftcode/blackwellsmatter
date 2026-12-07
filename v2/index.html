@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>blackwellsmatter.com — Bare-Metal NVIDIA Blackwell Notes</title>
+<meta name="description" content="Ascetic low-level engineering notes on NVIDIA Blackwell silicon: SM120 ALU subunit overlap, undocumented opcodes, bare-metal SASS via cubit, and GSP firmware.">
+<meta name="robots" content="noindex">
+<link rel="canonical" href="https://blackwellsmatter.com/">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23f3f0e8'/%3E%3Crect x='4.5' y='9.5' width='23' height='13' fill='none' stroke='%23141412' stroke-width='2'/%3E%3Crect x='13' y='10.5' width='7' height='11' fill='%23ffe14d'/%3E%3Cpath d='M12.5 9.5v13M20.5 9.5v13' stroke='%23141412' stroke-width='2'/%3E%3C/svg%3E">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#f3f0e8">
+<link rel="preload" href="assets/fonts/serif-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/fonts/cond-700.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/fonts/mono-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body class="home">
+<a class="skip" href="#notes">Skip to notes</a>
+<header class="strip">
+  <div class="sheet strip-in">
+    <a class="brand" href="index.html">blackwellsmatter<span>.com</span></a>
+    <nav aria-label="Primary">
+      <a href="index.html#notes">notes</a>
+      <a href="index.html#tools">tools</a>
+      <a href="../card.html">cards</a>
+    </nav>
+    <div class="measured"><i></i>MEASURED</div>
+  </div>
+</header>
+
+<main class="sheet">
+<section class="title-block">
+  <div class="tb-main">
+    <p class="doc-kind">Bare-Metal NVIDIA Blackwell Notes</p>
+    <h1>Blackwells<br>Matter</h1>
+  </div>
+  <dl class="tb-meta">
+    <div><dt>Latest</dt><dd>#005 · 2026-12-05</dd></div>
+    <div><dt>Silicon</dt><dd>GB202 · GB100 · B300</dd></div>
+    <div><dt>Encoding</dt><dd>128-bit SASS · 0 OPEX</dd></div>
+    <div><dt>Notes</dt><dd>5 published</dd></div>
+    <div><dt>Status</dt><dd class="live"><i></i>MEASURED</dd></div>
+  </dl>
+</section>
+
+<section class="intro">
+  <div class="intro-copy">
+    <h2 class="h"><span>1</span>Description</h2>
+    <p class="lede">Bare-metal dispatches on <strong>NVIDIA Blackwell</strong> silicon (SM120, SM103a, SM100a). Empirical SASS probes, hidden ALU execution ports, undocumented opcodes, and open-source assemblers — <strong>no NDA, silicon-verified only</strong>.</p>
+    <div class="stamp" aria-hidden="true"><b>No NDA</b><span>silicon-verified only</span></div>
+  </div>
+  <figure class="word" data-word>
+    <h2 class="h"><span>Fig. 1</span>One SASS instruction, all 128 bits</h2>
+    <pre class="sass">[B<span class="f" data-f="wait" tabindex="0">------</span>:<span class="f" data-f="rbar" tabindex="0">R-</span>:<span class="f" data-f="wbar" tabindex="0">W-</span>:<span class="f" data-f="Y" tabindex="0">Y</span>:<span class="f" data-f="stall" tabindex="0">S01</span>] <span class="f" data-f="opcode" tabindex="0">IMAD.WIDE.U32</span> <span class="f" data-f="Rd" tabindex="0">R76</span>, <span class="f" data-f="Pd" tabindex="0">P1</span>, <span class="f" data-f="Ra" tabindex="0">R12</span><span class="f" data-f="reuse" tabindex="0">.reuse</span>, <span class="f" data-f="Rb" tabindex="0">R53</span>, <span class="f" data-f="Rc" tabindex="0">R76</span> ;</pre>
+    <pre class="bits"><span class="n"> 127   124   121         115   112   109                      96</span>
+┌─────┬─────┬───────────┬─────┬─────┬─┬───────┬─────────────────┐
+│     │<span class="f" data-f="reuse" data-d="[124:122] reuse C·B·A = 001 → R12.reuse" tabindex="0">reuse</span>│<span class="f" data-f="wait" data-d="[121:116] wait-barrier mask = 000000 → B------" tabindex="0">   wait    </span>│<span class="f" data-f="rbar" data-d="[115:113] read barrier = 7 → R- (none)" tabindex="0">rbar </span>│<span class="f" data-f="wbar" data-d="[112:110] write barrier = 7 → W- (none)" tabindex="0">wbar </span>│<span class="f" data-f="Y" data-d="[109] yield = 1 → Y" tabindex="0">Y</span>│<span class="f" data-f="stall" data-d="[108:105] stall = 1 → S01" tabindex="0"> stall </span>│                 │
+│<span class="z">0 0 0</span>│<span class="f" data-f="reuse">0 0 1</span>│<span class="f" data-f="wait">0 0 0 0 0 0</span>│<span class="f" data-f="rbar">1 1 1</span>│<span class="f" data-f="wbar">1 1 1</span>│<span class="f" data-f="Y">1</span>│<span class="f" data-f="stall">0 0 0 1</span>│<span class="z">0 0 0 0 0 0 0 0 0</span>│
+└─────┴─────┴───────────┴─────┴─────┴─┴───────┴─────────────────┘
+<span class="n"> 95                      83              75      71           64</span>
+┌───────────────────────┬─────┬─────────┬─┬─────┬───────────────┐
+│                       │<span class="f" data-f="Pd" data-d="[83:81] predicate out = 1 → P1" tabindex="0"> Pd  </span>│         │<span class="f" data-f="neg" data-d="[75] negate Rc = 0" tabindex="0">−</span>│     │<span class="f" data-f="Rc" data-d="[71:64] Rc = 0x4c → R76" tabindex="0">   Rc = R76    </span>│
+│<span class="z">0 0 0 0 0 1 1 1 1 0 0 0</span>│<span class="f" data-f="Pd">0 0 1</span>│<span class="z">0 0 0 0 0</span>│<span class="f" data-f="neg">0</span>│<span class="z">0 0 0</span>│<span class="f" data-f="Rc">0 1 0 0 1 1 0 0</span>│
+└───────────────────────┴─────┴─────────┴─┴─────┴───────────────┘
+<span class="n"> 63                                              39           32</span>
+┌───────────────────────────────────────────────┬───────────────┐
+│                                               │<span class="f" data-f="Rb" data-d="[39:32] Rb = 0x35 → R53" tabindex="0">   Rb = R53    </span>│
+│<span class="z">0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0</span>│<span class="f" data-f="Rb">0 0 1 1 0 1 0 1</span>│
+└───────────────────────────────────────────────┴───────────────┘
+<span class="n"> 31              23              15      11                    0</span>
+┌───────────────┬───────────────┬───────┬───────────────────────┐
+│<span class="f" data-f="Ra" data-d="[31:24] Ra = 0x0c → R12" tabindex="0">   Ra = R12    </span>│<span class="f" data-f="Rd" data-d="[23:16] Rd = 0x4c → R76" tabindex="0">   Rd = R76    </span>│<span class="f" data-f="guard" data-d="[15:12] guard = 7 → @PT (always)" tabindex="0"> guard </span>│<span class="f" data-f="opcode" data-d="[11:0] opcode = 0x225 → IMAD.WIDE" tabindex="0">    opcode = 0x225     </span>│
+│<span class="f" data-f="Ra">0 0 0 0 1 1 0 0</span>│<span class="f" data-f="Rd">0 1 0 0 1 1 0 0</span>│<span class="f" data-f="guard">0 1 1 1</span>│<span class="f" data-f="opcode">0 0 1 0 0 0 1 0 0 1 0 1</span>│
+└───────────────┴───────────────┴───────┴───────────────────────┘</pre>
+    <p class="readout" aria-live="polite" data-idle="0x040fe2000782004c000000350c4c7225">0x040fe2000782004c000000350c4c7225</p>
+    <figcaption>The first line of the listing in <a href="posts/25gh-rtx5090-open-sass.html">note #003</a>, as <code>cubit</code>
+      assembles it for SM120. Point at a field or an operand to read it.</figcaption>
+  </figure>
+</section>
+
+<section id="notes">
+  <h2 class="h"><span>2</span>field notes<em>5 published · newest first</em></h2>
+  <a class="note" href="posts/sm120-alu-subunits.html">
+    <div class="note-no"><b>#005</b><time datetime="2026-12-05">2026-12-05</time></div>
+    <div class="note-main">
+      <h3>The Hidden SM120 Execution Map: Why IMAD | SHF Hits 0.94 While ncu Reads 36%</h3>
+      <p>Hardware probes on RTX PRO 6000 &amp; RTX 5090 expose what overlaps in silicon: FP16 ALU shares silicon with <code>IMAD</code>, only <code>A | S</code> nears dual-issue, <code>HMMA | QMMA.SF</code> overlaps at <code>0.70</code> (while plain <code>QMMA</code> serializes), and <code>HMMA Y=1</code> collapses 26% quadrant skew to <code>0.02%</code>.</p>
+      <pre class="strip"><span class="dm">SM120 overlap (measured)</span>         <span class="dm">rate/frac</span>   <span class="dm">verdict</span>
+<span class="hi">A | A</span>  IMAD | HFMA2 / HADD2       0.50  █████░░░░░   <span class="dm">same physical math pipe</span>
+<span class="em">A | S</span>  IMAD | SHF  / SGXT         <span class="em">0.94</span>  <span class="em">█████████▍</span>   <span class="em">near dual-issue ALU</span>
+<span class="hi">T | T</span>  HMMA | QMMA.SF / OMMA.SF   0.70  ███████░░░   <span class="dm">vs 0.025 plain QMMA · 0.997 DMMA</span></pre>
+      <div class="topic">sm120 · alu ports · mma overlap</div>
+    </div>
+    <div class="note-val"><mark>A|S 0.94</mark><span>HMMA|SF 0.70</span></div>
+  </a>
+  <a class="note" href="posts/gb202-undocumented-silicon.html">
+    <div class="note-no"><b>#004</b><time datetime="2026-12-05">2026-12-05</time></div>
+    <div class="note-main">
+      <h3>The Blackwell ISA Bestiary: Undocumented E3M4 FP8, QADD4, TTU* Ops, Silent CS2R Pair-Writes &amp; L2::evict_first SASS</h3>
+      <p>Everything strange hiding in GB202 &amp; B300 silicon: the secret 6th FP8 format <code>E3M4</code> (type code <code>2</code>), <code>QADD4/QMUL4</code> mixed FP8×FP4 vector math, <code>TTU*</code> BVH ray-tracing ops, 132 unlisted silicon-passing opcodes, B300's silent <code>CS2R</code> 64-bit pair-write, and <code>L2::evict_first</code> MoE cubins.</p>
+      <pre class="strip"><span class="dm">QMMA.SF code 2:</span> <span class="em">E3M4</span> (8b, 4m, max 31.0, 36/36 on 5090) · <span class="dm">OMMA.SF:</span> <span class="hi">██</span><span class="rd">✗</span><span class="hi">███</span><span class="rd">✗</span><span class="hi">███</span><span class="rd">✗</span>○<span class="rd">✗✗✗✗</span> <span class="em">UE8M0.4X OK</span>
+<span class="dm">zoo:</span> <span class="hi">QADD4/QMUL4</span> · <span class="hi">CREDUX</span> · <span class="hi">FHADD</span> · <span class="hi">B2R</span> · <span class="hi">TTU*</span> · <span class="hi">SPARSIFY</span> · <span class="rd">CS2R R2→zeroes R3</span> · <span class="rd">LDCU.256 Xid 13</span></pre>
+      <div class="topic">gb202 · b300 · undocumented isa</div>
+    </div>
+    <div class="note-val"><mark>E3M4</mark><span>132+101 hidden ops</span></div>
+  </a>
+  <a class="note" href="posts/25gh-rtx5090-open-sass.html">
+    <div class="note-no"><b>#003</b><time datetime="2026-12-05">2026-12-05</time></div>
+    <div class="note-main">
+      <h3>Hitting 25.36 GH/s on RTX 5090: Beating Closed-Source Blackwell Assembly by 20%+ with Open-Source SASS</h3>
+      <p>Rebuilding Pollard's Kangaroo from scratch in <code>cubit</code> — uncovering a 56-warp inverter spin-convoy, a two-faced 81 MB DRAM-power L2 cliff on 600 W RTX 5090, dual-warp SMSP phase locking (<code>620.03 cy/op</code>), and <code>+26.74%</code> iso-clock on RTX PRO 6000 with <code>0 OPEX</code>.</p>
+      <div class="topic">sm120 · cubit · secp256k1</div>
+    </div>
+    <div class="note-val"><mark>25.36 GH/s</mark><span>+21.8% live</span></div>
+  </a>
+  <a class="note" href="posts/rtx-p2p-gsp-unlock.html">
+    <div class="note-no"><b>#002</b><time datetime="2026-12-05">2026-12-05</time></div>
+    <div class="note-main">
+      <h3>112.5 GB/s PCIe P2P on Consumer RTX 5090 via One GSP Registry Key</h3>
+      <p>Bypassing NVIDIA's consumer PCIe peer-to-peer lockout and nine GSP <code>ebreak</code> guards on stock <code>575–610.x</code> drivers via <code>RMDisableFeatureDisablement=1</code>, plus the <code>595.x</code> 5-key force profile (verified with ReBAR off) and <code>RMForceStaticBar1=1</code> for RTX 5060 Ti / 5080.</p>
+      <div class="topic">gsp firmware · pcie p2p</div>
+    </div>
+    <div class="note-val"><mark>112.5 GB/s</mark><span>0 patches</span></div>
+  </a>
+  <a class="note" href="posts/mercury-949-ptxas-knobs.html">
+    <div class="note-no"><b>#001</b><time datetime="2026-12-05">2026-12-05</time></div>
+    <div class="note-main">
+      <h3>Mercury: Exposing All 949 ROT13-Obfuscated Scheduling Knobs Inside ptxas 12.8.93</h3>
+      <p>Decoding <code>ptxas</code>'s internal ROT13 knob table and replacing self-modifying runtime RWX hooks with triple-validated, lock-free W^X out-of-line trampolines safe under <code>--split-compile</code>.</p>
+      <div class="topic">ptxas · ld_preload · w^x</div>
+    </div>
+    <div class="note-val"><mark>949 knobs</mark><span>lock-free</span></div>
+  </a>
+</section>
+
+<section id="tools">
+  <h2 class="h"><span>3</span>open-source tools<em>reproducible on silicon</em></h2>
+  <div class="parts-head" aria-hidden="true"><span>Part</span><span>Description</span><span>Source</span></div>
+  <a class="part" href="https://github.com/kacper-daftcode/blackwell-isa"><b>blackwell-isa</b><span>164,759 machine-readable 128-bit SASS variants (SM120 100.00% measured)</span><i>github ↗</i></a>
+  <a class="part" href="https://github.com/kacper-daftcode/cubit"><b>cubit</b><span>Standalone Rust Blackwell SASS assembler, disassembler &amp; verifier (1.81M round-trip)</span><i>github ↗</i></a>
+  <a class="part" href="https://github.com/kacper-daftcode/vLLM-Moet"><b>vLLM-Moet</b><span>Bare-metal SM120 / B300 MoE serving &amp; EXL3 / DeepSeek-V4.1 SASS cubins</span><i>github ↗</i></a>
+  <a class="part" href="https://github.com/kacper-daftcode/rtx-p2p"><b>rtx-p2p</b><span>Zero-patch PCIe P2P unlock for GeForce RTX 50-series (112.5 GB/s D2D)</span><i>github ↗</i></a>
+  <a class="part" href="https://github.com/kacper-daftcode/mercury"><b>mercury</b><span>W^X-clean LD_PRELOAD trampoline exposing 949 internal ptxas scheduling knobs</span><i>github ↗</i></a>
+  <a class="part" href="../card.html"><b>x-cards</b><span>16:9 halftone silicon telemetry cards (?clean=1 screenshot mode)</span><i>open →</i></a>
+</section>
+</main>
+
+<footer class="foot">
+  <div class="sheet foot-in">
+    <div>blackwellsmatter.com · MIT · silicon-verified notes</div>
+    <nav aria-label="Footer"><a href="https://github.com/kacper-daftcode/blackwellsmatter">source</a><a href="https://kacper-daftcode.github.io/blackwell-isa/">isa reference</a><a href="../card.html">cards</a></nav>
+  </div>
+</footer>
+<nav class="vsw" aria-label="Design versions"><span>design</span><a href="../v1/">v1</a><a href="../v2/" aria-current="page">v2</a><a href="../v3/">v3</a><a href="../" title="the current live design">live</a></nav><style>.vsw{position:fixed;right:14px;bottom:14px;z-index:2147483000;display:flex;align-items:center;gap:2px;padding:4px;border-radius:999px;background:#111;border:1px solid #3a3a3a;font:500 11px/1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.04em;box-shadow:0 6px 24px rgba(0,0,0,.35)}.vsw span{color:#8a8a8a;padding:0 6px 0 9px}.vsw a{color:#d0d0d0;text-decoration:none;padding:6px 9px;border-radius:999px}.vsw a:hover{color:#fff;background:#262626}.vsw a[aria-current]{background:#f2f2f2;color:#111}@media print{.vsw{display:none}}</style>
+<script src="assets/sheet.js" defer></script>
+</body>
+</html>

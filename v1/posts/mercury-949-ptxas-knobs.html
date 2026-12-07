@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>#001 Mercury: 949 Hidden ptxas Scheduling Knobs — blackwellsmatter.com</title>
+<meta name="description" content="mercury · x86_64 LD_PRELOAD · triple target validation · immutable r-x trampolines · safe under --split-compile">
+<meta name="robots" content="noindex">
+<link rel="canonical" href="https://blackwellsmatter.com/posts/mercury-949-ptxas-knobs.html">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23050506'/%3E%3Cg fill='%23f5f5f2'%3E%3Ccircle cx='8' cy='8' r='3.1'/%3E%3Ccircle cx='16' cy='8' r='3.1'/%3E%3Ccircle cx='8' cy='16' r='3.1'/%3E%3Ccircle cx='24' cy='16' r='3.1'/%3E%3Ccircle cx='8' cy='24' r='3.1'/%3E%3Ccircle cx='16' cy='24' r='3.1'/%3E%3C/g%3E%3Ccircle cx='24' cy='24' r='3.1' fill='%234ee6a0'/%3E%3Cg fill='%23f5f5f2' opacity='.16'%3E%3Ccircle cx='24' cy='8' r='3.1'/%3E%3Ccircle cx='16' cy='16' r='3.1'/%3E%3C/g%3E%3C/svg%3E">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#050506">
+<link rel="preload" href="../assets/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../assets/fonts/geist-mono.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body class="post">
+<a class="skip" href="#content">Skip to content</a>
+<div class="progress" aria-hidden="true"></div>
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="../index.html">blackwellsmatter<span>.com</span></a>
+    <nav class="top-nav" aria-label="Primary">
+      <a href="../index.html#notes">notes</a>
+      <a href="../index.html#tools">tools</a>
+      <a href="../../card.html">cards</a>
+    </nav>
+    <div class="measured"><i></i>MEASURED</div>
+  </div>
+</header>
+
+<main>
+<article>
+  <header class="post-head wrap">
+    <a class="crumb" href="../index.html#notes">← all notes</a>
+    <div class="kicker"><span>note #001 · compiler internals &amp; ld_preload</span><span>ptxas 12.8.93 · w^x lock-free trampolines</span></div>
+    <h1>Mercury: Exposing All 949 ROT13-Obfuscated Scheduling Knobs Inside ptxas 12.8.93</h1>
+    <p class="sub">mercury · x86_64 LD_PRELOAD · triple target validation · immutable r-x trampolines · safe under --split-compile</p>
+    <div class="tiles">
+      <div class="tile em"><svg class="led" viewBox="0 0 170 70" role="img" aria-label="949"><path class="off" d="M5,5h160.1M5,15h160.1M5,25h160.1M5,35h160.1M5,45h160.1M5,55h160.1M5,65h160.1"/><path class="on" d="M15,5h20.1M95,5h0.1M135,5h20.1M5,15h0.1M45,15h0.1M85,15h10.1M125,15h0.1M165,15h0.1M5,25h0.1M45,25h0.1M75,25h0.1M95,25h0.1M125,25h0.1M165,25h0.1M15,35h30.1M65,35h0.1M95,35h0.1M135,35h30.1M45,45h0.1M65,45h40.1M165,45h0.1M35,55h0.1M95,55h0.1M155,55h0.1M15,65h10.1M95,65h0.1M135,65h10.1"/></svg><div class="lbl">INTERNAL KNOBS</div><div class="sub">37 categories · O(1) table</div></div>
+      <div class="tile"><svg class="led" viewBox="0 0 170 70" role="img" aria-label="W^X"><path class="off" d="M5,5h160.1M5,15h160.1M5,25h160.1M5,35h160.1M5,45h160.1M5,55h160.1M5,65h160.1"/><path class="on" d="M5,5h0.1M45,5h0.1M85,5h0.1M125,5h0.1M165,5h0.1M5,15h0.1M45,15h0.1M75,15h0.1M95,15h0.1M125,15h0.1M165,15h0.1M5,25h0.1M45,25h0.1M65,25h0.1M105,25h0.1M135,25h0.1M155,25h0.1M5,35h0.1M25,35h0.1M45,35h0.1M145,35h0.1M5,45h0.1M25,45h0.1M45,45h0.1M135,45h0.1M155,45h0.1M5,55h0.1M25,55h0.1M45,55h0.1M125,55h0.1M165,55h0.1M15,65h0.1M35,65h0.1M125,65h0.1M165,65h0.1"/></svg><div class="lbl">OUT-OF-LINE HOOKS</div><div class="sub">r-x trampoline · zero RWX</div></div>
+      <div class="tile"><svg class="led" viewBox="0 0 180 70" role="img" aria-label="1.6M"><path class="off" d="M5,5h170.1M5,15h170.1M5,25h170.1M5,35h170.1M5,45h170.1M5,55h170.1M5,65h170.1"/><path class="on" d="M15,5h0.1M95,5h10.1M135,5h0.1M175,5h0.1M5,15h10.1M85,15h0.1M135,15h10.1M165,15h10.1M15,25h0.1M75,25h0.1M135,25h0.1M155,25h0.1M175,25h0.1M15,35h0.1M75,35h30.1M135,35h0.1M155,35h0.1M175,35h0.1M15,45h0.1M75,45h0.1M115,45h0.1M135,45h0.1M175,45h0.1M15,55h0.1M45,55h10.1M75,55h0.1M115,55h0.1M135,55h0.1M175,55h0.1M5,65h20.1M45,65h10.1M85,65h20.1M135,65h0.1M175,65h0.1"/></svg><div class="lbl">8-THREAD STRESS</div><div class="sub">safe under --split-compile</div></div>
+      <div class="tile"><svg class="led" viewBox="0 0 130 70" role="img" aria-label="0 B"><path class="off" d="M5,5h120.1M5,15h120.1M5,25h120.1M5,35h120.1M5,45h120.1M5,55h120.1M5,65h120.1"/><path class="on" d="M15,5h20.1M85,5h30.1M5,15h0.1M45,15h0.1M85,15h0.1M125,15h0.1M5,25h0.1M35,25h10.1M85,25h0.1M125,25h0.1M5,35h0.1M25,35h0.1M45,35h0.1M85,35h30.1M5,45h10.1M45,45h0.1M85,45h0.1M125,45h0.1M5,55h0.1M45,55h0.1M85,55h0.1M125,55h0.1M15,65h20.1M85,65h30.1"/></svg><div class="lbl">DISK BINARY PATCH</div><div class="sub">clean skip on CUDA 13.0</div></div>
+    </div>
+  </header>
+
+  <div class="post-grid wrap">
+    <aside class="toc" aria-label="Contents">
+      <div class="toc-title">#001 · 2026-12-05</div>
+      <ol>
+        <li><a href="#s01"><span>01</span>Inside ptxas&#x27;s ROT13-Obfuscated Knob Table</a></li>
+        <li><a href="#s02"><span>02</span>Triple Target Validation &amp; Lock-Free W^X Trampolines</a></li>
+      </ol>
+    </aside>
+    <div class="prose" id="content">
+<!--email_off-->
+
+  <h2 id="s01"><span class="idx">01</span> Inside ptxas's ROT13-Obfuscated Knob Table</h2>
+  <p>
+    Behind NVIDIA's public <code>ptxas</code> flags sits an internal compiler tuning surface of <strong>949 integer and boolean scheduling, register-allocation, scoreboard, and latency knobs</strong> spanning 37 categories — stored inside <code>ptxas</code> with ROT13-obfuscated ASCII names (starting at entry <code>0</code>: <code>AddWaitForCCOrPOffDeck</code>).
+  </p>
+  <p>
+    <a href="https://github.com/kacper-daftcode/mercury"><code>mercury</code></a> is a standalone C11 <code>LD_PRELOAD</code> library that decodes all 949 knob names at startup and intercepts <code>knob_check_value</code> and <code>knob_get_int</code> inside <code>ptxas 12.8.93</code> (CUDA 12.8), letting kernel engineers sweep and diff SM120 SASS heuristics from a plain-text INI file without touching the binary on disk.
+  </p>
+
+  <h2 id="s02"><span class="idx">02</span> Triple Target Validation &amp; Lock-Free W^X Trampolines</h2>
+
+<pre class="ascii-diagram">Startup (constructor, runs once before main):
+  1. Verify /proc/self/maps RX mapping
+  2. Match exact 13-byte ptxas 12.8.93 prologues + ROT13 sentinel [0]
+     └─ mismatch (e.g. ptxas 13.0.88 or child proc) ──► clean notice, exit untouched!
+  3. Emit relocated 13B prologue + back-jump onto dedicated <span class="kw">r-x</span> trampoline page
+  4. Patch entry once (movabs rax, hook; jmp rax; nop) → restore .text to <span class="kw">r-x</span>
+
+Runtime (--split-compile N, lock-free across all threads):
+  ptxas caller ──► entry jmp ──► mercury_hook() ──► O(1) override[knob_id]
+                                      │ (not overridden)
+                                      └──► r-x trampoline (13B orig + jmp entry+13)</pre>
+
+  <ul>
+    <li><strong>Zero runtime self-modification:</strong> Earlier hooking prototypes restored/re-patched live <code>.text</code> bytes on every call, leaving code pages permanently <code>RWX</code> and racing immediately under multi-threaded compilation (<code>ptxas --split-compile 4</code>). Out-of-line <code>PROT_READ | PROT_EXEC</code> trampolines are immutable once installed and verified under an 8-thread 1.6M-call stress test.</li>
+    <li><strong>Full 949-knob O(1) direct table:</strong> Direct-indexed 949-entry override arrays support overriding every knob simultaneously with zero locks and zero linear scan.</li>
+  </ul>
+
+<pre><span class="cm"># Build &amp; run self-contained test suite (gcc &amp; clang -Wall -Wextra -Wpedantic -Werror)</span>
+git clone https://github.com/kacper-daftcode/mercury.git &amp;&amp; cd mercury
+make &amp;&amp; make test
+
+<span class="cm"># Override internal ptxas scheduling knobs on the fly (zero binary edits)</span>
+LD_PRELOAD=./mercury.so MERCURY_KNOBS=examples/aggressive_sched.txt \
+    ptxas -arch=sm_120 -O3 examples/test_kernel.ptx -o /tmp/out.cubin</pre>
+<!--/email_off-->
+      <nav class="post-nav" aria-label="More notes">
+        <a class="prev" href="rtx-p2p-gsp-unlock.html"><i>←</i><span>#002 112.5 gb/s rtx-p2p</span></a>
+<a class="next" href="../index.html"><i>→</i><span>all notes</span></a>
+      </nav>
+    </div>
+  </div>
+</article>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <div>blackwellsmatter.com · #001 · 2026-12-05</div>
+    <nav aria-label="Footer"><a href="../index.html">notes</a><a href="https://github.com/kacper-daftcode/mercury">mercury</a><a href="../../card.html">x-card</a></nav>
+  </div>
+</footer>
+<nav class="vsw" aria-label="Design versions"><span>design</span><a href="../../v1/posts/mercury-949-ptxas-knobs.html" aria-current="page">v1</a><a href="../../v2/posts/mercury-949-ptxas-knobs.html">v2</a><a href="../../v3/posts/mercury-949-ptxas-knobs.html">v3</a><a href="../../posts/mercury-949-ptxas-knobs.html" title="the current live design">live</a></nav><style>.vsw{position:fixed;right:14px;bottom:14px;z-index:2147483000;display:flex;align-items:center;gap:2px;padding:4px;border-radius:999px;background:#111;border:1px solid #3a3a3a;font:500 11px/1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.04em;box-shadow:0 6px 24px rgba(0,0,0,.35)}.vsw span{color:#8a8a8a;padding:0 6px 0 9px}.vsw a{color:#d0d0d0;text-decoration:none;padding:6px 9px;border-radius:999px}.vsw a:hover{color:#fff;background:#262626}.vsw a[aria-current]{background:#f2f2f2;color:#111}@media print{.vsw{display:none}}</style>
+<script src="../assets/post.js" defer></script>
+</body>
+</html>

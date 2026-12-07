@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>#003 Hitting 25.36 GH/s on RTX 5090 — blackwellsmatter.com</title>
+<meta name="description" content="secp256k1 Pollard&#x27;s Kangaroo · cubit + blackwell-isa · zero nvcc/ptxas · 0 OPEX errors · +26.74% iso-clock on RTX PRO 6000">
+<meta name="robots" content="noindex">
+<link rel="canonical" href="https://blackwellsmatter.com/posts/25gh-rtx5090-open-sass.html">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%230c0903'/%3E%3Cpath d='M6 10l6 6-6 6' fill='none' stroke='%23ffb000' stroke-width='3.2'/%3E%3Crect x='16' y='8' width='10' height='16' fill='%23ffb000'/%3E%3C/svg%3E">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0c0903">
+<script>try{var p=localStorage.getItem('bm-phosphor');if(p)document.documentElement.dataset.ph=p}catch(e){}</script>
+<link rel="preload" href="../assets/fonts/jetbrains-mono.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body class="post">
+<a class="skip" href="#content">Skip to content</a>
+<header class="bar">
+  <div class="tty bar-in">
+    <a class="brand" href="../index.html">blackwellsmatter<span>.com</span></a>
+    <nav aria-label="Primary">
+      <a href="../index.html#notes">notes</a>
+      <a href="../index.html#tools">tools</a>
+      <a href="../../card.html">cards</a>
+    </nav>
+    <span class="prog" aria-hidden="true"></span>
+    <button class="ph" type="button" data-ph aria-label="Change phosphor colour" title="phosphor (p)">amber</button>
+    <span class="measured"><i>●</i> MEASURED</span>
+  </div>
+</header>
+
+<main class="tty">
+<article>
+  <header class="head">
+    <p class="cmd"><span class="ps">$</span> cat notes/003 <span class="aside"># 2026-12-05</span></p>
+    <p class="kicker"><span>note #003 · sm120 bare-metal sass</span><span>rtx 5090 600w · rtx pro 6000 · 5/5 gates</span></p>
+    <h1>Hitting 25.36 GH/s on RTX 5090: Beating Closed-Source Blackwell Assembly by 20%+ with an Open-Source SASS Stack</h1>
+    <p class="sub">secp256k1 Pollard's Kangaroo · cubit + blackwell-isa · zero nvcc/ptxas · 0 OPEX errors · +26.74% iso-clock on RTX PRO 6000</p>
+    <div class="tiles">
+    <div class="tile em"><b>25.36</b><span class="k">GH/S BOOST PEAK</span><span class="s">26.23 A-only · +21.1% vs RC</span></div>
+    <div class="tile"><b>23.48</b><span class="k">GH/S STEADY 600W</span><span class="s">23.13–23.37 live -dp 14 (+21.8%)</span></div>
+    <div class="tile"><b>+26.7%</b><span class="k">PRO 6000 ISO</span><span class="s">16.51 vs 13.03 @ 1582 MHz</span></div>
+    <div class="tile"><b>0 OPEX</b><span class="k">NVDISASM AUDIT</span><span class="s">vs 171 in RC · 60B+ EC exact</span></div>
+    </div>
+    <details class="toc">
+      <summary>contents</summary>
+      <ol><li><a href="#s01"><span>01</span> Why Open-Source SASS Beat Proprietary Assembly</a></li><li><a href="#s02"><span>02</span> Complete Benchmark Results</a></li><li><a href="#s03"><span>03</span> Bare-Metal SM120 SASS Breakthroughs</a></li><li><a href="#s04"><span>04</span> Three Surprising Silicon Discoveries on GB202</a></li><li><a href="#s05"><span>05</span> Honest Graveyard: Closed Dead Ends on SM120</a></li><li><a href="#s06"><span>06</span> Five-Gate Verification &amp; Open-Source Links</a></li></ol>
+    </details>
+  </header>
+
+  <div class="prose" id="content">
+<!--email_off-->
+
+  <h2 id="s01"><span class="idx">01</span> Why Open-Source SASS Beat Proprietary Assembly</h2>
+  <p>
+    For elliptic-curve discrete logarithm solving (ECDLP) on <code>secp256k1</code> via Pollard's Kangaroo, RetiredCoder's <strong>RCKangaroo v4.0</strong> (SOTA v2, <code>K = 1.15</code>) has stood as the undisputed benchmark on NVIDIA GPUs. Its SM120 binary (<code>kernel_sm120.cubin</code>) was hand-assembled with a closed-source assembler (<code>RCAsm</code>) and widely treated as the practical ceiling of Blackwell's integer pipeline.
+  </p>
+  <p>
+    Using our open-source Blackwell toolchain — <a href="https://github.com/kacper-daftcode/blackwell-isa"><code>blackwell-isa</code></a> (164,759 machine-readable encoding variants across SM120/SM103a/SM100a/SM121a, SM120 100.00% measured) and <a href="https://github.com/kacper-daftcode/cubit"><code>cubit</code></a> (a Rust SASS assembler compiling standalone ELF <code>.cubin</code>s directly without <code>nvcc</code> or <code>ptxas</code>) — we rebuilt the entire SM120 Kangaroo stack from scratch. Because programmatic Python generators emitting verified <code>cubit</code> SASS let us test hundreds of microarchitectural schedules in minutes, we uncovered silicon laws, scheduler phase locks, inverter spin-convoys, and a power-capped L2 cliff that black-box hand assembly cannot easily see.
+  </p>
+  <ul>
+    <li><strong>100% Drop-in Replacement (<code>kernel_sm120_stage10_5090.cubin</code>):</strong> Drops directly into unmodified <code>./rckangaroo</code> v4.0 (<code>BS=256, GS=24, inv=7</code>). Delivers <strong>+21.76% iso-clock</strong>, <strong>+19.4% Boost</strong>, <strong>+18.9% Steady @ 600 W</strong>, and <strong>22,475 MKeys/s live</strong> (+18.3%) on RTX 5090 — plus <strong>+22.05% iso-clock</strong> on RTX PRO 6000 — while eliminating all 171 illegal OPEX encodings present in RC's cubin.</li>
+    <li><strong>Full-Stack Co-Designed Solver (<code>rckangaroo_5090_full</code> &amp; Track B v2):</strong> Combines our SM120 SASS arithmetic with a dedicated 2-stream <code>KernelInv</code>, Compact-C L2 + shifted persisting L2 window, 100% bit-exact <code>KernelB_turbo</code>, and a 2-in-flight double-buffered async host DP pipeline — hitting <strong>25.36 GH/s cool Boost</strong> (25.17 GH/s 3-rd avg, <strong>+21.1%</strong>), <strong>23.48 GH/s Steady @ 600 W</strong> (<strong>+20.5%</strong>), and <strong>23,130–23,368 MKeys/s live</strong> (<strong>+21.8%</strong>, +4.13 GH/s live over RC) on RTX 5090, and <strong>+26.74% iso-clock</strong> on RTX PRO 6000.</li>
+  </ul>
+
+  <h2 id="s02"><span class="idx">02</span> Complete Benchmark Results</h2>
+  <p>
+    All runs were measured in counter-ordered interleaved A/B/C/D/E series (<code>sleep 2</code> between runs on thermally warmed cards) so boost clocks and thermal drift cannot bias any comparison.
+  </p>
+
+  <figure>
+    <img src="../../assets/figs/fig1_5090_progression.png" width="2550" height="1200" loading="lazy" decoding="async" alt="RTX 5090 Throughput Progression">
+    <figcaption><strong>Figure 1 — RTX 5090 (170 SM, 96 MB L2, 600 W):</strong> End-to-end throughput across iso-clock 2400 MHz, 600 W Boost, 600 W Steady, and live <code>-dp 14</code> ECDLP solving.</figcaption>
+  </figure>
+
+  <div class="table-wrap"><table>
+    <thead>
+      <tr>
+        <th>Configuration (RTX 5090, 600 W)</th>
+        <th class="num">Iso 2400 MHz</th>
+        <th class="num">600 W Boost</th>
+        <th class="num">600 W Steady</th>
+        <th class="num">Live -dp 14</th>
+        <th class="num">vs RC (St / Live)</th>
+        <th class="num">OPEX</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>RetiredCoder v4.0 (<code>inv=7</code>)</td>
+        <td class="num">17.71 / 18.22</td>
+        <td class="num">20.78 / 21.43</td>
+        <td class="num">19.48 / 20.05</td>
+        <td class="num">18,998 MKeys/s</td>
+        <td class="num">baseline</td>
+        <td class="num">171</td>
+      </tr>
+      <tr>
+        <td>Stage 9 v3 (cubit drop-in, 56w convoy)</td>
+        <td class="num">19.17 / 19.77</td>
+        <td class="num">21.93 / 22.65</td>
+        <td class="num">21.00 / 21.66</td>
+        <td class="num">20,534 MKeys/s</td>
+        <td class="num">+7.8% / +8.1%</td>
+        <td class="num">0</td>
+      </tr>
+      <tr class="hl2">
+        <td>Stage 10 Drop-in (Track A, <code>42w</code>, KB_turbo)</td>
+        <td class="num">21.56 / 22.30</td>
+        <td class="num">24.87 / 25.80</td>
+        <td class="num">23.16 / 23.97</td>
+        <td class="num">22,475 MKeys/s</td>
+        <td class="num">+18.9% / +18.3%</td>
+        <td class="num">0</td>
+      </tr>
+      <tr class="hl">
+        <td>Stage 10 Full-Stack (<code>s2000</code>, 2-stream <code>inv=6, 47w</code>)</td>
+        <td class="num">21.90 / 22.59</td>
+        <td class="num">25.17 / 26.02*</td>
+        <td class="num">23.48 / 24.22*</td>
+        <td class="num">23,130 MKeys/s*</td>
+        <td class="num">+20.5% / +21.8%</td>
+        <td class="num">0</td>
+      </tr>
+      <tr>
+        <td>Stage 10 Full-Stack (<code>s4000</code>, 2-stream <code>inv=6, 47w</code>)</td>
+        <td class="num">21.93 / 22.59</td>
+        <td class="num">24.57 / 25.35</td>
+        <td class="num">23.47 / 24.18</td>
+        <td class="num">—</td>
+        <td class="num">+20.5% / —</td>
+        <td class="num">0</td>
+      </tr>
+    </tbody>
+  </table></div>
+  <p class="footnote">*Cool-start peaks: <strong>25.360 GH/s Boost</strong> (26.230 A-only), <strong>23.619 GH/s Steady</strong> (24.373 A-only), and <strong>23,368 MKeys/s</strong> live <code>-dp 14</code> with <code>Err: 0</code>.</p>
+
+  <figure>
+    <img src="../../assets/figs/fig5_pro6000_isoclock.png" width="2550" height="1050" loading="lazy" decoding="async" alt="RTX PRO 6000 Iso-Clock Progression">
+    <figcaption><strong>Figure 2 — RTX PRO 6000 Blackwell (188 SM, 128 MB L2):</strong> Pure zero-throttle iso-clock progression at 1582 MHz (&lt;391 W) and 1672 MHz, reaching <strong>17.45 GH/s (+26.74% over RetiredCoder)</strong> with <code>GS=28</code>, <code>inv=4</code>, and 376-CTA <code>KernelB_turbo</code>.</figcaption>
+  </figure>
+
+  <h2 id="s03"><span class="idx">03</span> Bare-Metal SM120 SASS Breakthroughs</h2>
+  <p>
+    At <code>GS=24</code>, every half-iteration performs 75 modular 256-bit operations per thread (63 <code>MulMod256</code> + 12 <code>SqrAddMod256</code>). <code>SR_CLOCKLO</code> X-ray profiling shows Stage 10 down to <strong>~53,000 SM cycles/half-iteration</strong> — 83.7% pure arithmetic running at <strong>94.2% of the 73× <code>IMAD.WIDE</code> hardware pipe ceiling</strong>.
+  </p>
+
+  <figure>
+    <img src="../../assets/figs/fig2_cycle_budget.png" width="2533" height="1005" loading="lazy" decoding="async" alt="Half-Iteration SM Cycle Budget">
+    <figcaption><strong>Figure 3 — Half-Iteration SM Cycle Budget (<code>SR_CLOCKLO</code> on RTX 5090 @ 2400 MHz):</strong> Pure modular math accounts for 44.36k of 53.0k SM cycles.</figcaption>
+  </figure>
+
+  <ul>
+    <li><strong>Odd-First Zero-Bank-Clash 2-Way <code>MulMod256</code> (620.03 SM cy/op @ <code>w=8</code>):</strong> Pairing two independent kangaroos in odd-first <code>(1,0), (3,2), (5,4), (7,6)</code> chunks warms <code>A[i].reuse</code> on odd <code>B[2k+1]</code> reads before even <code>B[2k]</code> reads — yielding <strong>0 / 128 MOD-2 RF bank clashes</strong>. Delaying <code>sc_lo</code> to row <code>i+1</code> kills all 14 <code>S05</code> cross-pipe carry stalls, Fast-Fold direct-<code>Ro</code> deletes 16 serial tail ops into a cold <code>&lt; 2<sup>-30</sup></code> handler, and placing <code>Ro[i]</code> at <code>pi=2</code> locks the 2-warp SMSP scheduler into an out-of-phase <code>3-2-3-2</code> dual-pipe rhythm.</li>
+    <li><strong>45-<code>IMAD.WIDE</code> Folded <code>SqrAddMod256</code> (438.02 vs RC's 688 SM cy/op):</strong> Exploits squaring symmetry (17 fewer <code>IMAD.WIDE</code> per point jump) and folds <code>2P - x1 - x2</code> directly into diagonal accumulators for zero extra instructions.</li>
+    <li><strong>Generalized Legal <code>.reuse</code> + <code>opt_inv</code>:</strong> Extending <code>exact_schedule()</code> to emit strictly legal <code>.reuse</code> across <code>IMAD.WIDE</code>, <code>IMAD</code>, <code>IADD3</code>, <code>LOP3</code>, <code>SHF</code>, and <code>SEL</code> (2,065 hits in drop-in; 3,278 in Track B v2) plus SM120's <code>IMAD -Rc</code> (bit 75) and 20-cycle <code>I2FP+LEA.HI+VIMNMX</code> cuts <code>InvMod256</code> from 59,465 to <strong>42,377 SM cy</strong> (<code>w=8</code>) and <strong>32,183 SM cy</strong> (<code>w=4</code>).</li>
+    <li><strong>~1,700 SM cy/half-iter Glue Elimination:</strong> Row-0 <code>SubMod corr_pair</code> weaving across <code>CTI</code>, cold <code>LastPnts</code> offloading via <code>UP4</code>, deleting RC's dead <code>REDG [InvBase+0x400]</code> (2.6M wasted L2 atomics/call), <code>MEMBAR.ALL.GPU</code>, and <code>--fast_loop</code> pre-evaluation killing 25 dead stall cycles/pair.</li>
+  </ul>
+
+<pre><span class="cm">// cubit SM120 SASS (gen_2way_mulmod v4): odd-first .reuse + delayed sc_lo + 3-2-3-2 phase lock</span>
+[B------:R-:W-:Y:S01] <span class="kw">IMAD.WIDE.U32</span>   R76, P1, <span class="hi">R12.reuse</span>, R53, R76 ;      <span class="cm">// odd B[1] warms R12.reuse (0 clash)</span>
+[B------:R-:W-:Y:S01] <span class="kw">IMAD.WIDE.U32</span>   R68, P0, R12, R52, R68 ;             <span class="cm">// even B[0] hits reuse cache</span>
+[B------:R-:W-:Y:S01] <span class="kw">IADD3.X</span>         R86, PT, PT, RZ, RZ, RZ, P0, !PT ;   <span class="cm">// delayed sc_lo (kills S05 stall)</span>
+[B------:R-:W-:Y:S01] <span class="kw">IMAD.WIDE.U32.X</span> R78, P1, <span class="hi">R12.reuse</span>, R55, R78, P1 ;   <span class="cm">// paired w/ Stream 2 (Rt2)</span>
+[B------:R-:W-:Y:S01] <span class="kw">IADD3.X</span>         R70, P2, PT, R70, R77, RZ, P2, !PT ; <span class="cm">// Ro[i] at pi=2 -> locks 2w phase</span></pre>
+
+  <div class="callout amber">
+    <div class="callout-title">The SM120 Dual-Warp Scheduler Phase Law</div>
+    <p><code>MulMod256</code> hits 620.03 SM cy/op <em>only</em> when the two warps per SMSP execute out of phase. Forcing lockstep via <code>BAR.SYNC</code> adds <strong>+57 cy/op</strong> (620 → 677), and changing the reduction tail from <code>2:2</code> to <code>1:1</code> starves the partner warp on the same SMSP (<code>481.8</code> vs <code>659.5 cy/op</code>, net +39.5 cy/op loss).</p>
+  </div>
+
+  <h2 id="s04"><span class="idx">04</span> Three Surprising Silicon Discoveries on GB202</h2>
+
+  <h3>4.1 The RTX 5090 <code>inv=7</code> Spin-Convoy Storm (+11.2% Recovery)</h3>
+  <p>
+    On RTX 5090 (170 SM), 163 Producer SMs generate 40.75 inversion batches/half-iter, but monolithic <code>inv=7</code> spawns <strong>56 inverter warps</strong>. The 15+ idle warps spun continuously on <code>ATOMG.E.OR</code> on the <em>same SMSPs</em> as busy <code>opt_inv</code> warps, inflating mean <code>Recv_w</code> from 550 → <strong>3,360 SM cy</strong> and triggering 12,536 slow <code>.label_local_inv</code> fallbacks. Capping active warps (42w for drop-in <code>inv=7</code>, or <strong>47w across dedicated 2-stream <code>inv=6</code></strong>) + <code>LDG.E.STRONG.GPU</code> polling + <code>StopThr=96%</code> recovered <strong>+11.2% iso-clock</strong>.
+  </p>
+
+  <figure>
+    <img src="../../assets/figs/fig3_optinv_and_convoy.png" width="2550" height="1035" loading="lazy" decoding="async" alt="opt_inv Occupancy & Convoy Sweep">
+    <figcaption><strong>Figure 4 — Inverter Microarchitecture:</strong> (A) Exact <code>opt_inv</code> latency steps from 32.2k cy (1w/SMSP) to 42.4k cy (2w/SMSP). (B) Eliminating the 56-warp convoy recovers +2.40 GH/s; 2-stream <code>inv=6</code> peaks at 47 active warps (21.90 GH/s @ 2400 MHz).</figcaption>
+  </figure>
+
+  <h3>4.2 The Two-Faced L2 Cliff: DRAM Power Throttling Hits Before Cycle Stalls</h3>
+  <p>
+    Sweeping active L2 working set on RTX 5090 (96 MB L2) revealed a striking rule for power-capped GPUs: at locked 2400 MHz, per-SM efficiency stays flat all the way to <strong>85 MB</strong>, yet under the real <strong>600 W board cap</strong>, GDDR7 spill power begins throttling SM clocks at <strong>81–83 MB</strong> — collapsing clocks from <strong>2610 → 2385 MHz at 85 MB (-225 MHz)</strong> and <strong>2287 MHz at 89 MB (-323 MHz)</strong>. Keeping <code>GS=24</code> at <strong>72.5 MB</strong> (12 <code>SaveRegs</code> + Compact-C <code>cSlots=20</code> + <code>MAX_WARPS=2048</code> + shifted 60 MB persisting L2) holds 2610 MHz steady on RTX 5090, while RTX PRO 6000's 128 MB L2 comfortably accommodates <code>GS=28</code> (98.9 MB &lt; 104 MB cliff).
+  </p>
+
+  <figure>
+    <img src="../../assets/figs/fig4_l2_power_cliff.png" width="2550" height="1065" loading="lazy" decoding="async" alt="Two-Faced L2 Power Cliff on RTX 5090">
+    <figcaption><strong>Figure 5 — The Two-Faced L2 Cliff on RTX 5090:</strong> DRAM spill power cuts SM clocks 4–6 MB before cycle-level L2 stalls appear.</figcaption>
+  </figure>
+
+  <h3>4.3 Full-Stack Co-Design: <code>KernelB_turbo</code> &amp; Zero-Bubble Async DP Pipelining</h3>
+  <p>
+    In stock <code>GpuKang.cpp</code>, the GPU sits idle for ~1.5–2.0 ms after every iteration during synchronous <code>cudaMemcpy(DPs_out)</code> and CPU <code>AddPointsToList()</code> (~750–800 MKeys/s live loss). Pairing our 100% bit-exact <code>KernelB_turbo</code> (32-bit fast loop filter + exact 64-bit <code>.slow_k</code>, 1-cycle <code>SHF.R.S32.HI</code> sign-extended 192-bit distance, 32 KB LDS, <code>STG.E.EF.64</code>, 164 exact-divisor CTAs) with a 2-in-flight double-buffered async DP pipeline (<code>DPs_dev[2]</code>, pinned host buffers, <code>streamDma</code>, <code>STEP_CNT=2000</code>) eliminates the host bubble completely — turning a +1.35% kernel lead over Stage 10 Drop-in into a <strong>+2.92% (+655 MKeys/s) live solving lead</strong>.
+  </p>
+
+  <figure>
+    <img src="../../assets/figs/fig6_pipeline_arch.png" width="2548" height="906" loading="lazy" decoding="async" alt="2-Stream Async Pipeline Architecture">
+    <figcaption><strong>Figure 6 — Synchronous Monolithic Loop vs. 2-Stream Double-Buffered Async Full Stack:</strong> 0.00 ms GPU idle gap between iterations.</figcaption>
+  </figure>
+
+  <h2 id="s05"><span class="idx">05</span> Honest Graveyard: Closed Dead Ends on SM120</h2>
+  <div class="table-wrap"><table>
+    <thead>
+      <tr>
+        <th style="width:28%;">Direction Tested</th>
+        <th style="width:26%;">Measured SM120 Result</th>
+        <th>Root Cause on GB202 Silicon</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr><td><code>IMMA.16832.U8.U8</code> Tensor Core 256×256</td><td><code>5,612.7 cy/op</code> (0.125× solo)</td><td>256/256 exact, but 32-lane byte packing + column fold swamps ALU.</td></tr>
+      <tr><td><code>FFMA</code> FP32 dual-pipe + <code>IMAD.WIDE</code></td><td><code>+2.00 cy/FFMA</code>; 0.807× hetero</td><td>Shares 16 FP32/INT32 cores + RF collector (partner <code>MulMod</code> 722 → 1,152 cy).</td></tr>
+      <tr><td><code>DMMA.8x8x4</code> (FP64 Tensor Core)</td><td>1:64 hardware rate</td><td>GB202 Workstation/GeForce FP64 fuse.</td></tr>
+      <tr><td>Karatsuba on <code>IMAD.WIDE</code></td><td><code>803.97</code> vs <code>620.03 cy/op</code></td><td><code>IADD3</code> shares 16-wide INT32 pipe; +60 <code>IADD3</code> &gt; -16 <code>IMAD.WIDE</code>.</td></tr>
+      <tr><td>6× Unrolled <code>NP_Save</code></td><td><code>+0.83 ms</code> (5090), <code>-4.0%</code> (PRO 6000)</td><td>263–284 KB code footprint crosses SM120's 128 KB L1 I-cache cliff.</td></tr>
+      <tr><td><code>w=12</code> (<code>BS=384, GS=16</code>, reg=168)</td><td>98.7–100.6 MKeys/s/SM solo; lost E2E</td><td>Short <code>T_half</code> forces <code>inv=10..12</code>; hits 400 W cap (PRO 6000) &amp; 86 MB L2 cliff (5090).</td></tr>
+      <tr><td><code>w=4</code> Solo-SMSP <code>K=3..6</code> &amp; Asym <code>K=3</code></td><td>4096/4096 exact even at <code>inv=2</code>, 19.8–22.6 GH/s</td><td>Waiting for 2nd/3rd batch arrivals + 1-warp <code>MulMod</code> stalls &gt; 53k cy <code>T_half</code>.</td></tr>
+      <tr><td>12-bit <code>pack12</code> &amp; <code>u32</code> <code>JumpsList</code></td><td><code>pack12</code>: B -0.30 ms, A +0.36 ms</td><td>Hoisted LDS <code>pack12</code> loses slightly in <code>KernelA</code>; <code>KernelB</code> hits SHFL ceiling.</td></tr>
+      <tr><td>4-op <code>mul_4ch</code> (2,032 <code>.reuse</code>) &amp; <code>NANOSLEEP</code></td><td><code>mul_4ch</code>: 23.33 vs 23.62 GH/s</td><td>4-op chunks break 3-2-3-2 dual-warp phase (+3.2% cy &gt; RF Watt savings).</td></tr>
+    </tbody>
+  </table></div>
+
+  <h2 id="s06"><span class="idx">06</span> Five-Gate Verification &amp; Open-Source Links</h2>
+  <p>
+    Every shipped cubin passed all 5 silicon verification gates: <strong>0 OPEX</strong> in local and remote <code>nvdisasm</code> (vs 171 in RC), <strong>256/256 EXACT</strong> adversarial <code>w=1</code> arithmetic verification, <strong>4096/4096 – 4105/4105 EXACT</strong> CPU elliptic-curve invariant verification across 60.46B–79.13B jumps, live <code>-dp 14</code> 78-bit ECDLP solving with <strong><code>Err: 0</code></strong>, and 3-round counter-ordered benchmarks.
+  </p>
+
+<pre><span class="cm"># Assemble &amp; verify with our open-source Blackwell SASS stack</span>
+git clone https://github.com/kacper-daftcode/cubit.git &amp;&amp; cd cubit &amp;&amp; cargo build --release
+<span class="cm"># Browse the SM120 / SM103a / SM100a / SM121a ISA tables:</span>
+<span class="cm"># https://kacper-daftcode.github.io/blackwell-isa/</span></pre>
+<!--/email_off-->
+  </div>
+
+  <nav class="post-nav" aria-label="More notes">
+    <a class="prev" href="gb202-undocumented-silicon.html" data-key="["><i>←</i><span>#004 undocumented gb202</span></a>
+<a class="next" href="rtx-p2p-gsp-unlock.html" data-key="]"><i>→</i><span>#002 112.5 gb/s rtx-p2p</span></a>
+  </nav>
+</article>
+<p class="cmd end" aria-hidden="true"><span class="ps">$</span> <span class="cursor">█</span></p>
+</main>
+
+<footer class="tty foot">
+  <p class="keys" aria-hidden="true"><kbd>[</kbd> <kbd>]</kbd> prev/next note · <kbd>u</kbd> all notes · <kbd>t</kbd> contents · <kbd>p</kbd> phosphor · <kbd>?</kbd> keys</p>
+  <div class="colophon"><span>blackwellsmatter.com · #003 · 2026-12-05</span><nav aria-label="Footer"><a href="../index.html">notes</a> <a href="../../card.html?card=0">x-card</a> <a href="https://github.com/kacper-daftcode/cubit">cubit</a> <a href="https://github.com/kacper-daftcode/blackwell-isa">blackwell-isa</a></nav></div>
+</footer>
+<div class="help" hidden role="dialog" aria-label="Keyboard shortcuts"></div>
+<a class="up" href="../index.html#notes" data-key="u" hidden>all notes</a>
+<nav class="vsw" aria-label="Design versions"><span>design</span><a href="../../v1/posts/25gh-rtx5090-open-sass.html">v1</a><a href="../../v2/posts/25gh-rtx5090-open-sass.html">v2</a><a href="../../v3/posts/25gh-rtx5090-open-sass.html" aria-current="page">v3</a><a href="../../posts/25gh-rtx5090-open-sass.html" title="the current live design">live</a></nav><style>.vsw{position:fixed;right:14px;bottom:14px;z-index:2147483000;display:flex;align-items:center;gap:2px;padding:4px;border-radius:999px;background:#111;border:1px solid #3a3a3a;font:500 11px/1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.04em;box-shadow:0 6px 24px rgba(0,0,0,.35)}.vsw span{color:#8a8a8a;padding:0 6px 0 9px}.vsw a{color:#d0d0d0;text-decoration:none;padding:6px 9px;border-radius:999px}.vsw a:hover{color:#fff;background:#262626}.vsw a[aria-current]{background:#f2f2f2;color:#111}@media print{.vsw{display:none}}</style>
+<script src="../assets/tty.js" defer></script>
+</body>
+</html>
