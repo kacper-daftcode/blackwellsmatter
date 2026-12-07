@@ -127,6 +127,14 @@
     <strong><code>+6.02 dB</code> SQNR = exactly <code>4.00×</code> lower MSE</strong> at <strong><code>100.0%</code> PFLOPS parity</strong> (<code>4.48 PFLOPS</code> peak FP8 Tensor Core pipe) and <strong><code>0</code> NaN</strong> across all <code>16.8M</code> outputs. Evaluating the exact silicon-verified quantizer (<code>0 / 100,255</code> LUT mismatches) across <strong>all <code>186/186</code> linear layers</strong> of <code>Qwen3.5-0.8B</code> (8,176 next-token predictions across 4 domains) confirms why <code>MX-E3M4</code> is effectively <strong>"free FP9"</strong> for B300 training and inference: perplexity drops from <code>2.7692</code> (<code>+0.0632</code> over BF16 <code>2.7060</code>) down to <strong><code>2.7229</code> (<code>+0.0169</code> = <code>3.74×</code> smaller ΔPPL!)</strong>, logit KL-divergence falls <strong><code>3.65×</code></strong> (<code>0.028567 → 0.007837</code>), and Top-1 agreement jumps from <code>95.78% → 97.50%</code> (<code>1.69×</code> fewer token flips).
   </p>
 
+  <div class="callout">
+    <div class="callout-title">B300 Hardware <code>F2FP</code> Pack, Unpack &amp; <code>.RS</code> Stochastic Rounding for <code>E3M4</code> (<code>0 / 724,796</code> Errors!)</div>
+    <p>
+      Live B300 silicon probing also proved that <code>E3M4</code> has a complete hardware conversion stack sitting in <code>[ACCEPTED-NO-TEXT]</code> slots of <code>nvdisasm 13.3</code>: <code>0x23e</code> <strong><code>F2FP.SATFINITE.E3M4.F32.PACK_AB_MERGE_C</code></strong> (<code>hi_lo = 0x04a06000</code>, IEEE RNE), <code>BF16/F16</code> pack (<code>0x04a82200</code> / <code>0x04a02200</code>), <code>0x63e</code> scaled BF16 unpack (<code>0x02081000</code>, incl. <code>.H0/.H1</code> dual-scale), and <strong>native B300 hardware Stochastic Rounding <code>.RS</code> (<code>0x04a26000</code>, <code>0.0000</code> probability error across 256-step sweeps!)</strong>.<br>
+      <strong>Critical training safety law:</strong> With <code>.SATFINITE</code> set, finite overflow and <code>±Inf</code> clamp strictly to <code>0x7E/0xFE</code> (<code>±30.0</code>, <strong><code>0</code> NaNs emitted even at <code>rbits = 0xFFFFFFFF</code></strong>); omitting <code>.SATFINITE</code> overflows <code>&gt;30.5</code> directly into hardware <code>0x7F</code> NaN.
+    </p>
+  </div>
+
   <h2><span class="idx">02</span> Part 2 — Completing Blackwell's <code>E0M3</code> (<code>NVINT4</code>) Stack (Prior Art &amp; 4 Silicon Deltas)</h2>
 
   <div class="callout amber">
@@ -385,10 +393,89 @@
     <li><strong>Bonus — B300 <code>UTCOMMA</code> <code>k_size=1</code> (<code>K=96</code>):</strong> Setting bit 31 (<code>k_size = 1</code>) in B300's <code>mxf4.b32</code> <code>idesc</code> widens atom-<code>K</code> from <code>64 → 96</code>, hitting <strong><code>9,029.7 TFLOPS</code> (<code>+1.44%</code>)</strong> while cutting <code>UTCOMMA</code> instruction issues by <strong><code>-33%</code></strong>!</li>
   </ul>
 
+  <h3>5.1 Live B300 End-to-End Pretraining Convergence (53M Transformer, 800 Steps = <code>13.11M</code> Real Tokens)</h3>
+  <p>
+    Does B300's hidden <code>.RS</code> hardware stochastic rounding + <code>E0M3</code> + <code>H_16</code> actually beat official NVIDIA <code>NVFP4 + SR</code> in real LLM training? Training a 53.0M-parameter Transformer LM (32 linear layers, exact fprop/dgrad/wgrad K-axis quantization) for 800 steps over <code>13.11M</code> real FineWeb-Edu + Python-Edu tokens on live HGX B300 (<code>0</code> NaNs across every arm) settled it decisively:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>B300 Training Recipe (53M LM, 800 Steps, <code>13.11M</code> Tokens)</th>
+        <th class="num">Val Loss</th>
+        <th class="num">ΔVal vs BF16</th>
+        <th class="num">Val PPL</th>
+        <th class="num">ΔPPL (<code>%</code>)</th>
+        <th class="num">NaN</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>BF16</code> Baseline</td>
+        <td class="num"><code>4.3897</code></td>
+        <td class="num"><code>0.0000</code></td>
+        <td class="num"><code>80.62</code></td>
+        <td class="num"><code>0.00%</code></td>
+        <td class="num"><code>0</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>NVINT4 (E0M3) + H_16 + HW .RS</code></strong> (4-bit!)</td>
+        <td class="num"><strong><code>4.4059</code></strong></td>
+        <td class="num"><strong><code>+0.0162</code></strong></td>
+        <td class="num"><strong><code>81.93</code></strong></td>
+        <td class="num"><strong><code>+1.63%</code> (5.0×↓ gap!)</strong></td>
+        <td class="num"><code>0</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>MX-E3M4</code></strong> (<code>E3M4 ±30</code> fwd / <code>E5M2</code> SR bwd, 8-bit)</td>
+        <td class="num"><strong><code>4.4234</code></strong></td>
+        <td class="num"><code>+0.0337</code></td>
+        <td class="num"><strong><code>83.38</code></strong></td>
+        <td class="num"><strong><code>+3.42%</code> (-16.5% gap)</strong></td>
+        <td class="num"><code>0</code></td>
+      </tr>
+      <tr>
+        <td><code>MXFP8</code> (official <code>E4M3</code> fwd / <code>E5M2</code> SR bwd, 8-bit)</td>
+        <td class="num"><code>4.4299</code></td>
+        <td class="num"><code>+0.0402</code></td>
+        <td class="num"><code>83.92</code></td>
+        <td class="num"><code>+4.10%</code></td>
+        <td class="num"><code>0</code></td>
+      </tr>
+      <tr>
+        <td><em>Ablation:</em> <code>NVINT4 + H_16</code> (RTN, <strong>NO <code>.RS</code></strong>)</td>
+        <td class="num"><code>4.4531</code></td>
+        <td class="num"><code>+0.0634</code></td>
+        <td class="num"><code>85.89</code></td>
+        <td class="num"><code>+6.55%</code> (4.0× worse!)</td>
+        <td class="num"><code>0</code></td>
+      </tr>
+      <tr>
+        <td><em>Ablation:</em> <code>NVFP4 + H_16 + SR</code></td>
+        <td class="num"><code>4.4601</code></td>
+        <td class="num"><code>+0.0704</code></td>
+        <td class="num"><code>86.50</code></td>
+        <td class="num"><code>+7.30%</code></td>
+        <td class="num"><code>0</code></td>
+      </tr>
+      <tr>
+        <td><code>NVFP4 + SR</code> (official NVIDIA 4-bit recipe)</td>
+        <td class="num"><code>4.4683</code></td>
+        <td class="num"><code>+0.0786</code></td>
+        <td class="num"><code>87.21</code></td>
+        <td class="num"><code>+8.18%</code></td>
+        <td class="num"><code>0</code></td>
+      </tr>
+    </tbody>
+  </table>
+  <p>
+    <strong><code>NVINT4 (E0M3) + H_16 + HW .RS</code></strong> cuts the 4-bit PPL gap vs BF16 by <strong><code>5.0×</code></strong> over official <code>NVFP4 + SR</code> (and beats even 8-bit <code>MXFP8</code> on this 53M run!), slashing <code>qkv</code> gradient zero-collapse <code>7.3×</code> (<code>56.0% → 7.7%</code>). Ablating B300's undocumented <code>.RS</code> instruction quadruples the PPL gap (<code>+1.63% → +6.55%</code>). In 8-bit, <code>MX-E3M4</code> beats <code>MXFP8</code> while keeping <code>E5M2</code> on unrotated gradients avoids <code>E3M4</code>'s 3-bit exponent subnormal floor (<code>0.6%</code> vs <code>23.6%</code> zero-collapse on <code>qkv</code>).
+  </p>
+
   <div class="callout">
-    <div class="callout-title">ISA &amp; Toolchain Readiness (<code>blackwell-isa</code> + <code>cubit</code>)</div>
+    <div class="callout-title">ISA &amp; Toolchain Landed (<code>blackwell-isa</code> + <code>cubit</code>)</div>
     <p>
-      All <strong>44 new <code>E0M3</code> rows</strong> (24 legal <code>4X</code> <code>OMMA.SF</code> dense/sparse InsKeys + 20 <code>F2FP</code> unpack/pack/<code>.RS</code> <code>mod_groups</code>, <code>44/44</code> exact against <code>nvdisasm 13.1</code> on <code>SM120a</code> &amp; <code>SM103a</code>) and all <strong>22 corrected <code>QMMA.SF</code> <code>E3M4</code> rows</strong> (<code>0x7F/0xFF=NaN</code>, fixed <code>hi[18]</code>/<code>hi[20]</code>, clean guard) are specified for <a href="https://github.com/kacper-daftcode/blackwell-isa"><code>blackwell-isa</code></a> and <a href="https://github.com/kacper-daftcode/cubit"><code>cubit</code></a>.
+      All <strong>44 new <code>E0M3</code> rows</strong> (24 legal <code>4X</code> <code>OMMA.SF</code> dense/sparse InsKeys + 20 <code>F2FP</code> unpack/pack/<code>.RS</code> <code>mod_groups</code>, <code>44/44</code> exact against <code>nvdisasm 13.1</code> on <code>SM120a</code> &amp; <code>SM103a</code>) and all <strong>22 corrected <code>QMMA.SF</code> <code>E3M4</code> rows</strong> (<code>0x7F/0xFF=NaN</code>, fixed <code>hi[18]</code>/<code>hi[20]</code>, clean guard) are landed in <a href="https://github.com/kacper-daftcode/blackwell-isa"><code>blackwell-isa</code></a> (<code>d4af2ea</code>) and <a href="https://github.com/kacper-daftcode/cubit"><code>cubit</code></a> (<code>3608df94</code>, <strong><code>4,011/4,011</code></strong> release tests passing, <code>424/424</code> <code>roundtrip-strict</code> on live <code>E0M3</code> cubins).
     </p>
   </div>
 

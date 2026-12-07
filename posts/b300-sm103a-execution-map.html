@@ -124,10 +124,20 @@
     Auditing production SM100/SM103a source code immediately caught <strong>three hot shipping files in <code>DeepGEMM</code></strong> paying this exact <code>2.25×</code> cliff via <code>SM100_TMEM_LOAD_16dp256b1x</code> (while <code>sm100_mqa_logits.cuh:369–374</code> and <code>sm100_store_cd.cuh:89–98</code> already switched to <code>SM100_TMEM_LOAD_32dp32b*</code> + <code>__ffma2_rn</code>):
   </p>
   <ul>
-    <li><code>deep_gemm/include/deep_gemm/epilogue/sm100_store_cd_swap_ab.cuh:88–92</code> — emits <code>LDTM.16x256b</code></li>
-    <li><code>deep_gemm/include/deep_gemm/impls/sm100_bf16_mega_moe.cuh:915–918, 1043–1046</code> — emits <code>LDTM.16x256b</code></li>
-    <li><code>deep_gemm/include/deep_gemm/impls/sm100_fp8_fp4_mega_moe.cuh:1037–1040, 1250–1253</code> — emits <code>LDTM.16x256b</code></li>
+    <li><code>deep_gemm/include/deep_gemm/epilogue/sm100_store_cd_swap_ab.cuh:88–92</code> — emits <code>LDTM.16x256b1x</code></li>
+    <li><code>deep_gemm/include/deep_gemm/impls/sm100_bf16_mega_moe.cuh:915–918, 1043–1046</code> — emits <code>LDTM.16x256b1x</code></li>
+    <li><code>deep_gemm/include/deep_gemm/impls/sm100_fp8_fp4_mega_moe.cuh:1037–1040, 1250–1253</code> — emits <code>LDTM.16x256b1x</code></li>
   </ul>
+
+  <div class="callout amber">
+    <div class="callout-title">Crucial Layout Nuance Verified Live on B300 — Do Not Blindly Replace <code>16dp256b</code> in <code>swap_ab</code>!</div>
+    <p>
+      When we implemented and benchmarked the fix on live 148-SM B300 silicon (<code>15/15</code> AB/BA, <code>memcheck 0 errors</code>, <code>0</code> bit diffs), we caught a critical transpose trap: <code>swap_ab</code> / <code>MegaMoE</code> must transpose <code>(dp=N, col=M) → SMEM[M, N]</code>, and <code>16dp256b</code> natively feeds hardware transpose-store <code>stmatrix.trans</code> (<code>STSM_T</code>, 0 shuffles). Blindly replacing <code>16dp256b</code> with <code>32dp32b32x + SHFL.BFLY/PRMT</code> in <code>swap_ab</code> forfeits <code>STSM_T</code> and <strong>regresses by <code>+32.12%</code> (<code>0/15</code> wins)</strong>!<br>
+      The real B300-verified win keeps <code>STSM_T</code> intact while widening the TMEM load atoms:
+      <strong><code>32dp32b8x → 32dp32b32x</code></strong> in non-transposed <code>sm100_store_cd.cuh</code> (<strong><code>1.172×</code></strong>, <code>-14.68%</code>, <code>15/15</code>),
+      <strong><code>16dp256b1x → 2x / 4x</code></strong> in <code>sm100_store_cd_swap_ab.cuh</code> (<strong><code>1.074×</code></strong>, plus adding the missing FP32 <code>fence_view_async_tmem_load()</code>), <code>sm100_bf16_mega_moe.cuh</code> (<strong><code>1.102×</code></strong> L2 / <strong><code>1.312×</code></strong> L1 SwiGLU, <code>15/15</code>), and <code>sm100_fp8_fp4_mega_moe.cuh</code> (<strong><code>1.113×</code></strong> L1 SwiGLU, <code>15/15</code>), all with <code>0</code> spills and <code>0</code> bit diffs.
+    </p>
+  </div>
   <p>
     Meanwhile, in CUTLASS backward attention (<code>fmha_cutlass_bwd_sm100</code> entries <code>e1, e3, e5, e9</code>), <code>72</code> total loads split each warp into half-warp <code>LDTM.16dp32bit_t0_t15</code> + <code>LDTM.16dp32bit_t16_t31</code> pairs (<code>18</code> per entry), doubling <code>LDTM</code> issue overhead. And on <code>sm_103a</code>, <code>fa4_fwd</code> uses <code>LDTM.32x32b.x32.F32.MAX.STAT</code> to compute hardware row-max during TMEM readback — cutting <code>FMNMX3</code> from <code>63 → 2</code> on unmasked tiles (whereas <code>fmha_cutlass_fwd_sm100</code> emits <code>0</code> <code>LDTM.MAX.STAT</code> and pays <code>130× FMNMX3</code>).
   </p>

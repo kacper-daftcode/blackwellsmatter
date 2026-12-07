@@ -370,11 +370,20 @@ cuMemGetAllocationPropertiesFromHandle(&amp;granted, handle);          <span cla
     <strong>Why SM120 wins 28/28 while B300 dense <code>UTCHMMA</code> loses:</strong> B300 delivers <strong><code>4.3×</code> more HBM3e bandwidth per SM</strong> than SM120 (<code>44.3 GB/s/SM</code> across 148 SMs vs <code>10.3 GB/s/SM</code> across 188 SMs), leaving far fewer ALU cycles per byte to hide unpack math. Worse, <code>tcgen05</code> Tensor Cores read operands asynchronously from shared memory, forcing every Zero-Plane tile to unpack in registers, store back to SMEM, and serialize behind <code>fence.proxy.async.shared::cta</code> before issuing <code>UTCHMMA</code>.
   </p>
 
+  <h3>5.1 Live B300 Proof: Register-Direct Zero-Plane Beats Raw HBM3e End-to-End!</h3>
+  <p>
+    Removing the <code>UTCHMMA</code> SMEM proxy-fence immediately validates our prediction on live B300 (<code>512 MiB</code> cold-L2, <code>0</code> bit diffs, <code>compute-sanitizer 0 errors</code>):
+  </p>
+  <ul>
+    <li><strong>BF16 Activation Checkpointing (<code>Zero-Plane 12+4</code>, real trained Transformer activations):</strong> Post-RMSNorm BF16 (<code>97.7%</code> 128B-zero) write climbs <code>6,472.7 → 6,898.5 GB/s</code> (<strong><code>1.066×</code></strong>), reload-to-BF16 hits <strong><code>7,283.4 GB/s</code> (<code>1.125×</code> = 99.9% of B300's theoretical DCC ceiling!)</strong>, and full W+Reload speeds up <strong><code>1.095×</code></strong> (<code>1.087×</code> on Residual BF16).</li>
+    <li><strong>Full FP32 <code>FusedAdamW</code> (<code>134M</code> params, <code>512 MiB</code>/state, <code>0 / 134M</code> bit diffs):</strong> Narrow-band FP32 <code>v</code> pure read hits <strong><code>8,452.0 GB/s</code> (<code>1.355×</code>, exceeding B300's <code>7,672 GB/s</code> physical HBM3e spec!)</strong>; <code>v</code> EMA R+W hits <strong><code>7,281.8 GB/s</code> (<code>1.458×</code> vs RAW)</strong>; and the full fused optimizer step accelerates <strong><code>1.129×</code> (<code>6,287.2 GB/s</code>, <code>15/15</code> wins)</strong> on B300 (and <strong><code>1.150×</code></strong> on SM120) — gated per tensor via our <code>&lt;5 ms</code> auto-calibrator (<code>256B-zero ≥ 80%</code>, falling back cleanly to RAW FP32 on wide-exponent early-step tensors).</li>
+  </ul>
+
   <div class="callout">
     <div class="callout-title">Production Rule of Thumb (SM120 vs B300)</div>
     <p>
-      <strong>On SM120 (RTX PRO 6000 / RTX 5090):</strong> Use <code>Zero-Plane 12+4</code> for all bandwidth-bound BF16 decode projections (<code>M ≤ 8</code>: <code>lm_head</code>, <code>embed</code>, BF16 attention/drafter layers — <code>1.07×–1.67×</code> vs <code>cuBLAS</code>), BF16 KV-cache pages (<code>1.11×</code> W / <code>1.23×</code> R), and FP32 AdamW <code>24+8</code> (<code>1.311×</code>).<br>
-      <strong>On B300 (<code>sm_103a</code>):</strong> Do <em>not</em> use Zero-Plane in front of dense <code>UTCHMMA</code> GEMMs; deploy it strictly in <strong>register-direct, zero-proxy-fence bandwidth-bound kernels</strong> — FP32 AdamW <code>24+8</code> optimizer steps, BF16 KV-cache reads/writes, elementwise ops, and activation checkpointing — where pure hardware wire compression pushes past the <code>7.67 TB/s</code> HBM3e wall with zero SMEM staging penalty.
+      <strong>On SM120 (RTX PRO 6000 / RTX 5090):</strong> Use <code>Zero-Plane 12+4</code> for all bandwidth-bound BF16 decode projections (<code>M ≤ 8</code>: <code>lm_head</code>, <code>embed</code>, BF16 attention/drafter layers — <code>1.07×–1.67×</code> vs <code>cuBLAS</code>), BF16 KV-cache pages (<code>1.11×</code> W / <code>1.23–1.30×</code> R), and FP32 <code>FusedAdamW</code> (<code>1.150×</code> full step / <code>1.31–1.43×</code> on <code>v</code>).<br>
+      <strong>On B300 (<code>sm_103a</code>):</strong> Do <em>not</em> use Zero-Plane in front of dense <code>UTCHMMA</code> GEMMs; deploy it strictly in <strong>register-direct, zero-proxy-fence bandwidth-bound kernels</strong> — FP32 <code>FusedAdamW</code> (<strong><code>1.129×</code></strong> full step, <code>8.45 TB/s</code> <code>v</code> read), BF16 activation checkpointing (<strong><code>1.095×</code></strong> E2E, <code>7.28 TB/s</code> reload), and BF16 KV-cache/elementwise ops — with per-tensor <code>&lt;5 ms</code> auto-calibrator gating.
     </p>
   </div>
 
