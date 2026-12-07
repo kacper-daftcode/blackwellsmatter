@@ -6,62 +6,40 @@
 <title>Telemetry Card — blackwellsmatter.com</title>
 <link rel="stylesheet" href="assets/style.css">
 <style>
-  body {
-    min-height: 100vh;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    padding: 24px;
-    background: #060607;
-  }
-  .toolbar {
-    width: 100%;
-    max-width: 1120px;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 14px;
-    font: 500 12px/1 var(--mono);
-  }
-  .toolbar .tabs { display: flex; gap: 8px; flex-wrap: wrap; }
-  .tab-btn {
-    background: var(--bg-soft);
-    border: 1px solid var(--border);
-    color: var(--muted);
-    font: 600 11.5px/1 var(--mono);
-    padding: 8px 12px;
-    border-radius: 2px;
-    cursor: pointer;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-  }
-  .tab-btn.active, .tab-btn:hover { border-color: var(--accent-lo); color: var(--accent); }
-  .shot-frame {
-    width: 100%;
-    max-width: 1120px;
-    aspect-ratio: 16 / 9;
-    background: #0a0a0b;
-    border: 1px solid #1e1e24;
-    padding: 36px 48px 30px;
-    display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-    position: relative;
-    overflow: hidden;
-  }
-  .shot-frame .dot-art {
-    font-size: 11.6px;
-    line-height: 1.03;
-    letter-spacing: 0.14em;
-  }
-  .shot-frame .hero-title { font-size: 36px; margin-bottom: 8px; }
-  .shot-frame .hero-sub { font-size: 14px; margin-bottom: 20px; }
-  .shot-frame .t-val { font-size: 30px; }
-  .shot-frame .t-lbl { font-size: 11px; }
-  .shot-frame .t-sub { font-size: 11.5px; }
+  /* The card is a 16:9 sheet for screenshots. Everything inside is sized in cqw
+     (1% of the card's width), so it frames identically at any size. */
+  body { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px; background: #e1ddd0; }
+  .toolbar { width: 100%; max-width: 1120px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px 16px; margin-bottom: 14px; font: 400 11.5px/1.4 var(--mono); }
+  .toolbar .tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+  .tab-btn { padding: 7px 10px 6px; border: 1px solid var(--ink); border-radius: 0; background: var(--paper); color: var(--ink); font: 500 12px/1 var(--cond); letter-spacing: .1em; text-transform: uppercase; text-decoration: none; cursor: pointer; }
+  .tab-btn.active, .tab-btn:hover { background: var(--ink); color: var(--paper); }
+  .shot-frame { container-type: inline-size; width: 100%; max-width: 1120px; aspect-ratio: 16 / 9; overflow: hidden; background: var(--paper); border: 1px solid var(--ink); }
+  .card { height: 100%; display: flex; flex-direction: column; padding: 3cqw 3.75cqw 2.5cqw; }
+  .card-top { display: flex; justify-content: space-between; align-items: center; padding-bottom: 1.1cqw; border-bottom: max(1px, .1cqw) solid var(--ink); }
+  .card-brand { font: 600 1.25cqw/1 var(--mono); letter-spacing: .01em; }
+  .card-brand span { font-weight: 400; color: var(--mute); }
+  .card .measured-pill { gap: .6cqw; font-size: 1cqw; }
+  .card .dot-live { width: .65cqw; height: .65cqw; }
+  .card-main { position: relative; flex: 1; padding-top: 2.5cqw; }
+  .card-credit { margin-bottom: 1.2cqw; font: 500 1.08cqw/1.3 var(--cond); letter-spacing: .13em; text-transform: uppercase; color: var(--mute); }
+  .card-title { margin: 0 0 1.4cqw -.02em; max-width: 74cqw; font: 700 4.7cqw/.98 var(--cond); letter-spacing: -.026em; text-wrap: balance; }
+  .card-sub { margin: 0; max-width: 74cqw; font: 400 1.22cqw/1.55 var(--mono); color: var(--ink-2); }
+  .card .stamp { position: absolute; top: 3.4cqw; right: .6cqw; margin: 0; padding: .9cqw 1.8cqw .8cqw; border-width: max(3px, .27cqw); transform: rotate(6deg); }
+  .card .stamp b { font-size: 2.8cqw; }
+  .card .stamp span { margin-top: .35cqw; font-size: .98cqw; }
+  .card .telemetry-grid { grid-template-columns: repeat(4, minmax(min-content, 1fr)); margin: 0 0 1.9cqw; overflow: visible; border-width: max(1px, .13cqw); }
+  .card .telemetry-grid > div:nth-child(n) { padding: 1.45cqw 1.5cqw 1.25cqw; border-top: 0; }
+  .card .telemetry-grid > div:nth-child(n+2) { border-left: max(1px, .1cqw) solid var(--ink); }
+  .card .t-val { margin: 0 0 .9cqw -.6cqw; padding: .26cqw .6cqw 0; font-size: 3.9cqw; }
+  .card .t-lbl { font-size: 1.08cqw; }
+  .card .t-sub { margin-top: .35cqw; font-size: .98cqw; }
+  .card-word { margin: 0 0 1.5cqw; font: 400 1.19cqw/1.3 var(--mono); white-space: pre; }
+  .card-word .n { color: var(--mute); }
+  .card-word .z { color: var(--faint); }
+  .card-foot { display: flex; justify-content: space-between; gap: 2cqw; font: 400 .98cqw/1.4 var(--mono); color: var(--mute); }
+  .card-foot div + div { color: var(--ink); white-space: nowrap; }
   .clean-mode .toolbar { display: none !important; }
-  .clean-mode { padding: 0; background: #0a0a0b; }
+  .clean-mode { padding: 0; background: var(--paper); }
   .clean-mode .shot-frame { border: none; max-width: 1280px; }
 </style>
 </head>
@@ -82,68 +60,36 @@
 </div>
 
 <div class="shot-frame" id="card">
-  <div class="hero-card-top">
-    <div class="hero-brand">BlackwellsMatter</div>
-    <div class="measured-pill"><span class="dot-live"></span>MEASURED</div>
-  </div>
-
-  <div class="dot-art-wrap">
-    <pre class="dot-art">
-                                               ·•••·••••·
-                                         .·••••· ·●●●●• ·••••·
-                                    .••••··..●●●●•.·•.•●●●●..·••••·
-                               .••••····•●●●●··•.·●●●●•.•··●●●●•··•·••••.
-                          ·••••··•••●●●●•••••●●●●••••••●●●●•••••●●●●••●••••••·
-                     ·•••···••••●●●•••••••●●•••●•••●●•••●•••●●●●•●●●●●●●●●●••·••••·
-               .·•••··•●●●•••●••●●●•••●••●●●•••●••●●●●••●●●●●●●●●●●●●●●●••●•••●●●•·••••·
-          .••••· ·•●●•••••••●●•••••••●●•••••••●●●••••●●●●●●●●●•●●●●•••••••●●•••••••●●•·.·•••·.
-      .•••. .•●●●•·•··•●●●•··•·•●●●•··•·•●●●•··•••●●●●●●•••●●●●•·•··•●●●•·•··•●●●•··•·•●●●•. ·•••.
-      ·●●••·  .. ·●●●•..·..●●●●·.·..•●●●·.•••●●●●●•••·•●●●•.·· ·●●●•..·.·●●●●..·..•●●●· ..  .·•••.
-      ·●●●●●●●••·.   .•●●●·..·.·●●●•·•••●●●●●•••..•●●•·.·..•●●●· ·..•●●●·.·..·●●●•.   ..·••······.
-       .·••●●●●●●●●●•·.   .••●••••●●●●●●●·•·.••●•·....·•●••....·•●••....·•●••.   .··••········..
-             ·••●●●●●●●●●••·  ·•●●●●•··.··••··.·.··••··.·.··••··.····•••.   .··••········..
-··.               .·•●●●●●●●●●••·.  .······························.   .·•••········..                 .
-..·····.               .·•●●●●●●●●●••·.  .....···......···.....  ..·••·········.                     .
-      .·····..              .·••●●●●●●●●●•·.   . .··•·. .   .··••·········.                  .  .
-          ..·····..              .·••●●●●●●●●●••·      .··••········..
-                .·····..               ·••●●●●●●●●●••••········..
-                     ..·····.               .·•●●●●●•·····..                 .
-                          .······.               .·•·..                 .  ..
-                                .·····.                            .  .
-                                     .·····..                 .</pre>
-  </div>
-
-  <div>
-    <div class="dot-art-credit" id="c-credit">silicon · gb202 sm120 die · 128-bit sass</div>
-    <h1 class="hero-title" id="c-title">25.36 GH/s on RTX 5090</h1>
-    <p class="hero-sub" id="c-sub">secp256k1 Pollard's Kangaroo · bare-metal SM120 SASS via cubit + blackwell-isa · zero nvcc/ptxas · 600 W</p>
-
-    <div class="telemetry-grid" id="c-grid">
-      <div>
-        <div class="t-val em">25.36</div>
-        <div class="t-lbl">GH/S BOOST PEAK</div>
-        <div class="t-sub">26.23 KernelA-only · +21.1% vs RC</div>
-      </div>
-      <div>
-        <div class="t-val">23.13</div>
-        <div class="t-lbl">GH/S LIVE · -DP 14</div>
-        <div class="t-sub">23.48 steady · +21.8% live · Err: 0</div>
-      </div>
-      <div>
-        <div class="t-val">94.2%</div>
-        <div class="t-lbl">IMAD.WIDE FLOOR</div>
-        <div class="t-sub">620.03 cy/op · 0/128 RF bank clash</div>
-      </div>
-      <div>
-        <div class="t-val">0 OPEX</div>
-        <div class="t-lbl">NVDISASM ENCODING</div>
-        <div class="t-sub">vs 171 in RC cubin · 60B+ EC exact</div>
-      </div>
+  <div class="card">
+    <div class="card-top">
+      <div class="card-brand">blackwellsmatter<span>.com</span></div>
+      <div class="measured-pill"><span class="dot-live"></span>MEASURED</div>
     </div>
 
-    <div class="hero-foot" style="padding-top:16px;">
+    <div class="card-main">
+      <div class="card-credit" id="c-credit">silicon · gb202 sm120 die · 128-bit sass</div>
+      <h1 class="card-title" id="c-title">25.36 GH/s on RTX 5090</h1>
+      <p class="card-sub" id="c-sub">secp256k1 Pollard's Kangaroo · bare-metal SM120 SASS via cubit + blackwell-isa · zero nvcc/ptxas · 600 W</p>
+      <div class="stamp" aria-hidden="true"><b>No NDA</b><span>silicon-verified only</span></div>
+    </div>
+
+    <div class="telemetry-grid" id="c-grid">
+      <div><div class="t-val em">25.36</div><div class="t-lbl">GH/S BOOST PEAK</div><div class="t-sub">26.23 KernelA-only · +21.1% vs RC</div></div>
+      <div><div class="t-val">23.13</div><div class="t-lbl">GH/S LIVE · -DP 14</div><div class="t-sub">23.48 steady · +21.8% live · Err: 0</div></div>
+      <div><div class="t-val">94.2%</div><div class="t-lbl">IMAD.WIDE FLOOR</div><div class="t-sub">620.03 cy/op · 0/128 RF bank clash</div></div>
+      <div><div class="t-val">0 OPEX</div><div class="t-lbl">NVDISASM ENCODING</div><div class="t-sub">vs 171 in RC cubin · 60B+ EC exact</div></div>
+    </div>
+
+    <!-- low word of "IMAD.WIDE.U32 R76, P1, R12.reuse, R53, R76" (see Fig. 1 on the home page) -->
+<pre class="card-word" aria-hidden="true"><span class="n"> 63                                              39              31              23              15      11                    0</span>
+┌───────────────────────────────────────────────┬───────────────┬───────────────┬───────────────┬───────┬───────────────────────┐
+│                                               │   Rb = R53    │   Ra = R12    │   Rd = R76    │ guard │    opcode = 0x225     │
+│<span class="z">0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0</span>│0 0 1 1 0 1 0 1│0 0 0 0 1 1 0 0│0 1 0 0 1 1 0 0│0 1 1 1│0 0 1 0 0 0 1 0 0 1 0 1│
+└───────────────────────────────────────────────┴───────────────┴───────────────┴───────────────┴───────┴───────────────────────┘</pre>
+
+    <div class="card-foot">
       <div id="c-foot">RTX 5090 · 600 W PL · 170 SM · 96 MB L2 · 5/5 Silicon Gates · +26.7% PRO 6000 iso-clock · 2026-12-05</div>
-      <div style="color: var(--muted);">blackwellsmatter.com</div>
+      <div>blackwellsmatter.com</div>
     </div>
   </div>
 </div>

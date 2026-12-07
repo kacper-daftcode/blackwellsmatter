@@ -6,6 +6,7 @@
 <title>blackwellsmatter.com — Bare-Metal NVIDIA Blackwell Notes</title>
 <meta name="description" content="Ascetic low-level engineering notes on NVIDIA Blackwell silicon: SM120 ALU subunit overlap, undocumented opcodes, bare-metal SASS via cubit, and GSP firmware.">
 <link rel="stylesheet" href="assets/style.css">
+<script src="assets/site.js" defer></script>
 </head>
 <body>
 
@@ -25,45 +26,62 @@
 
 <main class="wrap">
 
-  <!-- Ascetic frameless ASCII-art header -->
-  <section class="ascii-hero">
-    <div class="dot-art-wrap">
-      <pre class="dot-art">
-                                               ·•••·••••·
-                                         .·••••· ·●●●●• ·••••·
-                                    .••••··..●●●●•.·•.•●●●●..·••••·
-                               .·•••·  .·•••··..····•····..··•••·.  ·•••·.
-                          .·•••·  .·••••·   .·•●●●●●●●●●●●•·.   ·••••·.  ·•••·.
-                     .·•••·  .·•••·   .·•●●●●●●●●●●●●●●●●●●●●●●●•·.   ·•••·.  ·•••·.
-                 ·•••·  .·•••·  .·•●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●•·.  ·•••·.  ·•••·
-            .·•••·  .·•••·  .·•●●●●●•·..·•••···················•••·..·●●●●●•·.  ·•••·.  ·•••·.
-       .·•••·  .·•••·  .·•●●●●●●•·.  .·•••·····..···•••···..·····•••·.  .·●●●●●●•·.  ·•••·.  ·•••·.
-   .·•••·  .·•••·  .·•●●●●●●●•·  .·•••········.·•●●●●●●●●●•·.········•••·.  ·•●●●●●●●•·.  ·•••·.  ·•••·.
-  ·•••••.  ·•••·.  ·•●●●●●●●●•·.  .·•••·····.·•●●●●●●●●●●●●●•·.·····•••·.  .·•●●●●●●●●•·  .·•••·  .•••••·
-   ··••••••.  ·•••·.  ·•●●●●●●●●•·  .·•••······.·•●●●●●●●•·.······•••·.  ·•●●●●●●●●•·  .·•••·  .••••••··
-        ·•••••·  ·•••·.  ·•●●●●●●●●•·.  .·•••···················•••·.  .·•●●●●●●●●•·  .·•••·  ·•••••·
-             ·••●●●●●●●●●••·  ·•●●●●•··.··••··.·.··••··.·.··••··.····•••.   .··••········..
-··.               .·•●●●●●●●●●••·.  .······························.   .·•••········..                 .
-..·····.               .·•●●●●●●●●●••·.  .....···......···.....  ..·••·········.                     .
-      .·····..              .·••●●●●●●●●●•·.   . .··•·. .   .··••·········.                  .  .
-          ..·····..              .·••●●●●●●●●●••·      .··••········..
-                .·····..               ·••●●●●●●●●●••••········..
-                     ..·····.               .·•●●●●●•·····..                 .
-                          .······.               .·•·..                 .  ..
-                                .·····.                            .  .
-                                     .·····..                 .</pre>
+  <!-- Title block -->
+  <section class="title-block">
+    <div class="tb-main">
+      <p class="doc-kind">Bare-Metal NVIDIA Blackwell Notes</p>
+      <h1>Blackwells<br>Matter</h1>
     </div>
+    <!-- "Latest" and "Notes" are refreshed from the list below by assets/site.js -->
+    <dl class="tb-meta">
+      <div><dt>Latest</dt><dd><a data-latest href="posts/sm120-alu-subunits.html">#005 · 2026-12-05</a></dd></div>
+      <div><dt>Silicon</dt><dd>GB202 · GB100 · B300</dd></div>
+      <div><dt>Encoding</dt><dd>128-bit SASS · 0 OPEX</dd></div>
+      <div><dt>Notes</dt><dd data-count>5 published</dd></div>
+      <div><dt>Status</dt><dd class="live"><span class="dot-live"></span>MEASURED</dd></div>
+    </dl>
+  </section>
 
-    <div class="hero-manifesto">
-      <p>
+  <!-- Description + Figure 1: one real SASS instruction, bit by bit.
+       The word is what cubit 0.2.0 (sm120 table) assembles for the first line of the listing in note #003:
+         cubit asm-text '[B------:R-:W-:Y:S01] IMAD.WIDE.U32 R76, P1, R12.reuse, R53, R76 ;'
+       The operand fields are the ones `cubit decode` reports for that word; the control-word positions
+       (stall, yield, barriers, wait mask, reuse) come from assembling the line under other prefixes and diffing. -->
+  <section class="intro">
+    <div class="intro-copy">
+      <div class="sec-label"><span>description</span></div>
+      <p class="lede">
         Bare-metal dispatches on <strong>NVIDIA Blackwell</strong> silicon (SM120, SM103a, SM100a).
         Empirical SASS probes, hidden ALU execution ports, undocumented opcodes, and open-source assemblers — <strong>no NDA, silicon-verified only</strong>.
       </p>
-      <div class="hero-coord">
-        GB202 · GB100 · B300<br>
-        128-bit SASS · 0 OPEX
-      </div>
+      <div class="stamp" aria-hidden="true"><b>No NDA</b><span>silicon-verified only</span></div>
     </div>
+    <figure class="word" data-word>
+      <div class="sec-label fig"><span>one SASS instruction, all 128 bits</span></div>
+<pre class="sass">[B<span class="f" data-f="wait" tabindex="0">------</span>:<span class="f" data-f="rbar" tabindex="0">R-</span>:<span class="f" data-f="wbar" tabindex="0">W-</span>:<span class="f" data-f="Y" tabindex="0">Y</span>:<span class="f" data-f="stall" tabindex="0">S01</span>] <span class="f" data-f="opcode" tabindex="0">IMAD.WIDE.U32</span> <span class="f" data-f="Rd" tabindex="0">R76</span>, <span class="f" data-f="Pd" tabindex="0">P1</span>, <span class="f" data-f="Ra" tabindex="0">R12</span><span class="f" data-f="reuse" tabindex="0">.reuse</span>, <span class="f" data-f="Rb" tabindex="0">R53</span>, <span class="f" data-f="Rc" tabindex="0">R76</span> ;</pre>
+<pre class="bits"><span class="n"> 127   124   121         115   112   109                      96</span>
+┌─────┬─────┬───────────┬─────┬─────┬─┬───────┬─────────────────┐
+│     │<span class="f" data-f="reuse" data-d="[124:122] reuse C·B·A = 001 → R12.reuse" tabindex="0">reuse</span>│<span class="f" data-f="wait" data-d="[121:116] wait-barrier mask = 000000 → B------" tabindex="0">   wait    </span>│<span class="f" data-f="rbar" data-d="[115:113] read barrier = 7 → R- (none)" tabindex="0">rbar </span>│<span class="f" data-f="wbar" data-d="[112:110] write barrier = 7 → W- (none)" tabindex="0">wbar </span>│<span class="f" data-f="Y" data-d="[109] yield = 1 → Y" tabindex="0">Y</span>│<span class="f" data-f="stall" data-d="[108:105] stall = 1 → S01" tabindex="0"> stall </span>│                 │
+│<span class="z">0 0 0</span>│<span class="f" data-f="reuse">0 0 1</span>│<span class="f" data-f="wait">0 0 0 0 0 0</span>│<span class="f" data-f="rbar">1 1 1</span>│<span class="f" data-f="wbar">1 1 1</span>│<span class="f" data-f="Y">1</span>│<span class="f" data-f="stall">0 0 0 1</span>│<span class="z">0 0 0 0 0 0 0 0 0</span>│
+└─────┴─────┴───────────┴─────┴─────┴─┴───────┴─────────────────┘
+<span class="n"> 95                      83              75      71           64</span>
+┌───────────────────────┬─────┬─────────┬─┬─────┬───────────────┐
+│                       │<span class="f" data-f="Pd" data-d="[83:81] predicate out = 1 → P1" tabindex="0"> Pd  </span>│         │<span class="f" data-f="neg" data-d="[75] negate Rc = 0" tabindex="0">−</span>│     │<span class="f" data-f="Rc" data-d="[71:64] Rc = 0x4c → R76" tabindex="0">   Rc = R76    </span>│
+│<span class="z">0 0 0 0 0 1 1 1 1 0 0 0</span>│<span class="f" data-f="Pd">0 0 1</span>│<span class="z">0 0 0 0 0</span>│<span class="f" data-f="neg">0</span>│<span class="z">0 0 0</span>│<span class="f" data-f="Rc">0 1 0 0 1 1 0 0</span>│
+└───────────────────────┴─────┴─────────┴─┴─────┴───────────────┘
+<span class="n"> 63                                              39           32</span>
+┌───────────────────────────────────────────────┬───────────────┐
+│                                               │<span class="f" data-f="Rb" data-d="[39:32] Rb = 0x35 → R53" tabindex="0">   Rb = R53    </span>│
+│<span class="z">0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0</span>│<span class="f" data-f="Rb">0 0 1 1 0 1 0 1</span>│
+└───────────────────────────────────────────────┴───────────────┘
+<span class="n"> 31              23              15      11                    0</span>
+┌───────────────┬───────────────┬───────┬───────────────────────┐
+│<span class="f" data-f="Ra" data-d="[31:24] Ra = 0x0c → R12" tabindex="0">   Ra = R12    </span>│<span class="f" data-f="Rd" data-d="[23:16] Rd = 0x4c → R76" tabindex="0">   Rd = R76    </span>│<span class="f" data-f="guard" data-d="[15:12] guard = 7 → @PT (always)" tabindex="0"> guard </span>│<span class="f" data-f="opcode" data-d="[11:0] opcode = 0x225 → IMAD.WIDE" tabindex="0">    opcode = 0x225     </span>│
+│<span class="f" data-f="Ra">0 0 0 0 1 1 0 0</span>│<span class="f" data-f="Rd">0 1 0 0 1 1 0 0</span>│<span class="f" data-f="guard">0 1 1 1</span>│<span class="f" data-f="opcode">0 0 1 0 0 0 1 0 0 1 0 1</span>│
+└───────────────┴───────────────┴───────┴───────────────────────┘</pre>
+      <p class="readout" aria-live="polite" data-idle="0x040fe2000782004c000000350c4c7225">0x040fe2000782004c000000350c4c7225</p>
+      <figcaption>The first line of the listing in <a href="posts/25gh-rtx5090-open-sass.html">note #003</a>, as <code>cubit</code> assembles it for SM120. Point at a field or an operand to read it.</figcaption>
+    </figure>
   </section>
 
   <!-- Blog Feed -->
@@ -218,6 +236,7 @@
     </div>
 
     <div class="tool-list">
+      <div class="tool-head" aria-hidden="true"><span>Part</span><span>Description</span><span>Source</span></div>
       <a class="tool-row" href="https://github.com/kacper-daftcode/blackwell-isa">
         <span class="tool-name">blackwell-isa</span>
         <span class="tool-desc">164,759 machine-readable 128-bit SASS variants (SM120 100.00% measured)</span>
@@ -245,7 +264,7 @@
       </a>
       <a class="tool-row" href="card.html">
         <span class="tool-name">x-cards</span>
-        <span class="tool-desc">16:9 halftone silicon telemetry cards (?clean=1 screenshot mode)</span>
+        <span class="tool-desc">16:9 silicon telemetry cards (?clean=1 screenshot mode)</span>
         <span class="tool-go">open →</span>
       </a>
     </div>
