@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>#006 Breaking Blackwell&#x27;s Physical GDDR7 &amp; HBM3e Walls in Bit-Exact BF16 (Zero-Plane 12+4) — blackwellsmatter.com</title>
+<meta name="description" content="4-tier L2-ROP DCC reverse-engineering · 28/28 cold-L2 wins vs cuBLAS BF16 · 0 bit diffs · 0 B extra VRAM · zero Huffman decode · honest B300 UTCHMMA boundary">
+<meta name="robots" content="noindex">
+<link rel="canonical" href="https://blackwellsmatter.com/posts/zero-plane-bf16-hardware-compression.html">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23050506'/%3E%3Cg fill='%23f5f5f2'%3E%3Ccircle cx='8' cy='8' r='3.1'/%3E%3Ccircle cx='16' cy='8' r='3.1'/%3E%3Ccircle cx='8' cy='16' r='3.1'/%3E%3Ccircle cx='24' cy='16' r='3.1'/%3E%3Ccircle cx='8' cy='24' r='3.1'/%3E%3Ccircle cx='16' cy='24' r='3.1'/%3E%3C/g%3E%3Ccircle cx='24' cy='24' r='3.1' fill='%234ee6a0'/%3E%3Cg fill='%23f5f5f2' opacity='.16'%3E%3Ccircle cx='24' cy='8' r='3.1'/%3E%3Ccircle cx='16' cy='16' r='3.1'/%3E%3C/g%3E%3C/svg%3E">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#050506">
+<link rel="preload" href="../assets/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../assets/fonts/geist-mono.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body class="post">
+<a class="skip" href="#content">Skip to content</a>
+<div class="progress" aria-hidden="true"></div>
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="../index.html">blackwellsmatter<span>.com</span></a>
+    <nav class="top-nav" aria-label="Primary">
+      <a href="../index.html#notes">notes</a>
+      <a href="../index.html#tools">tools</a>
+      <a href="../../card.html">cards</a>
+    </nav>
+    <div class="measured"><i></i>MEASURED</div>
+  </div>
+</header>
+
+<main>
+<article>
+  <header class="post-head wrap">
+    <a class="crumb" href="../index.html#notes">← all notes</a>
+    <div class="kicker"><span>note #006 · hardware compression &amp; memory wall</span><span>rtx pro 6000 sm120 · b300 sm_103a</span></div>
+    <h1>Breaking Blackwell's Physical GDDR7 &amp; HBM3e Walls in Bit-Exact BF16: Reverse-Engineering NVIDIA's L2-ROP Compressor (Zero-Plane 12+4)</h1>
+    <p class="sub">4-tier L2-ROP DCC reverse-engineering · 28/28 cold-L2 wins vs cuBLAS BF16 · 0 bit diffs · 0 B extra VRAM · zero Huffman decode · honest B300 UTCHMMA boundary</p>
+    <div class="tiles">
+      <div class="tile em"><svg class="led" viewBox="0 0 520 70" role="img" aria-label="2,580 GB/s"><path class="off" d="M5,5h510.1M5,15h510.1M5,25h510.1M5,35h510.1M5,45h510.1M5,55h510.1M5,65h510.1"/><path class="on" d="M15,5h20.1M95,5h40.1M165,5h20.1M225,5h20.1M305,5h20.1M355,5h30.1M5,15h0.1M45,15h0.1M95,15h0.1M155,15h0.1M195,15h0.1M215,15h0.1M255,15h0.1M295,15h0.1M335,15h0.1M355,15h0.1M395,15h0.1M455,15h0.1M45,25h0.1M95,25h30.1M155,25h0.1M195,25h0.1M215,25h0.1M245,25h10.1M295,25h0.1M355,25h0.1M395,25h0.1M445,25h0.1M485,25h20.1M35,35h0.1M135,35h0.1M165,35h20.1M215,35h0.1M235,35h0.1M255,35h0.1M295,35h0.1M315,35h20.1M355,35h30.1M435,35h0.1M475,35h0.1M25,45h0.1M65,45h10.1M135,45h0.1M155,45h0.1M195,45h0.1M215,45h10.1M255,45h0.1M295,45h0.1M335,45h0.1M355,45h0.1M395,45h0.1M425,45h0.1M485,45h20.1M15,55h0.1M75,55h0.1M95,55h0.1M135,55h0.1M155,55h0.1M195,55h0.1M215,55h0.1M255,55h0.1M295,55h0.1M335,55h0.1M355,55h0.1M395,55h0.1M415,55h0.1M515,55h0.1M5,65h40.1M65,65h0.1M105,65h20.1M165,65h20.1M225,65h20.1M305,65h30.1M355,65h30.1M475,65h30.1"/></svg><div class="lbl">SM120 BF16 GEMV</div><div class="sub">+33% past 1.94 TB/s GDDR7</div></div>
+      <div class="tile"><svg class="led" viewBox="0 0 330 70" role="img" aria-label="28 / 28"><path class="off" d="M5,5h320.1M5,15h320.1M5,25h320.1M5,35h320.1M5,45h320.1M5,55h320.1M5,65h320.1"/><path class="on" d="M15,5h20.1M75,5h20.1M235,5h20.1M295,5h20.1M5,15h0.1M45,15h0.1M65,15h0.1M105,15h0.1M185,15h0.1M225,15h0.1M265,15h0.1M285,15h0.1M325,15h0.1M45,25h0.1M65,25h0.1M105,25h0.1M175,25h0.1M265,25h0.1M285,25h0.1M325,25h0.1M35,35h0.1M75,35h20.1M165,35h0.1M255,35h0.1M295,35h20.1M25,45h0.1M65,45h0.1M105,45h0.1M155,45h0.1M245,45h0.1M285,45h0.1M325,45h0.1M15,55h0.1M65,55h0.1M105,55h0.1M145,55h0.1M235,55h0.1M285,55h0.1M325,55h0.1M5,65h40.1M75,65h20.1M225,65h40.1M295,65h20.1"/></svg><div class="lbl">WINS VS CUBLAS BF16</div><div class="sub">1.073×–1.670× · 0 bit diffs</div></div>
+      <div class="tile"><svg class="led" viewBox="0 0 520 70" role="img" aria-label="7,944 GB/s"><path class="off" d="M5,5h510.1M5,15h510.1M5,25h510.1M5,35h510.1M5,45h510.1M5,55h510.1M5,65h510.1"/><path class="on" d="M5,5h40.1M105,5h20.1M185,5h0.1M245,5h0.1M305,5h20.1M355,5h30.1M45,15h0.1M95,15h0.1M135,15h0.1M175,15h10.1M235,15h10.1M295,15h0.1M335,15h0.1M355,15h0.1M395,15h0.1M455,15h0.1M35,25h0.1M95,25h0.1M135,25h0.1M165,25h0.1M185,25h0.1M225,25h0.1M245,25h0.1M295,25h0.1M355,25h0.1M395,25h0.1M445,25h0.1M485,25h20.1M25,35h0.1M105,35h30.1M155,35h0.1M185,35h0.1M215,35h0.1M245,35h0.1M295,35h0.1M315,35h20.1M355,35h30.1M435,35h0.1M475,35h0.1M15,45h0.1M65,45h10.1M135,45h0.1M155,45h40.1M215,45h40.1M295,45h0.1M335,45h0.1M355,45h0.1M395,45h0.1M425,45h0.1M485,45h20.1M15,55h0.1M75,55h0.1M125,55h0.1M185,55h0.1M245,55h0.1M295,55h0.1M335,55h0.1M355,55h0.1M395,55h0.1M415,55h0.1M515,55h0.1M15,65h0.1M65,65h0.1M105,65h10.1M185,65h0.1M245,65h0.1M305,65h30.1M355,65h30.1M475,65h30.1"/></svg><div class="lbl">B300 TMA LOAD</div><div class="sub">+21.2% raw · &gt;7.67 TB/s spec</div></div>
+      <div class="tile"><svg class="led" viewBox="0 0 520 70" role="img" aria-label="2,545 GB/s"><path class="off" d="M5,5h510.1M5,15h510.1M5,25h510.1M5,35h510.1M5,45h510.1M5,55h510.1M5,65h510.1"/><path class="on" d="M15,5h20.1M95,5h40.1M185,5h0.1M215,5h40.1M305,5h20.1M355,5h30.1M5,15h0.1M45,15h0.1M95,15h0.1M175,15h10.1M215,15h0.1M295,15h0.1M335,15h0.1M355,15h0.1M395,15h0.1M455,15h0.1M45,25h0.1M95,25h30.1M165,25h0.1M185,25h0.1M215,25h30.1M295,25h0.1M355,25h0.1M395,25h0.1M445,25h0.1M485,25h20.1M35,35h0.1M135,35h0.1M155,35h0.1M185,35h0.1M255,35h0.1M295,35h0.1M315,35h20.1M355,35h30.1M435,35h0.1M475,35h0.1M25,45h0.1M65,45h10.1M135,45h0.1M155,45h40.1M255,45h0.1M295,45h0.1M335,45h0.1M355,45h0.1M395,45h0.1M425,45h0.1M485,45h20.1M15,55h0.1M75,55h0.1M95,55h0.1M135,55h0.1M185,55h0.1M215,55h0.1M255,55h0.1M295,55h0.1M335,55h0.1M355,55h0.1M395,55h0.1M415,55h0.1M515,55h0.1M5,65h40.1M65,65h0.1M105,65h20.1M185,65h0.1M225,65h20.1M305,65h30.1M355,65h30.1M475,65h30.1"/></svg><div class="lbl">FP32 ADAMW v (24+8)</div><div class="sub">1.311× · KV 1.11×W / 1.23×R</div></div>
+    </div>
+  </header>
+
+  <div class="post-grid wrap">
+    <aside class="toc" aria-label="Contents">
+      <div class="toc-title">#006 · 2026-12-07</div>
+      <ol>
+        <li><a href="#s01"><span>01</span>Why Everyone Thought COMP_GENERIC=1 Failed on Dense LLM Weights</a></li>
+        <li><a href="#s02"><span>02</span>Reverse-Engineering Blackwell&#x27;s 4-Tier L2-ROP DCC Algorithm</a></li>
+        <li><a href="#s03"><span>03</span>Zero-Plane 12+4: Reversible Bit-Split &amp; Branchless __all_sync Fast-Path</a></li>
+        <li><a href="#s04"><span>04</span>SM120 Results: 28/28 Wins vs cuBLAS BF16, Live KV-Cache &amp; FP32 AdamW 24+8</a></li>
+        <li><a href="#s05"><span>05</span>Honest Architectural Boundary on B300 (sm_103a)</a></li>
+      </ol>
+    </aside>
+    <div class="prose" id="content">
+<!--email_off-->
+
+  <h2 id="s01"><span class="idx">01</span> Why Everyone Thought <code>COMP_GENERIC=1</code> Failed on Dense LLM Weights</h2>
+  <p>
+    CUDA's Virtual Memory Management (VMM) API has quietly exposed a hardware memory-compression attribute — <code>CU_MEM_ALLOCATION_COMP_GENERIC = 1</code> — since Ampere/Hopper, yet almost nobody uses it for LLM inference or training. Drop a BF16 weight matrix or KV-cache tensor into a <code>COMP_GENERIC=1</code> allocation and benchmark a streaming read: you get <strong><code>1.000×</code></strong> — zero compression, identical to uncompressed DRAM.
+  </p>
+  <p>
+    Because of that wall, the entire lossless BF16 weight-compression literature — <strong>ZipNN</strong>, <strong>DFloat11</strong>, and <strong>GAAC</strong> — moved to <em>software</em> entropy coding (Huffman tables, ANS bitstreams, auxiliary tile offsets, and dedicated GPU decode kernels). Software codecs do shrink VRAM footprint, which hardware wire compression cannot, but they pay real instruction, register, and SMEM overhead on every token and break fixed-stride indexing for live writes like KV-cache pages or AdamW optimizer states.
+  </p>
+  <p>
+    Instead of writing a software decompressor, we reverse-engineered <strong>Blackwell's L2-ROP hardware compressor itself</strong> on live <strong>RTX PRO 6000 Blackwell</strong> (<code>sm_120</code>, 188 SMs, 128 MiB L2, <code>1,940 GB/s</code> = <code>1.94 TB/s</code> measured physical GDDR7 peak) and <strong>HGX B300 SXM6 AC</strong> (<code>sm_103a</code>, 148 SMs, 126.5 MiB L2, <code>6,553.6 GB/s</code> raw TMA / <code>7,672 GB/s</code> spec sheet). Once you know the exact rules of the hardware codec, a reversible 12+4 bit-split (<strong>Zero-Plane 12+4</strong>) feeds <code>94.6%–97.9%</code> of cache lines directly into the memory controller's fastest zero-traffic tier — delivering <strong>zero Huffman decode, <code>0 B</code> extra VRAM, 100% bit-exact BF16</strong>, and <strong><code>28 / 28</code> cold-L2 wins over NVIDIA <code>cuBLAS</code></strong> on SM120.
+  </p>
+
+  <div class="callout amber">
+    <div class="callout-title">Physical Reality Check — Wire Bandwidth vs VRAM Footprint</div>
+    <p>
+      <code>CU_MEM_ALLOCATION_COMP_GENERIC = 1</code> is <strong>transparent wire &amp; L2 bandwidth compression</strong>, not capacity reduction. Your tensors still reserve 100% of their logical VRAM size (Zero-Plane 12+4 adds <code>0 B</code> overhead: <code>8 + 4 + 4 = 16 bits/weight</code>). What disappears is the <strong>physical GDDR7 / HBM3e bus traffic</strong> behind L2 — letting bandwidth-bound kernels run up to <strong>+33% faster than the physical DRAM ceiling</strong> without changing a single logit bit.
+    </p>
+  </div>
+
+  <h2 id="s02"><span class="idx">02</span> Reverse-Engineering Blackwell's 4-Tier L2-ROP DCC Algorithm</h2>
+  <p>
+    To measure true physical DRAM traffic fraction (<code>phys_frac</code>) without L2 residency artifacts or dead-code elimination, we ran mixed streaming probes (<code>ld.global.L1::evict_first.L2::256B.v8.b32</code> reading 1 part compressed buffer + 2 parts incompressible noise, plus pure <code>cp.async.bulk</code> TMA sweeps) across synthetic patterns: all-zeros, constant non-zero bytes, bounded-range uniform bytes (<code>unif_range_1..16</code>), 32-bit deltas, random 2–8 symbol distant palettes, and sparse zero densities.
+  </p>
+  <p>
+    The silicon responses cleanly expose a <strong>4-tier Delta Color Compression (DCC) engine inherited from NVIDIA's graphics ROP pipeline</strong> — definitely <em>not</em> a dictionary or LZ/Huffman compressor:
+  </p>
+
+<pre class="ascii-diagram">Blackwell L2-ROP Hardware Compression Tiers (COMP_GENERIC = 1, 128B/256B line):
+
+  <span class="kw">Tier 0 · Zero-Clear Comptag</span>   all-zero 128B line        SM120 <span class="kw">0.000</span>  │ B300 <span class="kw">0.105</span>  (TMA 8.74 / 13.11 TB/s!)
+  <span class="hi">Tier 1 · 4:1 DCC</span>              const byte (0x77) / Δ32≤15 SM120 0.254  │ B300 0.369  (3.94× / 2.71×)
+  <span class="am">Tier 2 · 2:1 DCC</span>              8-bit span range ≤ 3       SM120 0.500  │ B300 0.500  (HARD CLIFF @ range = 4!)
+  <span class="hi">Tier Z · Sparse Zeros</span>         ≥ 75% zero bytes in line   SM120 0.42–0.51 │ B300 0.59–0.67 (1.97–2.38× / 1.50–1.69×)
+  <span class="rd">Bypass · Uncompressed</span>         range ≥ 7 or distant pal.  SM120 <span class="rd">1.000</span>  │ B300 <span class="rd">1.000</span>  (raw BF16 / raw exp8 falls here!)</pre>
+
+  <div class="table-wrap"><table>
+    <thead>
+      <tr>
+        <th>Hardware DCC Tier</th>
+        <th>Trigger Condition (Per 128 B / 256 B Line)</th>
+        <th class="num">SM120 <code>phys_frac</code></th>
+        <th class="num">B300 <code>phys_frac</code></th>
+        <th>Measured Silicon Takeaway</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl">
+        <td><strong>Tier 0 — Zero-Clear</strong></td>
+        <td>Every byte in cache line is <code>0x00</code></td>
+        <td class="num"><code>0.000</code></td>
+        <td class="num"><code>0.105</code></td>
+        <td>Comptag short-circuits DRAM read; up to <strong><code>9.36 TB/s</code></strong> LDG / <strong><code>8.74 TB/s</code></strong> TMA (SM120) and <strong><code>13.11 TB/s</code></strong> TMA (B300).</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>Tier 1 — 4:1 DCC</strong></td>
+        <td>Constant non-zero byte (e.g. <code>0x77</code>) or 32-bit delta <code>≤ 15</code></td>
+        <td class="num"><code>0.254</code></td>
+        <td class="num"><code>0.369</code></td>
+        <td><strong>Crucial trick:</strong> XORing constant <code>0x77 → 0x00</code> drops traffic another <strong><code>3.5×</code></strong> on B300 and to literal zero on SM120!</td>
+      </tr>
+      <tr>
+        <td><strong>Tier 2 — 2:1 DCC</strong></td>
+        <td>8-bit byte span <code>max − min ≤ 3</code> (<code>unif_range_1..3</code>)</td>
+        <td class="num"><code>~0.50</code></td>
+        <td class="num"><code>~0.50</code></td>
+        <td><strong>Razor cliff:</strong> <code>range = 4</code> compresses only partially; <code>range ≥ 7</code> gives <code>1.000×</code>. Random 2–8 distant symbols also give <code>1.000×</code>.</td>
+      </tr>
+      <tr>
+        <td><strong>Tier Z — Sparse 0s</strong></td>
+        <td><code>≥ 75%</code> zero bytes scattered in line</td>
+        <td class="num"><code>0.42–0.51</code></td>
+        <td class="num"><code>0.59–0.67</code></td>
+        <td><code>1.97–2.38×</code> on SM120, <code>1.50–1.69×</code> on B300; below 75% zeros the sparse mode disengages.</td>
+      </tr>
+    </tbody>
+  </table></div>
+
+  <p>
+    Two hardware discoveries make this immediately actionable for real kernels:
+  </p>
+  <ol>
+    <li><strong>TMA (<code>cp.async.bulk</code>) preserves 100% of hardware decompression:</strong> On both SM120 (<code>8.74 TB/s</code>) and B300 (<code>13.11 TB/s</code>), bulk tensor-memory-accelerator loads route directly through the L2-ROP comptag decompressor with zero loss of compression ratio.</li>
+    <li><strong>Host DMA (<code>cudaMemcpyHtoD</code>) bypasses compression — you MUST write through GPU SM / L2-ROP:</strong> Filling a <code>COMP_GENERIC=1</code> allocation via <code>cudaMemcpyHtoD</code> leaves comptags uncompressed (<code>1.000×</code>). Running the packing kernel (or an in-place GPU copy kernel) on the GPU routes stores through L2-ROP and arms the comptags cleanly.</li>
+  </ol>
+
+  <figure>
+    <img src="../../assets/figs/fig_zplane_dcc_tiers.png" width="3210" height="1335" loading="lazy" decoding="async" alt="Blackwell L2-ROP 4-Tier DCC Model and Zero-Plane Bandwidth Boundary">
+    <figcaption><strong>Figure 1 — Blackwell L2-ROP Compressor Anatomy &amp; Architectural Boundary:</strong> (A) Measured physical DRAM traffic fraction across all 4 hardware DCC tiers on SM120 GDDR7 and B300 HBM3e. (B) Effective speedup across SM120 BF16 GEMV, FP32 AdamW <code>v</code>, KV-cache, B300 pure TMA load (<code>7,944 GB/s</code> &gt; <code>7,672 GB/s</code> spec sheet), and the honest B300 dense <code>UTCHMMA</code> boundary.</figcaption>
+  </figure>
+
+  <h2 id="s03"><span class="idx">03</span> <code>Zero-Plane 12+4</code>: Reversible Bit-Split &amp; Branchless <code>__all_sync</code> Fast-Path</h2>
+  <p>
+    Why doesn't naively splitting BF16 into an 8-bit exponent plane (<code>exp8</code>) and an 8-bit sign+mantissa plane trigger Tier 2 DCC? Because real BF16 LLM weights span roughly 8–10 adjacent exponent values inside any 128 B cache line: we measured <strong><code>p50 range = 9 &gt; 4</code></strong> on raw <code>exp8</code>, throwing the entire exponent plane right over Blackwell's <code>range ≤ 3</code> cliff into <code>1.000×</code> bypass.
+  </p>
+  <p>
+    <strong><code>Zero-Plane 12+4</code></strong> solves both cliffs at once — turning the top 4 exponent bits into literal <strong>Tier-0 Zero-Clear</strong> cache lines while keeping the transformation 100% bijective (bit-for-bit reversible for every finite BF16 value, zero rounding, zero metadata tables):
+  </p>
+
+<pre class="ascii-diagram">Zero-Plane 12+4 Bijective BF16 Bit-Split (16 bits/weight -> 0 B extra VRAM):
+
+  Input BF16:  [ S : 1 ] [ E7 E6 E5 E4 | E3 E2 E1 | E0 ] [ M6..M0 : 7 ]
+  Step 1:      mag_sh = ((u16 &amp; 0x7FFF) + (bias &lt;&lt; 7)) &amp; 0x7FFF     <span class="cm">// shift band off bit-11 boundary!</span>
+
+  Split into 3 coalesced, 128B-aligned planes:
+    ├── <span class="hi">W_lo8</span>  (8b, uncompressed,  50% B):  mag_sh &amp; 0xFF                       [E0][M6..M0]
+    ├── <span class="hi">W_mid4</span> (4b, uncompressed,  25% B):  ((u16 &gt;&gt; 12) &amp; 8) | ((mag_sh&gt;&gt;8)&amp;7) [S][E3 E2 E1]
+    └── <span class="kw">W_hi4</span>  (4b, COMP_GENERIC=1, 25% B): ((mag_sh &gt;&gt; 11) &amp; 0xF) ^ mode       [E7..E4] ^ mode
+                                             └─► <span class="kw">94.62%–97.94% of 128B lines == ALL ZEROS!</span>
+                                             └─► <span class="kw">Tier-0 Zero-Clear (0.000 SM120 / 0.105 B300)!</span>
+  Physical wire traffic: 50% + 25% + ~0.5% ≈ <span class="kw">75.5% of raw BF16</span>  ──►  <span class="kw">~1.32× lossless BW!</span></pre>
+
+  <p>
+    Two subtleties make the split work across every real frontier checkpoint:
+  </p>
+  <ul>
+    <li><strong><code>&lt; 5 ms</code> Auto-Calibrator for <code>(bias ∈ [0..15], mode ∈ [1..15])</code>:</strong> Different layers (e.g., <code>DS4.1 head.weight</code> vs <code>Qwen3.5 embed</code>) sit at slightly different RMS scales, so a fixed exponent window can straddle a multiple-of-8 boundary where bit 11 flips between <code>0x6</code> and <code>0x7</code>. Sampling up to 4M elements in <code>&lt; 5 ms</code> at weight-load time picks <code>(bias, mode)</code> to center the weight bell curve inside a single 8-exponent bin (e.g. <code>(1, 7)</code> for <code>DS4.1 head</code>, <code>(2, 7)</code> for <code>DS4.1 embed</code>, <code>(4, 7)</code> for <code>Qwen3.5</code> / <code>apex-flash</code>), pushing 128 B all-zero line density from ~60% up to <strong><code>94.62%–97.94%</code></strong>.</li>
+    <li><strong>Branchless <code>__all_sync</code> Fast-Path (Zero Borrows, Zero Subtractions):</strong> Every warp loads its <code>W_hi4</code> chunk via <code>ld.global.L1::evict_first.L2::256B.v2.b32</code>. For ~97% of warps, every lane receives <code>(h0 | h1) == 0</code>, so <code>__all_sync(0xffffffff, (h0 | h1) == 0)</code> takes the fast path with zero warp divergence. Precomputing <code>base32 = (((mode &lt;&lt; 11) - (bias &lt;&lt; 7)) &amp; 0x7FFF)</code> duplicated in both 16-bit halves reconstructs two BF16 weights with a single 32-bit add — no cross-lane carry or subtraction needed because <code>lo_sp</code> and <code>m_sp</code> occupy disjoint bit ranges and original magnitude is <code>≤ 0x7FFF</code>!</li>
+  </ul>
+
+<pre><span class="cm">// Exact bit-reversible Zero-Plane 12+4 unpack (SM120 &amp; B300, 0 bit diffs vs RAW BF16)</span>
+<span class="cm">// base32 = (((mode &lt;&lt; 11) - (bias &lt;&lt; 7)) &amp; 0x7FFFu) duplicated into lo16 and hi16</span>
+<span class="kw">__device__ __forceinline__</span> uint32_t unpack2_fast_gen(uint32_t lo16, uint32_t mid8, uint32_t base32) {
+    uint32_t lo_sp = (lo16 &amp; 0x00FFu) | ((lo16 &amp; 0xFF00u) &lt;&lt; 8);
+    uint32_t m_sp  = ((mid8 &amp; 0x07u) &lt;&lt; 8) | ((mid8 &amp; 0x70u) &lt;&lt; 20);
+    uint32_t s_sp  = ((mid8 &amp; 0x08u) &lt;&lt; 12) | ((mid8 &amp; 0x80u) &lt;&lt; 24);
+    <span class="kw">return</span> ((base32 + (m_sp | lo_sp)) | s_sp);   <span class="cm">// ~97% of warps: 0 borrows, 0 branches!</span>
+}
+
+<span class="cm">// Inside the GEMV inner loop (after coalesced v4/v2 loads of W_lo8, W_mid4, W_hi4):</span>
+<span class="kw">if</span> (__all_sync(0xffffffff, (h0 | h1) == 0)) {
+    w[0] = unpack2_fast_gen(l0 &amp; 0xFFFFu, m0 &amp; 0xFFu, base32);   <span class="cm">// Tier-0 fast path</span>
+    ...
+} <span class="kw">else</span> {
+    w[0] = unpack2_full_gen(l0 &amp; 0xFFFFu, m0 &amp; 0xFFu, h0 &amp; 0xFFu, bias_sh, mode);
+    ...
+}
+
+<span class="cm">// VMM allocation rule (2 MiB granularity, fail-closed verification, GPU SM populate!):</span>
+CUmemAllocationProp prop = {};
+prop.type = CU_MEM_ALLOCATION_TYPE_PINNED;
+prop.location.type = CU_MEM_LOCATION_TYPE_DEVICE;
+prop.allocFlags.compressionType = <span class="hi">CU_MEM_ALLOCATION_COMP_GENERIC</span>;  <span class="cm">// 0x1</span>
+cuMemCreate(&amp;handle, aligned_sz, &amp;prop, 0);
+cuMemGetAllocationPropertiesFromHandle(&amp;granted, handle);          <span class="cm">// MUST verify granted == 1!</span></pre>
+
+  <h2 id="s04"><span class="idx">04</span> SM120 Results: <code>28/28</code> Wins vs <code>cuBLAS</code> BF16, Live KV-Cache &amp; FP32 AdamW <code>24+8</code></h2>
+  <p>
+    We benchmarked <strong>7 real BF16 weight tensors</strong> extracted directly from frontier models (<code>DeepSeek-V4.1-Flash-1017</code>, <code>Qwen3.5-0.8B</code>, and <code>apex-flash-1</code>) across batch sizes <code>B ∈ {1, 2, 4, 8}</code> on an <strong>RTX PRO 6000 Blackwell Workstation</strong> (<code>sm_120</code>, 188 SMs, <code>1,940 GB/s</code> physical GDDR7 peak). Every launch was preceded by an un-DCE'd <code>512 MiB</code> cold-L2 flush (median of 15 reps, exact FP32 accumulation matching <code>CUBLAS_COMPUTE_32F</code>) and verified under <code>compute-sanitizer --tool memcheck --error-exitcode 1</code> (<strong><code>0 errors</code></strong>).
+  </p>
+
+  <div class="table-wrap"><table>
+    <thead>
+      <tr>
+        <th>Real Frontier Weight Tensor</th>
+        <th>Shape (<code>MiB</code>)</th>
+        <th><code>(bias,mode)</code> / 128B-0</th>
+        <th class="num"><code>B=1</code> <code>cuBLAS → ZP</code></th>
+        <th class="num"><code>B=2</code></th>
+        <th class="num"><code>B=4</code></th>
+        <th class="num"><code>B=8</code></th>
+        <th class="num">Peak Eff. BW</th>
+        <th class="num">Diffs</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl">
+        <td><strong><code>DS4.1 head.weight</code></strong></td>
+        <td><code>65536×5120</code> (<code>640</code>)</td>
+        <td><code>(1, 7)</code> · <code>97.44%</code></td>
+        <td class="num"><code>380.9→262.1 µs</code> (<strong><code>1.453×</code></strong>)</td>
+        <td class="num"><strong><code>1.341×</code></strong></td>
+        <td class="num"><strong><code>1.323×</code></strong></td>
+        <td class="num"><strong><code>1.139×</code></strong></td>
+        <td class="num"><strong><code>2,560.0 GB/s</code></strong></td>
+        <td class="num"><code>0</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>DS4.1 embed.weight</code></strong></td>
+        <td><code>65536×5120</code> (<code>640</code>)</td>
+        <td><code>(2, 7)</code> · <code>94.62%</code></td>
+        <td class="num"><code>380.9→262.1 µs</code> (<strong><code>1.453×</code></strong>)</td>
+        <td class="num"><strong><code>1.331×</code></strong></td>
+        <td class="num"><strong><code>1.323×</code></strong></td>
+        <td class="num"><strong><code>1.139×</code></strong></td>
+        <td class="num"><strong><code>2,560.0 GB/s</code></strong></td>
+        <td class="num"><code>0</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>Qwen3.5 embed</code></strong></td>
+        <td><code>248320×1024</code> (<code>485</code>)</td>
+        <td><code>(4, 7)</code> · <code>97.58%</code></td>
+        <td class="num"><code>331.8→198.7 µs</code> (<strong><code>1.670×</code></strong>)</td>
+        <td class="num"><strong><code>1.340×</code></strong></td>
+        <td class="num"><strong><code>1.330×</code></strong></td>
+        <td class="num"><strong><code>1.074×</code></strong></td>
+        <td class="num"><strong><code>2,560.0 GB/s</code></strong></td>
+        <td class="num"><code>0</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>Qwen3.5 qkv (18L)</code></strong></td>
+        <td><code>110592×1024</code> (<code>216</code>)</td>
+        <td><code>(4, 7)</code> · <code>94.82%</code></td>
+        <td class="num"><code>120.8→92.2 µs</code> (<strong><code>1.311×</code></strong>)</td>
+        <td class="num"><strong><code>1.311×</code></strong></td>
+        <td class="num"><strong><code>1.311×</code></strong></td>
+        <td class="num"><strong><code>1.073×</code></strong></td>
+        <td class="num"><strong><code>2,457.6 GB/s</code></strong></td>
+        <td class="num"><code>0</code></td>
+      </tr>
+      <tr>
+        <td><code>apex-flash o_proj</code></td>
+        <td><code>4096×16384</code> (<code>128</code>)</td>
+        <td><code>(4, 7)</code> · <code>97.68%</code></td>
+        <td class="num"><code>73.7→57.3 µs</code> (<strong><code>1.286×</code></strong>)</td>
+        <td class="num"><strong><code>1.125×</code></strong></td>
+        <td class="num"><strong><code>1.161×</code></strong></td>
+        <td class="num"><strong><code>1.121×</code></strong></td>
+        <td class="num"><code>2,340.6 GB/s</code></td>
+        <td class="num"><code>0</code></td>
+      </tr>
+      <tr>
+        <td><code>apex-flash gate_proj</code></td>
+        <td><code>12288×4096</code> (<code>96</code>)</td>
+        <td><code>(4, 7)</code> · <code>97.41%</code></td>
+        <td class="num"><code>57.3→49.2 µs</code> (<strong><code>1.167×</code></strong>)</td>
+        <td class="num"><strong><code>1.208×</code></strong></td>
+        <td class="num"><strong><code>1.208×</code></strong></td>
+        <td class="num"><strong><code>1.076×</code></strong></td>
+        <td class="num"><code>2,048.0 GB/s</code></td>
+        <td class="num"><code>0</code></td>
+      </tr>
+      <tr>
+        <td><code>apex-flash down_proj</code></td>
+        <td><code>4096×12288</code> (<code>96</code>)</td>
+        <td><code>(4, 7)</code> · <code>97.94%</code></td>
+        <td class="num"><code>59.4→47.1 µs</code> (<strong><code>1.261×</code></strong>)</td>
+        <td class="num"><strong><code>1.208×</code></strong></td>
+        <td class="num"><strong><code>1.208×</code></strong></td>
+        <td class="num"><strong><code>1.160×</code></strong></td>
+        <td class="num"><code>2,137.0 GB/s</code></td>
+        <td class="num"><code>0</code></td>
+      </tr>
+    </tbody>
+  </table></div>
+
+  <p>
+    <strong>All 28 / 28 cells beat NVIDIA <code>cuBLAS</code> BF16</strong> (<code>1.073×–1.670×</code>, <code>max_rel_err ≤ 6.1e-6</code> vs <code>cuBLAS</code>, <strong><code>0</code> bit differences</strong> vs uncompressed RAW <code>LDG.256</code>), sustaining <strong><code>2,560–2,580 GB/s</code></strong> — <strong><code>+32%..+33%</code> beyond the physical <code>1,940 GB/s</code> GDDR7 wall</strong>! Notice also the clean control check: running the identical Zero-Plane kernel against an <em>uncompressed</em> <code>W_hi4</code> buffer (<code>ZP-NOCMP</code>) matches <code>RAW</code> (<code>346.1 µs</code> on <code>DS4.1 head</code>), proving 100% of the gain comes from Blackwell's hardware L2-ROP comptag engine. Above <code>B = 8</code> (<code>M ≥ 16</code>), Tensor Core <code>HMMA</code> overtakes CUDA-core GEMV, giving a crisp dispatch threshold: <code>M ≤ 8 → Zero-Plane 12+4</code>, <code>M ≥ 16 → cuBLAS / HMMA</code>.
+  </p>
+
+  <figure>
+    <img src="../../assets/figs/fig_zplane_28wins.png" width="3210" height="1305" loading="lazy" decoding="async" alt="SM120 Zero-Plane 12+4 28/28 Wins vs cuBLAS BF16">
+    <figcaption><strong>Figure 2 — 28/28 Cold-L2 Wins vs NVIDIA <code>cuBLAS</code> BF16 on RTX PRO 6000 (SM120):</strong> (A) <code>B=1</code> effective logical bandwidth breaks past the red <code>1,940 GB/s</code> physical GDDR7 ceiling on every single frontier tensor (up to <code>2,560 GB/s</code>). (B) Complete <code>7 × 4</code> speedup matrix across <code>B=1, 2, 4, 8</code> with <code>0</code> bit differences and <code>0 B</code> extra VRAM.</figcaption>
+  </figure>
+
+  <h3>4.1 Dynamic GPU BF16 KV-Cache (Write + Read) &amp; FP32 AdamW <code>v</code> (<code>24+8</code>)</h3>
+  <p>
+    Because Blackwell compresses transparently on coalesced GPU SM stores through L2-ROP, Zero-Plane is not limited to static weights — it accelerates <strong>live, dynamically written buffers</strong> too:
+  </p>
+  <ul>
+    <li><strong>Live GPU BF16 KV-Cache (coalesced <code>128 B</code> <code>st.global.v4.b32</code> writes into <code>COMP_GENERIC=1</code>, cold-L2):</strong>
+      <ul>
+        <li><code>256 MiB</code> (<code>bias=0, mode=7</code>, <code>51.5%</code> 128B-zero): <strong>WRITE <code>1,807.9 → 2,001.1 GB/s</code> (<code>1.11×</code>)</strong> · <strong>READ <code>1,899.6 → 2,299.5 GB/s</code> (<code>1.211×</code>)</strong> · <strong>bit-exact</strong>!</li>
+        <li><code>512 MiB</code> (<code>bias=0, mode=7</code>, <code>51.0%</code> 128B-zero): <strong>WRITE <code>1,777.2 → 1,927.5 GB/s</code> (<code>1.08×</code>)</strong> · <strong>READ <code>1,913.5 → 2,361.7 GB/s</code> (<code>1.234×</code>)</strong> · <strong>bit-exact</strong>!</li>
+      </ul>
+    </li>
+    <li><strong>FP32 AdamW Second-Moment <code>v</code> (<code>512 MiB</code>, Zero-Plane <code>24+8</code>):</strong> AdamW's variance state <code>v ≥ 0</code> always has sign bit <code>0</code> and clusters inside a narrow exponent band, so byte 3 (<code>[S=0][E7..E1]</code>, 25% of FP32!) XORed with its dominant mode (<code>0x36</code>) goes straight into Tier-0 Zero-Clear while bytes 0..2 stay uncompressed:
+      <ul>
+        <li><code>RAW FP32</code>: <code>1,941.8 GB/s</code> · <code>ZP-NOCMP</code>: <code>1,927.5 GB/s</code> · <strong><code>ZP-COMP (24+8)</code>: <code>2,545.1 GB/s</code> (<code>1.311×</code>, bit-exact!)</strong></li>
+      </ul>
+    </li>
+  </ul>
+
+  <h2 id="s05"><span class="idx">05</span> Honest Architectural Boundary on B300 (<code>sm_103a</code>)</h2>
+  <p>
+    Does Zero-Plane <code>12+4</code> also beat <code>cuBLAS</code> for dense BF16 Tensor Core GEMM on <strong>HGX B300</strong>? We built and ran both full <code>TMA → UTCHMMA</code> and <code>LDG.256 → UTCHMMA</code> end-to-end kernels on B300 (<code>M=75776, N=64, K=4096</code>, <code>592 MiB</code> real <code>Qwen3.5</code> BF16 weights, <code>4,849,664</code> FP32 outputs, <code>0 / 4,849,664</code> bit diffs vs RAW, <code>0.00e+00</code> rel-err vs <code>cuBLAS</code>). The numbers draw a sharp, honest architectural boundary:
+  </p>
+
+  <div class="table-wrap"><table>
+    <thead>
+      <tr>
+        <th>B300 (<code>sm_103a</code>, 148 SMs) Cold-L2 Kernel</th>
+        <th class="num">Median (µs)</th>
+        <th class="num">Effective BW</th>
+        <th class="num">vs Baseline</th>
+        <th>Verdict</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl">
+        <td><strong>Pure TMA <code>Zero-Plane 12+4</code> Weight Load → SMEM</strong></td>
+        <td class="num">—</td>
+        <td class="num"><strong><code>7,943.8 GB/s</code></strong></td>
+        <td class="num"><strong><code>1.212×</code></strong></td>
+        <td><strong>+21.2% over <code>6,553.6 GB/s</code> raw TMA</strong> — exceeds B300's <code>7,672 GB/s</code> physical spec sheet!</td>
+      </tr>
+      <tr class="hl2">
+        <td><code>cuBLAS BF16</code> (<code>cublasGemmEx</code>, <code>B=64</code>)</td>
+        <td class="num"><code>114.69 µs</code></td>
+        <td class="num"><code>5,412.6 GB/s</code></td>
+        <td class="num"><code>1.000×</code></td>
+        <td>Baseline (<code>346.4 TFLOPS</code>).</td>
+      </tr>
+      <tr class="hl2">
+        <td><code>TMA RAW BF16 → UTCHMMA</code> (our control)</td>
+        <td class="num"><code>114.69 µs</code></td>
+        <td class="num"><code>5,412.6 GB/s</code></td>
+        <td class="num"><code>1.000×</code></td>
+        <td>Exact match to <code>cuBLAS</code> (<code>346.4 TFLOPS</code>).</td>
+      </tr>
+      <tr>
+        <td><code>TMA Z-PLANE COMP=1 → UTCHMMA</code> (2 CTA/SM)</td>
+        <td class="num"><code>200.70 µs</code></td>
+        <td class="num"><code>3,092.9 GB/s</code></td>
+        <td class="num"><code>0.571×</code></td>
+        <td>SMEM unpack + <code>fence.proxy.async.shared::cta</code> dominates wall time.</td>
+      </tr>
+      <tr>
+        <td><code>LDG.256 Z-PLANE → UTCHMMA</code> (<code>NOCMP → COMP=1</code>)</td>
+        <td class="num"><code>210.94 → 198.62 µs</code></td>
+        <td class="num"><code>3,125.3 GB/s</code></td>
+        <td class="num"><code>0.577×</code></td>
+        <td>Hardware compression helps <code>1.062×</code> over <code>NOCMP</code>, still loses to raw TMA→TC.</td>
+      </tr>
+    </tbody>
+  </table></div>
+
+  <p>
+    <strong>Why SM120 wins 28/28 while B300 dense <code>UTCHMMA</code> loses:</strong> B300 delivers <strong><code>4.3×</code> more HBM3e bandwidth per SM</strong> than SM120 (<code>44.3 GB/s/SM</code> across 148 SMs vs <code>10.3 GB/s/SM</code> across 188 SMs), leaving far fewer ALU cycles per byte to hide unpack math. Worse, <code>tcgen05</code> Tensor Cores read operands asynchronously from shared memory, forcing every Zero-Plane tile to unpack in registers, store back to SMEM, and serialize behind <code>fence.proxy.async.shared::cta</code> before issuing <code>UTCHMMA</code>.
+  </p>
+
+  <h3>5.1 Live B300 Proof: Register-Direct Zero-Plane Beats Raw HBM3e End-to-End!</h3>
+  <p>
+    Removing the <code>UTCHMMA</code> SMEM proxy-fence immediately validates our prediction on live B300 (<code>512 MiB</code> cold-L2, <code>0</code> bit diffs, <code>compute-sanitizer 0 errors</code>):
+  </p>
+  <ul>
+    <li><strong>BF16 Activation Checkpointing (<code>Zero-Plane 12+4</code>, real trained Transformer activations):</strong> Post-RMSNorm BF16 (<code>97.7%</code> 128B-zero) write climbs <code>6,472.7 → 6,898.5 GB/s</code> (<strong><code>1.066×</code></strong>), reload-to-BF16 hits <strong><code>7,283.4 GB/s</code> (<code>1.125×</code> = 99.9% of B300's theoretical DCC ceiling!)</strong>, and full W+Reload speeds up <strong><code>1.095×</code></strong> (<code>1.087×</code> on Residual BF16).</li>
+    <li><strong>Full FP32 <code>FusedAdamW</code> (<code>134M</code> params, <code>512 MiB</code>/state, <code>0 / 134M</code> bit diffs):</strong> Narrow-band FP32 <code>v</code> pure read hits <strong><code>8,452.0 GB/s</code> (<code>1.355×</code>, exceeding B300's <code>7,672 GB/s</code> physical HBM3e spec!)</strong>; <code>v</code> EMA R+W hits <strong><code>7,281.8 GB/s</code> (<code>1.458×</code> vs RAW)</strong>; and the full fused optimizer step accelerates <strong><code>1.129×</code> (<code>6,287.2 GB/s</code>, <code>15/15</code> wins)</strong> on B300 (and <strong><code>1.150×</code></strong> on SM120) — gated per tensor via our <code>&lt;5 ms</code> auto-calibrator (<code>256B-zero ≥ 80%</code>, falling back cleanly to RAW FP32 on wide-exponent early-step tensors).</li>
+  </ul>
+
+  <div class="callout">
+    <div class="callout-title">Production Rule of Thumb (SM120 vs B300)</div>
+    <p>
+      <strong>On SM120 (RTX PRO 6000 / RTX 5090):</strong> Use <code>Zero-Plane 12+4</code> for all bandwidth-bound BF16 decode projections (<code>M ≤ 8</code>: <code>lm_head</code>, <code>embed</code>, BF16 attention/drafter layers — <code>1.07×–1.67×</code> vs <code>cuBLAS</code>), BF16 KV-cache pages (<code>1.11×</code> W / <code>1.23–1.30×</code> R), and FP32 <code>FusedAdamW</code> (<code>1.150×</code> full step / <code>1.31–1.43×</code> on <code>v</code>).<br>
+      <strong>On B300 (<code>sm_103a</code>):</strong> Do <em>not</em> use Zero-Plane in front of dense <code>UTCHMMA</code> GEMMs; deploy it strictly in <strong>register-direct, zero-proxy-fence bandwidth-bound kernels</strong> — FP32 <code>FusedAdamW</code> (<strong><code>1.129×</code></strong> full step, <code>8.45 TB/s</code> <code>v</code> read), BF16 activation checkpointing (<strong><code>1.095×</code></strong> E2E, <code>7.28 TB/s</code> reload), and BF16 KV-cache/elementwise ops — with per-tensor <code>&lt;5 ms</code> auto-calibrator gating.
+    </p>
+  </div>
+<!--/email_off-->
+      <nav class="post-nav" aria-label="More notes">
+        <a class="prev" href="b300-sm103a-execution-map.html"><i>←</i><span>#007 b300 sm_103a execution map</span></a>
+<a class="next" href="sm120-alu-subunits.html"><i>→</i><span>#005 sm120 alu subunit map</span></a>
+      </nav>
+    </div>
+  </div>
+</article>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <div>blackwellsmatter.com · #006 · 2026-12-07</div>
+    <nav aria-label="Footer"><a href="../index.html">notes</a><a href="../../card.html?card=4">x-card</a><a href="https://github.com/kacper-daftcode/vLLM-Moet">vLLM-Moet</a><a href="https://github.com/kacper-daftcode/blackwell-isa">blackwell-isa</a></nav>
+  </div>
+</footer>
+<nav class="vsw" aria-label="Design versions"><span>design</span><a href="../../v1/posts/zero-plane-bf16-hardware-compression.html" aria-current="page">v1</a><a href="../../v2/posts/zero-plane-bf16-hardware-compression.html">v2</a><a href="../../v3/posts/zero-plane-bf16-hardware-compression.html">v3</a><a href="../../posts/zero-plane-bf16-hardware-compression.html" title="the current live design">live</a></nav><style>.vsw{position:fixed;right:14px;bottom:14px;z-index:2147483000;display:flex;align-items:center;gap:2px;padding:4px;border-radius:999px;background:#111;border:1px solid #3a3a3a;font:500 11px/1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.04em;box-shadow:0 6px 24px rgba(0,0,0,.35)}.vsw span{color:#8a8a8a;padding:0 6px 0 9px}.vsw a{color:#d0d0d0;text-decoration:none;padding:6px 9px;border-radius:999px}.vsw a:hover{color:#fff;background:#262626}.vsw a[aria-current]{background:#f2f2f2;color:#111}@media print{.vsw{display:none}}</style>
+<script src="../assets/post.js" defer></script>
+</body>
+</html>

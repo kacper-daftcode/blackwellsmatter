@@ -36,10 +36,10 @@
     <h1>Blackwells<br>Matter</h1>
   </div>
   <dl class="tb-meta">
-    <div><dt>Latest</dt><dd>#005 · 2026-12-05</dd></div>
+    <div><dt>Latest</dt><dd>#008 · 2026-12-07</dd></div>
     <div><dt>Silicon</dt><dd>GB202 · GB100 · B300</dd></div>
     <div><dt>Encoding</dt><dd>128-bit SASS · 0 OPEX</dd></div>
-    <div><dt>Notes</dt><dd>5 published</dd></div>
+    <div><dt>Notes</dt><dd>8 published</dd></div>
     <div><dt>Status</dt><dd class="live"><i></i>MEASURED</dd></div>
   </dl>
 </section>
@@ -80,7 +80,40 @@
 </section>
 
 <section id="notes">
-  <h2 class="h"><span>2</span>field notes<em>5 published · newest first</em></h2>
+  <h2 class="h"><span>2</span>field notes<em>8 published · newest first</em></h2>
+  <a class="note" href="posts/b300-mxe3m4-and-e0m3-fullstack.html">
+    <div class="note-no"><b>#008</b><time datetime="2026-12-07">2026-12-07</time></div>
+    <div class="note-main">
+      <h3>Free FP9 on B300 (MX-E3M4 at 4.48 PFLOPS) &amp; Completing Blackwell's Undocumented E0M3 Stack: 12 PFLOPS 2:4 Sparse, 0x63e Dual-Scale W4A16 &amp; Hardware Stochastic Rounding</h3>
+      <p>1-line runtime <code>idesc</code> switches B300 <code>tcgen05</code> to <code>MX-E3M4</code> (<code>+6.02 dB</code>, <code>3.74×↓</code> ΔPPL on <code>Qwen3.5-0.8B</code>, 100% PFLOPS), plus 4 silicon-verified <code>E0M3</code> deltas: B300 <code>.RS</code> hardware stochastic rounding, <code>12.03 / 4.344 PF</code> 2:4 sparse, <code>0x63e</code> <code>.H0/.H1</code> W4A16 (<code>4.04×</code>), and <code>NVINT4 + H_16</code> (<code>-24.9%</code> KL).</p>
+      <pre class="strip"><span class="dm">B300 MX-E3M4:</span> <span class="em">+6.02 dB</span> (4.00×↓ MSE, 0 NaN, 100% PF) · <span class="dm">Qwen3.5 186L:</span> <span class="em">PPL 2.7229</span> (3.74×↓ ΔPPL)
+<span class="dm">E0M3 deltas:</span>  <span class="em">B300 .RS live</span> · <span class="hi">12.03/4.34 PF</span> 2:4 sp · <span class="em">4.04×</span> 0x63e W4A16 (.H0/.H1) · <span class="hi">K=96 9.03 PF</span></pre>
+      <div class="topic">b300 · mx-e3m4 · e0m3 · .rs</div>
+    </div>
+    <div class="note-val"><mark>+6.02 dB FP9</mark><span>12.03 PF</span><span>4.04×</span></div>
+  </a>
+  <a class="note" href="posts/b300-sm103a-execution-map.html">
+    <div class="note-no"><b>#007</b><time datetime="2026-12-07">2026-12-07</time></div>
+    <div class="note-main">
+      <h3>The Hidden B300 (sm_103a) Execution Map: LDTM.16x256b's 2.25× Cliff in DeepGEMM, FFMA2 × IMAD 0% Overlap &amp; Burying MUFU.EX2.BF16x2</h3>
+      <p>Companion to <code>#005</code> for B300: <code>FFMA2 | MUFU.EX2</code> hits <code>1.85×</code> while <code>FFMA2 × IMAD/HFMA2</code> drops to <code>0%</code> (<code>121</code> hits in FlashMLA), <code>MUFU.EX2.BF16x2</code> regresses FA4 <code>-9.86%</code> (<code>0/15</code>), <code>LDTM.16x256b</code> pays a <code>2.25×</code> cliff in DeepGEMM, and causal 148-SM PoC wins <code>15/15</code> (<code>1.1235×</code> FA4, <code>4.04×</code> <code>CREDUX</code>, <code>1.78×</code> FP8).</p>
+      <pre class="strip"><span class="dm">B300 SMSP:</span> <span class="em">FFMA2|EX2 1.85×</span> · <span class="rd">FFMA2×IMAD 0%</span> · <span class="em">IMAD|LOP3 0.94</span> (vs 0.66 SM120) · <span class="rd">EX2.BF16x2 -9.86%</span>
+<span class="dm">TMEM &amp; L2:</span> <span class="hi">32x32b 435.6</span> vs <span class="rd">16x256b 193.6 B/cy</span> (2.25×) · <span class="em">+28.6% STG RFO</span> · <span class="rd">L2 persist ≥64M cliff</span></pre>
+      <div class="topic">b300 · sm_103a · tmem · fa4</div>
+    </div>
+    <div class="note-val"><mark>2.25× LDTM</mark><span>0% FP2×IMAD</span><span>4.04×</span></div>
+  </a>
+  <a class="note" href="posts/zero-plane-bf16-hardware-compression.html">
+    <div class="note-no"><b>#006</b><time datetime="2026-12-07">2026-12-07</time></div>
+    <div class="note-main">
+      <h3>Breaking Blackwell's Physical GDDR7 &amp; HBM3e Walls in Bit-Exact BF16: Reverse-Engineering NVIDIA's L2-ROP Compressor (Zero-Plane 12+4)</h3>
+      <p>Reverse-engineering Blackwell's 4-tier hardware L2-ROP DCC engine (<code>COMP_GENERIC=1</code>) and feeding <code>94.6%–97.9%</code> of BF16 weight lines into Tier-0 Zero-Clear — beating <code>cuBLAS</code> BF16 <code>28/28</code> times on SM120 (<code>2,580 GB/s</code> = <code>+33%</code> past <code>1.94 TB/s</code> GDDR7, <code>0</code> bit diffs, <code>0 B</code> VRAM), hitting <code>7,944 GB/s</code> TMA on B300, and mapping the honest <code>UTCHMMA</code> boundary.</p>
+      <pre class="strip"><span class="dm">L2-ROP DCC:</span> <span class="em">Tier 0 Zero-Clear</span> (SM120 0.000 · B300 0.105 · TMA 13.11 TB/s) · <span class="rd">Tier 2 cliff @ range≤3</span>
+<span class="dm">Zero-Plane:</span> <span class="em">28/28 vs cuBLAS</span> (1.07–1.67×, 2.58 TB/s) · <span class="hi">KV 1.11×W/1.23×R</span> · <span class="hi">FP32 AdamW v 2.55 TB/s</span></pre>
+      <div class="topic">sm120 · b300 · l2-rop dcc · bf16</div>
+    </div>
+    <div class="note-val"><mark>2,580 GB/s</mark><span>28/28 vs cuBLAS</span></div>
+  </a>
   <a class="note" href="posts/sm120-alu-subunits.html">
     <div class="note-no"><b>#005</b><time datetime="2026-12-05">2026-12-05</time></div>
     <div class="note-main">
@@ -98,8 +131,8 @@
     <div class="note-no"><b>#004</b><time datetime="2026-12-05">2026-12-05</time></div>
     <div class="note-main">
       <h3>The Blackwell ISA Bestiary: Undocumented E3M4 FP8, QADD4, TTU* Ops, Silent CS2R Pair-Writes &amp; L2::evict_first SASS</h3>
-      <p>Everything strange hiding in GB202 &amp; B300 silicon: the secret 6th FP8 format <code>E3M4</code> (type code <code>2</code>), <code>QADD4/QMUL4</code> mixed FP8×FP4 vector math, <code>TTU*</code> BVH ray-tracing ops, 132 unlisted silicon-passing opcodes, B300's silent <code>CS2R</code> 64-bit pair-write, and <code>L2::evict_first</code> MoE cubins.</p>
-      <pre class="strip"><span class="dm">QMMA.SF code 2:</span> <span class="em">E3M4</span> (8b, 4m, max 31.0, 36/36 on 5090) · <span class="dm">OMMA.SF:</span> <span class="hi">██</span><span class="rd">✗</span><span class="hi">███</span><span class="rd">✗</span><span class="hi">███</span><span class="rd">✗</span>○<span class="rd">✗✗✗✗</span> <span class="em">UE8M0.4X OK</span>
+      <p>Everything strange hiding in GB202 &amp; B300 silicon: the secret 6th FP8 format <code>E3M4</code> (type code <code>2</code>, errata 2026-12-07), <code>QADD4/QMUL4</code> mixed FP8×FP4 vector math, <code>TTU*</code> BVH ray-tracing ops, 132 unlisted silicon-passing opcodes, B300's silent <code>CS2R</code> 64-bit pair-write, and <code>L2::evict_first</code> MoE cubins.</p>
+      <pre class="strip"><span class="dm">QMMA.SF code 2:</span> <span class="em">E3M4</span> (8b, 4m, max 30.0, 0x7F=NaN, 256/256) · <span class="dm">OMMA.SF:</span> <span class="hi">██</span><span class="rd">✗</span><span class="hi">███</span><span class="rd">✗</span><span class="hi">███</span><span class="rd">✗</span>○<span class="rd">✗✗✗✗</span> <span class="em">UE8M0.4X OK</span>
 <span class="dm">zoo:</span> <span class="hi">QADD4/QMUL4</span> · <span class="hi">CREDUX</span> · <span class="hi">FHADD</span> · <span class="hi">B2R</span> · <span class="hi">TTU*</span> · <span class="hi">SPARSIFY</span> · <span class="rd">CS2R R2→zeroes R3</span> · <span class="rd">LDCU.256 Xid 13</span></pre>
       <div class="topic">gb202 · b300 · undocumented isa</div>
     </div>

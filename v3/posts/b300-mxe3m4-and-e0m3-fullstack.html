@@ -1,0 +1,512 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>#008 Free FP9 on B300 (MX-E3M4) &amp; Completing Blackwell&#x27;s Undocumented E0M3 Stack — blackwellsmatter.com</title>
+<meta name="description" content="1-line runtime idesc FP9 on B300 · Qwen3.5-0.8B 186/186 layers · B300 .RS stochastic rounding · 12.03 / 4.344 PF 2:4 sparse · 0/919k+ F2FP oracles · 4.04× W4A16">
+<meta name="robots" content="noindex">
+<link rel="canonical" href="https://blackwellsmatter.com/posts/b300-mxe3m4-and-e0m3-fullstack.html">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%230c0903'/%3E%3Cpath d='M6 10l6 6-6 6' fill='none' stroke='%23ffb000' stroke-width='3.2'/%3E%3Crect x='16' y='8' width='10' height='16' fill='%23ffb000'/%3E%3C/svg%3E">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0c0903">
+<script>try{var p=localStorage.getItem('bm-phosphor');if(p)document.documentElement.dataset.ph=p}catch(e){}</script>
+<link rel="preload" href="../assets/fonts/jetbrains-mono.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body class="post">
+<a class="skip" href="#content">Skip to content</a>
+<header class="bar">
+  <div class="tty bar-in">
+    <a class="brand" href="../index.html">blackwellsmatter<span>.com</span></a>
+    <nav aria-label="Primary">
+      <a href="../index.html#notes">notes</a>
+      <a href="../index.html#tools">tools</a>
+      <a href="../../card.html">cards</a>
+    </nav>
+    <span class="prog" aria-hidden="true"></span>
+    <button class="ph" type="button" data-ph aria-label="Change phosphor colour" title="phosphor (p)">amber</button>
+    <span class="measured"><i>●</i> MEASURED</span>
+  </div>
+</header>
+
+<main class="tty">
+<article>
+  <header class="head">
+    <p class="cmd"><span class="ps">$</span> cat notes/008 <span class="aside"># 2026-12-07</span></p>
+    <p class="kicker"><span>note #008 · b300 mx-e3m4 &amp; full-stack e0m3</span><span>hgx b300 sm_103a · rtx pro 6000 sm120</span></p>
+    <h1>Free FP9 on B300 (<code>MX-E3M4</code> at 4.48 PFLOPS) &amp; Completing Blackwell's Undocumented <code>E0M3</code> Stack: 12 PFLOPS 2:4 Sparse, <code>0x63e</code> Dual-Scale W4A16 &amp; Hardware Stochastic Rounding</h1>
+    <p class="sub">1-line runtime idesc FP9 on B300 · Qwen3.5-0.8B 186/186 layers · B300 .RS stochastic rounding · 12.03 / 4.344 PF 2:4 sparse · 0/919k+ F2FP oracles · 4.04× W4A16</p>
+    <div class="tiles">
+    <div class="tile em"><b>+6.02 dB</b><span class="k">B300 MX-E3M4 (4.48 PF)</span><span class="s">4.00×↓ MSE · 3.74×↓ ΔPPL</span></div>
+    <div class="tile"><b>12.03 / 4.34 PF</b><span class="k">2:4 SPARSE E0M3</span><span class="s">UTCOMMA.SP B300 · OMMA SM120</span></div>
+    <div class="tile"><b>HW .RS LIVE</b><span class="k">B300 E0M3 STOCH. ROUND</span><span class="s">0x23e live B300 · trap 715 SM120</span></div>
+    <div class="tile"><b>4.04×</b><span class="k">0x63e W4A16 DEQUANT</span><span class="s">65.8 Tw/s · .H0/.H1 · 0/919k+ err</span></div>
+    </div>
+    <details class="toc">
+      <summary>contents</summary>
+      <ol><li><a href="#s01"><span>01</span> Part 1 — Free FP9 on B300: MX-E3M4 (tcgen05 af=2 at 4.48 PFLOPS)</a></li><li><a href="#s02"><span>02</span> Part 2 — Completing Blackwell&#x27;s E0M3 (NVINT4) Stack (Prior Art &amp; 4 Silicon Deltas)</a></li><li><a href="#s03"><span>03</span> Deltas 1 &amp; 2 — B300 .RS Hardware Stochastic Rounding &amp; 12.03 / 4.344 PFLOPS 2:4 Sparse</a></li><li><a href="#s04"><span>04</span> Delta 3 — Bidirectional F2FP E0M3 Pipeline (0/919k+ Err) &amp; 4.04× W4A16 PoC</a></li><li><a href="#s05"><span>05</span> Delta 4 — Full Qwen3.5-0.8B NVINT4 + H_16, SM120 Tiles &amp; B300 K=96</a></li></ol>
+    </details>
+  </header>
+
+  <div class="prose" id="content">
+<!--email_off-->
+
+  <h2 id="s01"><span class="idx">01</span> Part 1 — Free FP9 on B300: <code>MX-E3M4</code> (<code>tcgen05</code> <code>af=2</code> at <code>4.48 PFLOPS</code>)</h2>
+  <p>
+    On June 25, 2026 (<a href="https://github.com/kacper-daftcode/blackwell-isa"><code>blackwell-isa</code></a> commit <code>a6124db</code>, written up in <a href="gb202-undocumented-silicon.html">Note #004</a>), we published the undocumented 6th FP8 format sitting at type code <code>2</code> inside SM120's <code>QMMA.SF</code>: <strong><code>E3M4</code></strong> (<code>[S:1][EEE:3][MMMM:4]</code>, 4 mantissa bits = 2× the precision of <code>E4M3</code>, while block-32 <code>UE8M0</code> scales absorb dynamic range). Note two critical errata from our exhaustive 256/256 silicon oracle (also posted in Note #004): <strong><code>0x7F</code> and <code>0xFF</code> are hardware <code>NaN</code></strong> (<code>0x7fffffff</code>, so max finite is <strong><code>0x7E = +30.0</code></strong> / <code>0xFE = −30.0</code>, matching <code>vllm-project/humming#41</code>'s SM120 clamp), and SM120's <code>QMMA.SF</code> maps operand A to <code>hi[18]</code> (<code>0x040000</code>) and operand B to <code>hi[20]</code> (<code>0x100000</code>).
+  </p>
+  <p>
+    What nobody had proven on datacenter silicon is that <strong>HGX B300 (<code>sm_103a</code>) supports <code>MX-E3M4</code> natively inside <code>tcgen05.mma</code> (<code>UTCQMMA</code>) with ZERO SASS patching</strong> — just a <strong>1-line runtime instruction descriptor (<code>idesc</code>) change</strong>: set <code>a_format_ = 2</code> (and <code>b_format_ = 2</code> for forward, or <code>b_format_ = 1</code> <code>E5M2</code> for high-dynamic-range backward gradients!) in <code>kind::mxf8f6f4.block_scale</code> (block-32 <code>UE8M0</code>) and hard-clamp your quantizer to <code>[−30.0, +30.0]</code> so <code>0x7F</code>/<code>0xFF</code> are never emitted.
+  </p>
+
+  <p>
+    We built a persistent 148-SM warp-specialized <code>4096 × 4096 × 4096</code> <code>tcgen05</code> GEMM on live B300 silicon using real <code>Qwen3.5-0.8B</code> BF16 weights × heavy-tail <code>Student-t(3.5)</code> + 1.5% 4× outlier activations, checking all <code>16,777,216</code> FP32 outputs against exact FP64 <code>cublasDgemm</code> and independent CPU FP64 dot products:
+  </p>
+
+  <div class="table-wrap"><table>
+    <thead>
+      <tr>
+        <th>Live B300 <code>4096³</code> <code>tcgen05</code> Format (<code>af,bf</code>)</th>
+        <th class="num">NaN</th>
+        <th class="num">SQNR (dB)</th>
+        <th class="num">rel-L2</th>
+        <th class="num">Cosine</th>
+        <th class="num"><code>4096³</code> Cold TF</th>
+        <th class="num"><code>K=16384</code> Cold / Warm</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>MXFP8</code> (<code>E4M3×E4M3</code>, <code>af=0,bf=0</code>, b32 <code>UE8M0</code>)</td>
+        <td class="num"><code>0</code></td>
+        <td class="num"><code>28.47 dB</code></td>
+        <td class="num"><code>0.03772</code></td>
+        <td class="num"><code>0.999289</code></td>
+        <td class="num"><code>1,974.7</code></td>
+        <td class="num"><code>2,631.3 / 2,612.7</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>MX-E3M4</code></strong> (<code>E3M4×E3M4</code>, <code>af=2,bf=2</code>, b32 <code>UE8M0</code>)</td>
+        <td class="num"><strong><code>0</code></strong></td>
+        <td class="num"><strong><code>34.49 dB</code> (+6.02)</strong></td>
+        <td class="num"><strong><code>0.01886</code> (2.0×↓)</strong></td>
+        <td class="num"><strong><code>0.999822</code></strong></td>
+        <td class="num"><strong><code>1,974.7</code> (100%)</strong></td>
+        <td class="num"><code>2,606.2 / 2,581.3</code></td>
+      </tr>
+      <tr>
+        <td><code>MIX-FP8</code> (<code>E3M4×E4M3</code>, <code>af=2,bf=0</code>, b32 <code>UE8M0</code>)</td>
+        <td class="num"><code>0</code></td>
+        <td class="num"><code>30.47 dB</code> (+2.00)</td>
+        <td class="num"><code>0.02995</code></td>
+        <td class="num"><code>0.999552</code></td>
+        <td class="num"><code>1,974.7</code></td>
+        <td class="num"><code>2,606.6 / 2,595.8</code></td>
+      </tr>
+      <tr>
+        <td><code>NVFP4</code> (<code>E2M1×E2M1</code>, <code>af=1,bf=1</code>, b16 <code>UE4M3</code>)</td>
+        <td class="num"><code>0</code></td>
+        <td class="num"><code>17.64 dB</code></td>
+        <td class="num"><code>0.13125</code></td>
+        <td class="num"><code>0.991400</code></td>
+        <td class="num"><code>2,487.0</code></td>
+        <td class="num"><code>3,274.2 / 3,314.4</code></td>
+      </tr>
+      <tr>
+        <td><code>NVINT4</code> (<code>E0M3×E0M3</code>, <code>af=0,bf=0</code>, b16 <code>UE4M3</code>)</td>
+        <td class="num"><code>0</code></td>
+        <td class="num"><code>16.71 dB</code></td>
+        <td class="num"><code>0.14599</code></td>
+        <td class="num"><code>0.989497</code></td>
+        <td class="num"><code>2,487.0</code></td>
+        <td class="num"><code>3,274.2 / 3,314.3</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>MIX-FP4</code></strong> (<code>E0M3×E2M1</code>, <code>af=0,bf=1</code>, b16 <code>UE4M3</code>)</td>
+        <td class="num"><strong><code>0</code></strong></td>
+        <td class="num"><strong><code>17.93 dB</code> (+0.29)</strong></td>
+        <td class="num"><strong><code>0.12695</code></strong></td>
+        <td class="num"><strong><code>0.991999</code></strong></td>
+        <td class="num"><strong><code>2,487.0</code> (100%)</strong></td>
+        <td class="num"><code>3,274.2 / 3,314.4</code></td>
+      </tr>
+    </tbody>
+  </table></div>
+
+  <p>
+    <strong><code>+6.02 dB</code> SQNR = exactly <code>4.00×</code> lower MSE</strong> at <strong><code>100.0%</code> PFLOPS parity</strong> (<code>4.48 PFLOPS</code> peak FP8 Tensor Core pipe) and <strong><code>0</code> NaN</strong> across all <code>16.8M</code> outputs. Evaluating the exact silicon-verified quantizer (<code>0 / 100,255</code> LUT mismatches) across <strong>all <code>186/186</code> linear layers</strong> of <code>Qwen3.5-0.8B</code> (8,176 next-token predictions across 4 domains) confirms why <code>MX-E3M4</code> is effectively <strong>"free FP9"</strong> for B300 training and inference: perplexity drops from <code>2.7692</code> (<code>+0.0632</code> over BF16 <code>2.7060</code>) down to <strong><code>2.7229</code> (<code>+0.0169</code> = <code>3.74×</code> smaller ΔPPL!)</strong>, logit KL-divergence falls <strong><code>3.65×</code></strong> (<code>0.028567 → 0.007837</code>), and Top-1 agreement jumps from <code>95.78% → 97.50%</code> (<code>1.69×</code> fewer token flips).
+  </p>
+
+  <div class="callout">
+    <div class="callout-title">B300 Hardware <code>F2FP</code> Pack, Unpack &amp; <code>.RS</code> Stochastic Rounding for <code>E3M4</code> (<code>0 / 724,796</code> Errors!)</div>
+    <p>
+      Live B300 silicon probing also proved that <code>E3M4</code> has a complete hardware conversion stack sitting in <code>[ACCEPTED-NO-TEXT]</code> slots of <code>nvdisasm 13.3</code>: <code>0x23e</code> <strong><code>F2FP.SATFINITE.E3M4.F32.PACK_AB_MERGE_C</code></strong> (<code>hi_lo = 0x04a06000</code>, IEEE RNE), <code>BF16/F16</code> pack (<code>0x04a82200</code> / <code>0x04a02200</code>), <code>0x63e</code> scaled BF16 unpack (<code>0x02081000</code>, incl. <code>.H0/.H1</code> dual-scale), and <strong>native B300 hardware Stochastic Rounding <code>.RS</code> (<code>0x04a26000</code>, <code>0.0000</code> probability error across 256-step sweeps!)</strong>.<br>
+      <strong>Critical training safety law:</strong> With <code>.SATFINITE</code> set, finite overflow and <code>±Inf</code> clamp strictly to <code>0x7E/0xFE</code> (<code>±30.0</code>, <strong><code>0</code> NaNs emitted even at <code>rbits = 0xFFFFFFFF</code></strong>); omitting <code>.SATFINITE</code> overflows <code>&gt;30.5</code> directly into hardware <code>0x7F</code> NaN.
+    </p>
+  </div>
+
+  <h2 id="s02"><span class="idx">02</span> Part 2 — Completing Blackwell's <code>E0M3</code> (<code>NVINT4</code>) Stack (Prior Art &amp; 4 Silicon Deltas)</h2>
+
+  <div class="callout amber">
+    <div class="callout-title">Honest Prior-Art Attribution — Community <code>E0M3</code> &amp; <code>H_16</code> Work (2025–2026)</div>
+    <p>
+      We do <em>not</em> claim discovery of the <code>E0M3</code> (<code>NVINT4</code>) MMA format itself or Hadamard block-16 rotation theory. Between July and November 2026, strong community work publicly documented the core format and rotation synergy: <strong>Qianqian</strong> (July 11, 2026), <strong>FlashInfer #3934</strong> (July 12, 2026), <strong><code>revollllt/sm120-e0m3-mma</code></strong>, <strong><code>vllm-project/humming #41</code> / <code>vllm #56685</code></strong> (July 15, 2026), <strong>FlipQuant</strong> (<code>arXiv:2611.18769</code>, Nov 2026), and <strong><code>H_16</code> RHT theory</strong> (<code>arXiv:2509.23202</code>, <code>arXiv:2510.25602</code>).<br>
+      Building cleanly on top of that foundation, we probed the full instruction, sparsity, rounding, and W4A16 conversion surface across live B300 and SM120 silicon — uncovering <strong>four hardware capabilities that complete the end-to-end <code>E0M3</code> stack</strong>.
+    </p>
+  </div>
+
+<pre class="ascii-diagram">Complete Silicon-Verified Blackwell E0M3 (NVINT4, [-7..+7]) Stack:
+
+  FP32 / BF16x2 / FP16x2
+          │
+          ├──► <span class="kw">B300 ONLY:</span> 0x23e F2FP.SATFINITE.E0M3.F32.PACK_AB_MERGE_C.<span class="kw">RS</span>  (HW Stochastic Rounding!)
+          └──► <span class="hi">SM120+B300:</span> 0x23e F2FP.SATFINITE.E0M3.{F32,BF16,F16}.*_MERGE_C  (IEEE RNE · 4 insn -> 8 nib!)
+          ▼
+   ┌─────────────────────────────────────────────────────────────────────────┐
+   │  Packed E0M3 (4-bit sign-magnitude [-7..+7], STRICTLY block-16 4X!)     │
+   └──────────────────┬───────────────────────────────────┬──────────────────┘
+                      │                                   │
+                      ▼ W4A4 Dense + 2:4 Sparse TC        ▼ W4A16 Dequant (cubit SASS)
+       B300 UTCOMMA[.SP] (sm_103a)             0x63e F2FP.BF16.E0M3.UNPACK_B
+         Dense:  8.97 PF (k_size=1 K=96: 9.03)   1 insn -> 2× BF16 * UE8M0
+         Sparse: <span class="kw">12.03 PFLOPS</span> (UE4M3 &amp; UE8M0)    <span class="kw">.H0 / .H1 dual independent scale!</span>
+       SM120 OMMA.SF[.SP] (RTX PRO 6000)         <span class="kw">65.82 Tw/s (4.04× vs SW5, -8 regs)</span>
+         Dense:  2.19 PF · Sparse: <span class="kw">4.344 PF</span>      0 / 919,000+ bad bits verified</pre>
+
+  <h2 id="s03"><span class="idx">03</span> Deltas 1 &amp; 2 — B300 <code>.RS</code> Hardware Stochastic Rounding &amp; <code>12.03 / 4.344 PFLOPS</code> 2:4 Sparse</h2>
+
+  <h3>3.1 Delta 1 — B300 Hardware Stochastic Rounding (<code>F2FP...E0M3...RS</code>)</h3>
+  <p>
+    Training 4-bit LLMs in <code>NVFP4</code> relies critically on unbiased <strong>stochastic rounding (SR)</strong> for backward gradients (<code>cvt.rs.satfinite.e2m1x4.f32</code> on B300). Until now, <code>E0M3</code> lacked a proven hardware SR path. Binary-patching <code>0x23e</code> on live HGX B300 (<code>sm_103a</code>) proves that <strong><code>F2FP.SATFINITE.E0M3.F32.PACK_AB_MERGE_C.RS</code></strong> (<code>hi_lo = 0x04226000</code>, plus <code>.RELU</code> and <code>MERGE_C.RS</code> forms — 8 total <code>sm103a</code> encodings) executes natively in hardware!
+  </p>
+  <p>
+    Testing fractional inputs across deterministic random-bit thresholds <strong><code>rbits ∈ {0x00000000, 0x40404040, 0x80808080, 0xFFFFFFFF}</code></strong> confirmed exact hardware stochastic rounding into <code>E0M3</code> nibbles on B300 (while trapping <code>CUDA 715</code> on SM120, confirming <code>.RS</code> is B300-exclusive). Paired with <code>H_16</code> + RTN forward, B300 now has a <strong>100% hardware-native 4-bit <code>NVINT4</code> training loop</strong>.
+  </p>
+
+  <h3>3.2 Delta 2 — 2:4 Sparse <code>E0M3</code> (<code>12.03 PF</code> B300 / <code>4.344 PF</code> PRO 6000) &amp; The Hardware Legality Law</h3>
+  <p>
+    Probing sparse MMA on both architectures revealed full-speed 2:4 <code>E0M3</code> AND a dangerous trap hidden by <code>nvdisasm 13.1</code>:
+  </p>
+  <ul>
+    <li><strong>B300 <code>UTCOMMA.SP</code> (<code>af=0</code>, 2:4 sparse):</strong> Sustains <strong><code>12.03 PFLOPS</code></strong> across all 148 SMs — including undocumented <strong><code>UE8M0</code> block-16</strong> scales alongside <code>UE4M3</code>!</li>
+    <li><strong>RTX PRO 6000 SM120 <code>OMMA.SF.SP.168128</code> (<code>0x47f</code>, <code>hi[16]=1</code>):</strong> Hits <strong><code>4.344 PFLOPS</code></strong> peak (<code>4,341.6–4,343.8 TFLOPS</code> across <code>E0M3×E0M3</code>, <code>E0M3×E2M1</code>, and <code>.E8.4X</code>, matching <code>E2M1×E2M1</code>'s <code>4,339.9 TF</code>; dense hits <code>2.19 PFLOPS</code>). Operates at <strong>8-bit pair granularity</strong> (2 non-zero nibble-pairs per 4-pair group) with <strong><code>48 / 48</code> ordered metadata tests exact</strong>.</li>
+    <li><strong>Hard Silicon Legality Law (<code>nvdisasm</code> lies!):</strong> On both B300 and SM120, <code>E0M3</code> is <strong>strictly <code>block16</code> (<code>4X</code>: <code>.UE4M3.4X</code> &amp; <code>.E8.4X</code>) ONLY</strong>. Both dense and sparse <strong><code>block32</code> (<code>.E8</code> 2X)</strong> with <code>E0M3</code> <strong>trap <code>CUDA_ERROR_ILLEGAL_INSTRUCTION (715)</code></strong> on live silicon even though <code>nvdisasm 13.1</code> decodes them cleanly!</li>
+  </ul>
+
+  <div class="table-wrap"><table>
+    <thead>
+      <tr>
+        <th>SM120 <code>OMMA.SF</code> Mode (RTX PRO 6000, 188 SMs)</th>
+        <th class="num"><code>hi[19:14]</code></th>
+        <th>Silicon Legality</th>
+        <th class="num">Median TF</th>
+        <th class="num">Peak TF</th>
+        <th>Verification</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Dense <code>16864</code> <code>E2M1 × E2M1</code> <code>.UE4M3.4X</code></td>
+        <td class="num"><code>01_00_00</code></td>
+        <td>LEGAL</td>
+        <td class="num"><code>2,190.2</code></td>
+        <td class="num"><code>2,194.3</code></td>
+        <td><code>a=7, b=1 → 3.0</code></td>
+      </tr>
+      <tr class="hl2">
+        <td>Dense <code>16864</code> <strong><code>E0M3 × E0M3</code></strong> <code>.UE4M3.4X</code> / <code>.E8.4X</code></td>
+        <td class="num"><code>01/00_00_11</code></td>
+        <td>LEGAL</td>
+        <td class="num"><strong><code>2,189.9</code></strong> / <code>2,182.0</code></td>
+        <td class="num"><code>2,192.6</code></td>
+        <td><code>a=7, b=1 → 7.0</code> (<code>hi[14]=A, hi[15]=B</code>)</td>
+      </tr>
+      <tr>
+        <td>Dense / Sparse <strong><code>E0M3</code></strong> <code>.E8</code> (<code>2X</code>, <code>block32</code>)</td>
+        <td class="num"><code>10_0x_xx</code></td>
+        <td><strong>TRAP <code>715</code></strong></td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td>Hardware illegal despite <code>nvdisasm</code> decode!</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>2:4 Sparse <code>SP.168128</code> <code>E0M3 × E0M3</code></strong> <code>.UE4M3.4X</code></td>
+        <td class="num"><code>01_01_11</code></td>
+        <td>LEGAL</td>
+        <td class="num"><strong><code>4,341.6</code></strong></td>
+        <td class="num"><strong><code>4,343.3</code></strong></td>
+        <td><code>48/48</code> pair-metadata exact</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>2:4 Sparse <code>SP.168128</code> <code>E0M3 × E2M1</code></strong> <code>.UE4M3.4X</code></td>
+        <td class="num"><code>01_01_01</code></td>
+        <td>LEGAL</td>
+        <td class="num"><strong><code>4,342.8</code></strong></td>
+        <td class="num"><strong><code>4,343.8</code> (4.344 PF)</strong></td>
+        <td><code>48/48</code> pair-metadata exact</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>2:4 Sparse <code>SP.168128</code> <code>E0M3 × E0M3</code></strong> <code>.E8.4X</code></td>
+        <td class="num"><code>00_01_11</code></td>
+        <td>LEGAL</td>
+        <td class="num"><strong><code>4,342.9</code></strong></td>
+        <td class="num"><strong><code>4,343.6</code></strong></td>
+        <td><code>48/48</code> pair-metadata exact</td>
+      </tr>
+    </tbody>
+  </table></div>
+
+  <h2 id="s04"><span class="idx">04</span> Delta 3 — Bidirectional <code>F2FP</code> <code>E0M3</code> Pipeline (<code>0/919k+</code> Err) &amp; <code>4.04×</code> W4A16 PoC</h2>
+  <p>
+    Exhaustive silicon oracles across <strong><code>919,000+</code> live evaluations</strong> on SM120 GPU 4 proved a complete bidirectional hardware conversion pipeline between <code>E0M3</code> and <code>FP32</code>/<code>BF16</code>/<code>FP16</code> — with <strong><code>0</code> bad bits</strong> across every single legal encoding:
+  </p>
+
+  <div class="table-wrap"><table>
+    <thead>
+      <tr>
+        <th><code>F2FP</code> <code>E0M3</code> Instruction (<code>nvdisasm 13.1</code> Canonical)</th>
+        <th class="num">Op / <code>hi_lo</code></th>
+        <th>Exhaustive Oracle</th>
+        <th>Key Silicon Semantics &amp; Traps</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl">
+        <td><strong><code>F2FP[.SATFINITE][.RELU].BF16.E0M3.UNPACK_B Rd, Rb[.B0..B3], Rc.{B0..B3,H0,H1}</code></strong></td>
+        <td class="num"><code>0x63e</code><br><code>0x02041000</code></td>
+        <td><strong><code>262,144</code> + <code>65,536</code> (<code>H0</code>) = <code>0</code> err</strong></td>
+        <td><strong>Discovered <code>.H0</code>/<code>.H1</code> dual-scale:</strong> applies <code>(B0,B1)</code> or <code>(B2,B3)</code> independently to <code>(lo_nib, hi_nib)</code> in 1 insn! <code>sf=0xFF→0x7FFF</code>; <code>sf=0,m=1→0x0040</code> (no FTZ); scaled <code>F16</code> traps <code>715</code>.</td>
+      </tr>
+      <tr>
+        <td><code>F2FP[.RELU].F16.E0M3.UNPACK_B Rd, Rb[.B0..B3]</code></td>
+        <td class="num"><code>0x23e</code><br><code>0x020400ff</code></td>
+        <td><strong><code>512</code> pairs = <code>0</code> err</strong></td>
+        <td>Unscaled FP16 <code>[-7..+7]</code> + <code>.B0..B3</code>; unscaled <code>BF16</code> traps <code>715</code>.</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>F2FP.SATFINITE[.RELU].E0M3.F32.PACK_AB_MERGE_C Rd, Ra, Rb, Rc</code></strong></td>
+        <td class="num"><code>0x23e</code><br><code>0x04206000</code></td>
+        <td><strong><code>302</code> ULP/Inf/NaN = <code>0</code> err</strong></td>
+        <td>Exact <strong>IEEE RNE</strong>; <code>Rd = (Rc&lt;&lt;8) | (e0m3(Ra)&lt;&lt;4) | e0m3(Rb)</code> — 4 insns pack 8 FP32s with <strong>0 <code>PRMT</code>/<code>SHL</code>/<code>LOP3</code></strong>! <code>.RS</code> live on B300, traps <code>715</code> on SM120.</td>
+      </tr>
+      <tr>
+        <td><code>F2FP.SATFINITE[.RELU].E0M3.{BF16,F16}.UNPACK_B_MERGE_C Rd, Rb, Rc</code></td>
+        <td class="num"><code>0x23e</code><br><code>0x042{8,0}2200</code></td>
+        <td><strong><code>262,144</code> (ALL 16b!) = <code>0</code> err</strong></td>
+        <td>Packs <code>BF16x2</code> or <code>FP16x2 → E0M3x2</code> + shift-merge <code>Rc&lt;&lt;8</code> in 1 insn!</td>
+      </tr>
+    </tbody>
+  </table></div>
+
+  <h3>4.1 Standalone <code>cubit</code> SM120 W4A16 <code>E0M3</code> Dequant &amp; GEMV PoC (<code>4.04×</code> Dequant Speedup)</h3>
+  <p>
+    Because <code>0x63e</code> unpacks two <code>E0M3</code> weights straight into scaled <code>BF16x2</code> in <strong>one instruction</strong> directly from the native contiguous <code>OMMA.SF</code> byte layout (no Marlin nibble-interleave swizzle, zero scale-prep ALU, zero 5-cycle <code>INT→FP</code> crossing), we assembled head-to-head standalone SM120 SASS kernels in <a href="https://github.com/kacper-daftcode/cubit"><code>cubit</code></a> comparing hardware <code>0x63e</code> (<code>32</code> dequant + <code>0</code> scale-prep = <code>124</code> total GEMV insns, <strong><code>.regcount 32</code></strong>) against an optimal 5-instruction bit-exact software <code>E0M3</code> dequant (<code>152</code> dequant + <code>12</code> scale-prep = <code>164</code> ops = <code>5.125×</code> more, <code>261</code> total GEMV insns, <strong><code>.regcount 40</code></strong> = <code>+8</code> regs/thread):
+  </p>
+
+<pre><span class="cm">// cubit SM120 SASS inner block: 8 native contiguous E0M3 weights -> 4× BF16x2 + HFMA2 (0 scale prep!)</span>
+[B01----:R-:W-:Y:S01] <span class="kw">F2FP.BF16.E0M3.UNPACK_B</span> R16, R8,    <span class="hi">R24.B0</span> ;   <span class="cm">// 0x63e (hi[9]=0): 2× BF16 * UE8M0</span>
+[B------:R-:W-:Y:S01] <span class="kw">F2FP.BF16.E0M3.UNPACK_B</span> R17, R8.B1, <span class="hi">R24.B0</span> ;   <span class="cm">// vs 5 insns/pair + PRMT/SHF/HMUL2</span>
+[B------:R-:W-:Y:S01] <span class="kw">F2FP.BF16.E0M3.UNPACK_B</span> R18, R8.B2, <span class="hi">R24.B0</span> ;   <span class="cm">//   scale prep + Marlin swizzle in SW!</span>
+[B------:R-:W-:Y:S01] <span class="kw">F2FP.BF16.E0M3.UNPACK_B</span> R19, R8.B3, <span class="hi">R24.B0</span> ;   <span class="cm">// (.regcount 32 vs 40 = -8 regs!)</span>
+[B--2---:R-:W-:Y:S01] <span class="hi">HFMA2.BF16_V2</span>           R20, R16, R12, R20 ;   <span class="cm">// direct BF16x2 FMA accumulation</span></pre>
+
+  <ul>
+    <li><strong>Pure Dequant ALU Throughput:</strong> <strong><code>65.82 Tweights/s</code></strong> (<code>12.27 ms</code>, 24 regs) vs <code>16.30 Tweights/s</code> (<code>49.55 ms</code>, 32 regs) → <strong><code>4.04×</code> SPEEDUP!</strong></li>
+    <li><strong>Fused Dequant + <code>HFMA2.BF16_V2</code>:</strong> <strong><code>34.62 Tweights/s</code></strong> (<code>23.33 ms</code>) vs <code>13.09 Tweights/s</code> (<code>61.67 ms</code>) → <strong><code>2.64×</code> SPEEDUP!</strong></li>
+    <li><strong>End-to-End W4A16 GEMV (<code>0 / 63,488</code> bad bits across <code>M=2048..32768</code>):</strong> <code>M=4096×4096</code> (L2-resident) runs in <strong><code>6.59 µs</code></strong> (<code>1,435 GB/s</code>) vs <code>7.58 µs</code> (<code>1,248 GB/s</code>) = <strong><code>1.15×</code></strong>; <code>M=32768×8192</code> (<code>151.1 MB</code> cold GDDR7) saturates the bus at <strong><code>79.15 µs</code> (<code>1,909.5 GB/s = 1.91 TB/s</code>)</strong> with zero bad bits. One single packed <code>E0M3</code> weight tensor now serves both <strong><code>2.19/4.34 PFLOPS</code> W4A4 prefill</strong> AND <strong><code>1.91 TB/s</code> 1-instruction W4A16 decode</strong>!</li>
+  </ul>
+
+  <h2 id="s05"><span class="idx">05</span> Delta 4 — Full <code>Qwen3.5-0.8B</code> <code>NVINT4 + H_16</code>, SM120 Tiles &amp; B300 <code>K=96</code></h2>
+  <p>
+    Evaluating all <strong><code>186/186</code> linear layers</strong> of <code>Qwen3.5-0.8B</code> (8,176 next-token predictions across PythonCode, TechDocs, LegalProse, and SystemsCode) proves how block-16 Randomized Walsh-Hadamard rotation (<code>H_16</code>: strictly orthogonal, offline-fused into <code>W</code>, 4-cycle warp butterfly on <code>X</code>) flips the W4A4 Pareto frontier completely in favor of <code>E0M3</code>:
+  </p>
+
+  <figure>
+    <img src="../../assets/figs/fig_mxe3m4_e0m3_qwen35.png" width="3210" height="1305" loading="lazy" decoding="async" alt="Full Qwen3.5-0.8B Evaluation for MX-E3M4 and NVINT4 + H16">
+    <figcaption><strong>Figure 1 — Full-Model <code>Qwen3.5-0.8B</code> (All 186 Linear Layers, 8,176 Tokens):</strong> (A) 8-bit <code>MX-E3M4</code> cuts ΔPPL by <code>3.74×</code> and KL by <code>3.65×</code> at <code>100.0%</code> B300 PFLOPS parity. (B) 4-bit <code>H_16</code> rotation degrades log-spaced <code>NVFP4</code> (<code>4.0115 → 4.2811</code>) while unlocking <code>NVINT4 + H_16</code> to win on <code>186/186</code> W &amp; A layers (<code>PPL = 3.8471</code>, <code>-24.9%</code> KL vs <code>NVFP4 + H_16</code>).</figcaption>
+  </figure>
+
+  <div class="table-wrap"><table>
+    <thead>
+      <tr>
+        <th><code>Qwen3.5-0.8B</code> Format (All 186 Linear Layers, 8,176 Tok)</th>
+        <th class="num">PPL</th>
+        <th class="num">ΔPPL (<code>%</code>)</th>
+        <th class="num">Mean KL</th>
+        <th class="num">Top-1</th>
+        <th class="num">Top-5</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>BF16</code> (Reference)</td>
+        <td class="num"><code>2.7060</code></td>
+        <td class="num"><code>0.0000</code></td>
+        <td class="num"><code>0.000000</code></td>
+        <td class="num"><code>100.00%</code></td>
+        <td class="num"><code>100.00%</code></td>
+      </tr>
+      <tr>
+        <td><code>MXFP8</code> (<code>E4M3 × E4M3</code>, b32 <code>UE8M0</code>)</td>
+        <td class="num"><code>2.7692</code></td>
+        <td class="num"><code>+0.0632</code> (<code>+2.34%</code>)</td>
+        <td class="num"><code>0.028567</code></td>
+        <td class="num"><code>95.78%</code></td>
+        <td class="num"><code>99.89%</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>MX-E3M4</code></strong> (<code>E3M4 × E3M4</code>, b32 <code>UE8M0</code>, clamp <code>±30</code>)</td>
+        <td class="num"><strong><code>2.7229</code></strong></td>
+        <td class="num"><strong><code>+0.0169</code> (<code>3.74×↓</code>)</strong></td>
+        <td class="num"><strong><code>0.007837</code> (<code>3.65×↓</code>)</strong></td>
+        <td class="num"><strong><code>97.50%</code></strong></td>
+        <td class="num"><strong><code>99.98%</code></strong></td>
+      </tr>
+      <tr>
+        <td><code>NVFP4</code> (<code>E2M1 × E2M1</code>, unrotated)</td>
+        <td class="num"><code>4.0115</code></td>
+        <td class="num"><code>+1.3055</code> (<code>+48.24%</code>)</td>
+        <td class="num"><code>0.382855</code></td>
+        <td class="num"><code>81.73%</code></td>
+        <td class="num"><code>96.43%</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><code>Adaptive-W4A4</code> (unrot, <code>kurt &lt; 2.5 → E0M3</code>, <code>W:158, A:4</code>)</td>
+        <td class="num"><code>3.9772</code></td>
+        <td class="num"><code>+1.2712</code> (<code>+46.98%</code>)</td>
+        <td class="num"><code>0.373530</code></td>
+        <td class="num"><code>82.06%</code></td>
+        <td class="num">—</td>
+      </tr>
+      <tr>
+        <td><code>NVFP4 + H_16</code> (<code>E2M1 × E2M1</code> — <em>degraded by RHT!</em>)</td>
+        <td class="num"><code>4.2811</code></td>
+        <td class="num"><code>+1.5751</code> (<code>+58.21%</code>)</td>
+        <td class="num"><code>0.439396</code></td>
+        <td class="num"><code>79.79%</code></td>
+        <td class="num"><code>95.33%</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>NVINT4 + H_16</code></strong> (<code>E0M3 × E0M3</code>, <code>186/186</code> W &amp; A wins!)</td>
+        <td class="num"><strong><code>3.8471</code></strong></td>
+        <td class="num"><strong><code>+1.1411</code> (<code>+42.17%</code>)</strong></td>
+        <td class="num"><strong><code>0.330059</code> (<code>-24.9%</code>)</strong></td>
+        <td class="num"><strong><code>83.44%</code></strong></td>
+        <td class="num"><strong><code>97.04%</code></strong></td>
+      </tr>
+    </tbody>
+  </table></div>
+
+  <ul>
+    <li><strong><code>186/186</code> Layer Sweep with <code>H_16</code>:</strong> Gaussianizing blocks via <code>H_16</code> makes uniform <code>E0M3</code> beat log-spaced <code>E2M1</code> on <strong><code>186/186</code> weight layers (<code>+0.90 dB</code>)</strong> AND <strong><code>186/186</code> activation layers (<code>+1.66 dB</code>)</strong> — cutting KL by <strong><code>-24.9%</code></strong> vs <code>NVFP4 + H_16</code> and <strong><code>-13.8%</code></strong> vs unrotated <code>NVFP4</code>, while boosting Top-1 to <strong><code>83.44%</code></strong> (<code>+3.65 pp</code> vs <code>NVFP4 + H_16</code>).</li>
+    <li><strong>Live SM120 <code>16×8×256</code> <code>OMMA.SF</code> Hardware Tiles:</strong> Running 64 real <code>Qwen3.5-0.8B</code> tiles (<code>262,144</code> weights, <code>8,192</code> FP32 outputs/format across 6 regimes = <code>245,760</code> outputs) directly through SM120 <code>OMMA.SF</code> silicon verified <strong><code>0 / 8,192</code> bad bits (<code>0.00e+00</code> vs FP64 quantized ref)</strong>, delivering <strong><code>+1.16 dB</code> (<code>-23.5%</code> MSE)</strong> absmax and <strong><code>+1.03 dB</code> (<code>-21.1%</code> MSE)</strong> MSE-optimal over <code>NVFP4</code> on RHT-16 heavy-tail activations.</li>
+    <li><strong>Bonus — B300 <code>UTCOMMA</code> <code>k_size=1</code> (<code>K=96</code>):</strong> Setting bit 31 (<code>k_size = 1</code>) in B300's <code>mxf4.b32</code> <code>idesc</code> widens atom-<code>K</code> from <code>64 → 96</code>, hitting <strong><code>9,029.7 TFLOPS</code> (<code>+1.44%</code>)</strong> while cutting <code>UTCOMMA</code> instruction issues by <strong><code>-33%</code></strong>!</li>
+  </ul>
+
+  <h3>5.1 Live B300 End-to-End Pretraining Convergence (53M Transformer, 800 Steps = <code>13.11M</code> Real Tokens)</h3>
+  <p>
+    Does B300's hidden <code>.RS</code> hardware stochastic rounding + <code>E0M3</code> + <code>H_16</code> actually beat official NVIDIA <code>NVFP4 + SR</code> in real LLM training? Training a 53.0M-parameter Transformer LM (32 linear layers, exact fprop/dgrad/wgrad K-axis quantization) for 800 steps over <code>13.11M</code> real FineWeb-Edu + Python-Edu tokens on live HGX B300 (<code>0</code> NaNs across every arm) settled it decisively:
+  </p>
+
+  <div class="table-wrap"><table>
+    <thead>
+      <tr>
+        <th>B300 Training Recipe (53M LM, 800 Steps, <code>13.11M</code> Tokens)</th>
+        <th class="num">Val Loss</th>
+        <th class="num">ΔVal vs BF16</th>
+        <th class="num">Val PPL</th>
+        <th class="num">ΔPPL (<code>%</code>)</th>
+        <th class="num">NaN</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>BF16</code> Baseline</td>
+        <td class="num"><code>4.3897</code></td>
+        <td class="num"><code>0.0000</code></td>
+        <td class="num"><code>80.62</code></td>
+        <td class="num"><code>0.00%</code></td>
+        <td class="num"><code>0</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>NVINT4 (E0M3) + H_16 + HW .RS</code></strong> (4-bit!)</td>
+        <td class="num"><strong><code>4.4059</code></strong></td>
+        <td class="num"><strong><code>+0.0162</code></strong></td>
+        <td class="num"><strong><code>81.93</code></strong></td>
+        <td class="num"><strong><code>+1.63%</code> (5.0×↓ gap!)</strong></td>
+        <td class="num"><code>0</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>MX-E3M4</code></strong> (<code>E3M4 ±30</code> fwd / <code>E5M2</code> SR bwd, 8-bit)</td>
+        <td class="num"><strong><code>4.4234</code></strong></td>
+        <td class="num"><code>+0.0337</code></td>
+        <td class="num"><strong><code>83.38</code></strong></td>
+        <td class="num"><strong><code>+3.42%</code> (-16.5% gap)</strong></td>
+        <td class="num"><code>0</code></td>
+      </tr>
+      <tr>
+        <td><code>MXFP8</code> (official <code>E4M3</code> fwd / <code>E5M2</code> SR bwd, 8-bit)</td>
+        <td class="num"><code>4.4299</code></td>
+        <td class="num"><code>+0.0402</code></td>
+        <td class="num"><code>83.92</code></td>
+        <td class="num"><code>+4.10%</code></td>
+        <td class="num"><code>0</code></td>
+      </tr>
+      <tr>
+        <td><em>Ablation:</em> <code>NVINT4 + H_16</code> (RTN, <strong>NO <code>.RS</code></strong>)</td>
+        <td class="num"><code>4.4531</code></td>
+        <td class="num"><code>+0.0634</code></td>
+        <td class="num"><code>85.89</code></td>
+        <td class="num"><code>+6.55%</code> (4.0× worse!)</td>
+        <td class="num"><code>0</code></td>
+      </tr>
+      <tr>
+        <td><em>Ablation:</em> <code>NVFP4 + H_16 + SR</code></td>
+        <td class="num"><code>4.4601</code></td>
+        <td class="num"><code>+0.0704</code></td>
+        <td class="num"><code>86.50</code></td>
+        <td class="num"><code>+7.30%</code></td>
+        <td class="num"><code>0</code></td>
+      </tr>
+      <tr>
+        <td><code>NVFP4 + SR</code> (official NVIDIA 4-bit recipe)</td>
+        <td class="num"><code>4.4683</code></td>
+        <td class="num"><code>+0.0786</code></td>
+        <td class="num"><code>87.21</code></td>
+        <td class="num"><code>+8.18%</code></td>
+        <td class="num"><code>0</code></td>
+      </tr>
+    </tbody>
+  </table></div>
+  <p>
+    <strong><code>NVINT4 (E0M3) + H_16 + HW .RS</code></strong> cuts the 4-bit PPL gap vs BF16 by <strong><code>5.0×</code></strong> over official <code>NVFP4 + SR</code> (and beats even 8-bit <code>MXFP8</code> on this 53M run!), slashing <code>qkv</code> gradient zero-collapse <code>7.3×</code> (<code>56.0% → 7.7%</code>). Ablating B300's undocumented <code>.RS</code> instruction quadruples the PPL gap (<code>+1.63% → +6.55%</code>). In 8-bit, <code>MX-E3M4</code> beats <code>MXFP8</code> while keeping <code>E5M2</code> on unrotated gradients avoids <code>E3M4</code>'s 3-bit exponent subnormal floor (<code>0.6%</code> vs <code>23.6%</code> zero-collapse on <code>qkv</code>).
+  </p>
+
+  <div class="callout">
+    <div class="callout-title">ISA &amp; Toolchain Landed (<code>blackwell-isa</code> + <code>cubit</code>)</div>
+    <p>
+      All <strong>44 new <code>E0M3</code> rows</strong> (24 legal <code>4X</code> <code>OMMA.SF</code> dense/sparse InsKeys + 20 <code>F2FP</code> unpack/pack/<code>.RS</code> <code>mod_groups</code>, <code>44/44</code> exact against <code>nvdisasm 13.1</code> on <code>SM120a</code> &amp; <code>SM103a</code>) and all <strong>22 corrected <code>QMMA.SF</code> <code>E3M4</code> rows</strong> (<code>0x7F/0xFF=NaN</code>, fixed <code>hi[18]</code>/<code>hi[20]</code>, clean guard) are landed in <a href="https://github.com/kacper-daftcode/blackwell-isa"><code>blackwell-isa</code></a> (<code>d4af2ea</code>) and <a href="https://github.com/kacper-daftcode/cubit"><code>cubit</code></a> (<code>3608df94</code>, <strong><code>4,011/4,011</code></strong> release tests passing, <code>424/424</code> <code>roundtrip-strict</code> on live <code>E0M3</code> cubins).
+    </p>
+  </div>
+<!--/email_off-->
+  </div>
+
+  <nav class="post-nav" aria-label="More notes">
+    <a class="prev" href="../index.html" data-key="["><i>←</i><span>all notes</span></a>
+<a class="next" href="b300-sm103a-execution-map.html" data-key="]"><i>→</i><span>#007 b300 sm_103a execution map</span></a>
+  </nav>
+</article>
+<p class="cmd end" aria-hidden="true"><span class="ps">$</span> <span class="cursor">█</span></p>
+</main>
+
+<footer class="tty foot">
+  <p class="keys" aria-hidden="true"><kbd>[</kbd> <kbd>]</kbd> prev/next note · <kbd>u</kbd> all notes · <kbd>t</kbd> contents · <kbd>p</kbd> phosphor · <kbd>?</kbd> keys</p>
+  <div class="colophon"><span>blackwellsmatter.com · #008 · 2026-12-07</span><nav aria-label="Footer"><a href="../index.html">notes</a> <a href="../../card.html?card=6">x-card</a> <a href="https://github.com/kacper-daftcode/blackwell-isa">blackwell-isa</a> <a href="https://github.com/kacper-daftcode/cubit">cubit</a></nav></div>
+</footer>
+<div class="help" hidden role="dialog" aria-label="Keyboard shortcuts"></div>
+<a class="up" href="../index.html#notes" data-key="u" hidden>all notes</a>
+<nav class="vsw" aria-label="Design versions"><span>design</span><a href="../../v1/posts/b300-mxe3m4-and-e0m3-fullstack.html">v1</a><a href="../../v2/posts/b300-mxe3m4-and-e0m3-fullstack.html">v2</a><a href="../../v3/posts/b300-mxe3m4-and-e0m3-fullstack.html" aria-current="page">v3</a><a href="../../posts/b300-mxe3m4-and-e0m3-fullstack.html" title="the current live design">live</a></nav><style>.vsw{position:fixed;right:14px;bottom:14px;z-index:2147483000;display:flex;align-items:center;gap:2px;padding:4px;border-radius:999px;background:#111;border:1px solid #3a3a3a;font:500 11px/1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.04em;box-shadow:0 6px 24px rgba(0,0,0,.35)}.vsw span{color:#8a8a8a;padding:0 6px 0 9px}.vsw a{color:#d0d0d0;text-decoration:none;padding:6px 9px;border-radius:999px}.vsw a:hover{color:#fff;background:#262626}.vsw a[aria-current]{background:#f2f2f2;color:#111}@media print{.vsw{display:none}}</style>
+<script src="../assets/tty.js" defer></script>
+</body>
+</html>

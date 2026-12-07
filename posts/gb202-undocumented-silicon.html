@@ -72,7 +72,7 @@ Exp 3   │  E3M2  │       │ <span class="kw">E3M4 (code 2)</span> │  2x E
     <p>
       An exhaustive 256-byte hardware oracle on SM120 (<code>RTX PRO 6000</code>, <code>QMMA.SF</code> <code>0x47a</code>) and B300 (<code>sm_103a</code>, <code>UTCQMMA</code>) corrected two errors in the initial version of this section:
     </p>
-    <ul style="margin: 10px 0 0; padding-left: 18px; font-size: 13.8px;">
+    <ul>
       <li><strong><code>0x7F</code> and <code>0xFF</code> are hardware <code>NaN</code> (not <code>±31.0 / no NaN</code>):</strong> The original probe tested <code>0x01..0x7E</code> and extrapolated <code>0x7F = 31.0</code>. Exhaustive 256/256 sweeps on both SM120 and B300 prove <code>0x7F</code> and <code>0xFF</code> evaluate to canonical <code>NaN</code> (<code>0x7fffffff</code>), matching OCP E4M3's all-ones-is-NaN convention (no <code>Inf</code>). The maximum finite <code>E3M4</code> value is <strong><code>0x7E = +30.0</code></strong> (<code>0xFE = −30.0</code>) — quantizers MUST hard-clamp to <code>[−30.0, +30.0]</code>.</li>
       <li><strong>SM120 <code>QMMA.SF</code> (<code>0x47a</code>) operand A ↔ B bit swap:</strong> Asymmetric sweeps prove <strong>operand A</strong> uses <code>hi[18]</code> (<code>0x040000</code>, bit triple <code>{hi[19], hi[18], hi[14]}</code>) and <strong>operand B</strong> uses <code>hi[20]</code> (<code>0x100000</code>, bit triple <code>{hi[21], hi[20], hi[15]}</code>) — the reverse of what this note and the initial 20 asymmetric <code>E3M4</code> rows in <code>sm120.json</code> originally listed. See <a href="b300-mxe3m4-and-e0m3-fullstack.html">Note #008</a> for the full B300 <code>MX-E3M4</code> follow-up and corrected bit table.</li>
     </ul>
