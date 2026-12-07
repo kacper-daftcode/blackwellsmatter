@@ -45,13 +45,13 @@
     When CUDA 13.1 added <code>compute_120f</code> for block-scaled MMA (<code>QMMA.SF</code>, opcode <code>0x47a</code>), the PTX ISA documented five 3-bit element type codes: <code>0=E4M3</code>, <code>1=E5M2</code>, <code>3=E3M2</code>, <code>4=E2M3</code>, and <code>5=E2M1</code>. Notice the hole right in the middle: <strong>type code <code>2</code> was skipped</strong> in PTX ISA 9.2, the OCP MX spec, and <code>nvdisasm 13.1</code>.
   </p>
   <p>
-    Patching type code <code>2</code> (<code>hi64 |= 0x100000</code> for operand A, <code>0x040000</code> for operand B) directly onto an RTX 5090 proved it is not reserved — it is a fully functional, undocumented 8-bit floating-point format: <strong><code>E3M4</code></strong> (<code>[S:1][EEE:3][MMMM:4]</code>, exponent bias <code>3</code>, max normal <code>31.0</code>, <strong>no inf/NaN</strong>, <strong>2× the mantissa precision of E4M3</strong> at the exact same 8-bit bandwidth).
+    Patching type code <code>2</code> (<code>hi64 |= 0x040000</code> for operand A, <code>0x100000</code> for operand B — <em>corrected 2026-12-07; see Errata below</em>) directly onto an RTX 5090 proved it is not reserved — it is a fully functional, undocumented 8-bit floating-point format: <strong><code>E3M4</code></strong> (<code>[S:1][EEE:3][MMMM:4]</code>, exponent bias <code>3</code>, max finite <code>0x7E = +30.0</code> / <code>0xFE = −30.0</code>, <strong><code>0x7F</code> &amp; <code>0xFF</code> = hardware <code>NaN</code></strong>, <strong>2× the mantissa precision of E4M3</strong> at the exact same 8-bit bandwidth).
   </p>
 
-<pre class="ascii-diagram">QMMA.SF 3-bit type codes (0x47a, RTX 5090 silicon sweep):
+<pre class="ascii-diagram">QMMA.SF 3-bit type codes (0x47a, RTX 5090 &amp; RTX PRO 6000 silicon sweep):
   0 = E4M3 (8b, max 448)    3 = E3M2 (6b, max 28)    6 = <span class="rd">ILLEGAL (715)</span>
   1 = E5M2 (8b, max 57344)  4 = E2M3 (6b, max 7.5)   7 = <span class="rd">ILLEGAL (715)</span>
-  <span class="kw">2 = E3M4 (8b, max 31.0, ULP@1.0 = 0.0625, 4 mantissa bits — UNDOCUMENTED!)</span>
+  <span class="kw">2 = E3M4 (8b, max 30.0 @ 0x7E, 0x7F/0xFF = NaN, ULP@1.0 = 0.0625, 4m — UNDOCUMENTED!)</span>
 
                    Precision (mantissa bits)
                    2       3       4
@@ -64,8 +64,19 @@ Exp 3   │  E3M2  │       │ <span class="kw">E3M4 (code 2)</span> │  2x E
         └────────────────────────────────┘</pre>
 
   <p>
-    Every single bit-pattern test matched 9/9 exactly on RTX 5090 (<code>0x01 → 0.015625</code> up to <code>0x7E → 30.0</code>, with sign bit verified via <code>0x80=0</code>, <code>0xBC=|0x3C|</code>, <code>0xFE=|0x7E|</code>), and all <strong>36/36 dense (<code>QMMA.SF.16832</code>) + 36/36 sparse (<code>QMMA.SF.SP.16864</code>)</strong> cross-format combinations with <code>E4M3</code>/<code>E5M2</code>/<code>E3M2</code>/<code>E2M3</code>/<code>E2M1</code> executed cleanly. All 22 <code>E3M4</code> InsKeys are now catalogued in <a href="https://github.com/kacper-daftcode/blackwell-isa"><code>blackwell-isa</code></a>.
+    Every single bit-pattern test matched 9/9 on RTX 5090 (<code>0x01 → 0.015625</code> up to <code>0x7E → 30.0</code>, with sign bit verified via <code>0x80=0</code>, <code>0xBC=|0x3C|</code>, <code>0xFE=|0x7E|</code>) and subsequently <strong>256/256</strong> bytes on RTX PRO 6000 &amp; B300, and all <strong>36/36 dense (<code>QMMA.SF.16832</code>) + 36/36 sparse (<code>QMMA.SF.SP.16864</code>)</strong> cross-format combinations with <code>E4M3</code>/<code>E5M2</code>/<code>E3M2</code>/<code>E2M3</code>/<code>E2M1</code> executed cleanly. All 22 <code>E3M4</code> InsKeys are catalogued in <a href="https://github.com/kacper-daftcode/blackwell-isa"><code>blackwell-isa</code></a>.
   </p>
+
+  <div class="callout amber">
+    <div class="callout-title">Errata (2026-12-07) — Exhaustive 256/256 Silicon Sweep on SM120 &amp; B300</div>
+    <p>
+      An exhaustive 256-byte hardware oracle on SM120 (<code>RTX PRO 6000</code>, <code>QMMA.SF</code> <code>0x47a</code>) and B300 (<code>sm_103a</code>, <code>UTCQMMA</code>) corrected two errors in the initial version of this section:
+    </p>
+    <ul style="margin: 10px 0 0; padding-left: 18px; font-size: 13.8px;">
+      <li><strong><code>0x7F</code> and <code>0xFF</code> are hardware <code>NaN</code> (not <code>±31.0 / no NaN</code>):</strong> The original probe tested <code>0x01..0x7E</code> and extrapolated <code>0x7F = 31.0</code>. Exhaustive 256/256 sweeps on both SM120 and B300 prove <code>0x7F</code> and <code>0xFF</code> evaluate to canonical <code>NaN</code> (<code>0x7fffffff</code>), matching OCP E4M3's all-ones-is-NaN convention (no <code>Inf</code>). The maximum finite <code>E3M4</code> value is <strong><code>0x7E = +30.0</code></strong> (<code>0xFE = −30.0</code>) — quantizers MUST hard-clamp to <code>[−30.0, +30.0]</code>.</li>
+      <li><strong>SM120 <code>QMMA.SF</code> (<code>0x47a</code>) operand A ↔ B bit swap:</strong> Asymmetric sweeps prove <strong>operand A</strong> uses <code>hi[18]</code> (<code>0x040000</code>, bit triple <code>{hi[19], hi[18], hi[14]}</code>) and <strong>operand B</strong> uses <code>hi[20]</code> (<code>0x100000</code>, bit triple <code>{hi[21], hi[20], hi[15]}</code>) — the reverse of what this note and the initial 20 asymmetric <code>E3M4</code> rows in <code>sm120.json</code> originally listed. See <a href="b300-mxe3m4-and-e0m3-fullstack.html">Note #008</a> for the full B300 <code>MX-E3M4</code> follow-up and corrected bit table.</li>
+    </ul>
+  </div>
 
   <h2><span class="idx">02</span> <code>OMMA.SF</code> 256-Byte Sweep, <code>MXINT8</code> (<code>0x47e</code>) &amp; Sparse K=128 FP4</h2>
   <p>

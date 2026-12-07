@@ -70,10 +70,13 @@
 <div class="toolbar">
   <div class="tabs">
     <a class="tab-btn" href="index.html">← Home</a>
-    <button class="tab-btn active" onclick="setCard(0, this)">#001 · 25.36 GH/s 5090</button>
-    <button class="tab-btn" onclick="setCard(1, this)">#002 · 112.5 GB/s rtx-p2p</button>
-    <button class="tab-btn" onclick="setCard(2, this)">#003 · cubit + blackwell-isa</button>
-    <button class="tab-btn" onclick="setCard(3, this)">#004 · SM120 MoE SASS</button>
+    <button class="tab-btn active" data-card="0" onclick="setCard(0, this)">#001 · 25.36 GH/s 5090</button>
+    <button class="tab-btn" data-card="1" onclick="setCard(1, this)">#002 · 112.5 GB/s rtx-p2p</button>
+    <button class="tab-btn" data-card="2" onclick="setCard(2, this)">#003 · cubit + blackwell-isa</button>
+    <button class="tab-btn" data-card="3" onclick="setCard(3, this)">#004 · SM120 MoE SASS</button>
+    <button class="tab-btn" data-card="4" onclick="setCard(4, this)">#006 · Zero-Plane 12+4</button>
+    <button class="tab-btn" data-card="5" onclick="setCard(5, this)">#007 · B300 Execution Map</button>
+    <button class="tab-btn" data-card="6" onclick="setCard(6, this)">#008 · MX-E3M4 &amp; E0M3</button>
   </div>
   <div style="color: var(--dim);">Tip: append <code>?clean=1</code> for chrome-free 16:9 X screenshot</div>
 </div>
@@ -194,11 +197,47 @@ const CARDS = [
       ["-56%", "KV L2 EVICTION", "UR6:UR7=0x12f00000 · -8% decode", false],
     ],
     foot: "8× RTX PRO 6000 · HGX B300 sm_103a · 573+633 silicon stall cells · mean|dlp|=0.0000 · 2026-12-05"
+  },
+  {
+    credit: "note #006 · l2-rop hardware dcc · COMP_GENERIC=1 · sm120 / b300",
+    title: "Zero-Plane 12+4: Bit-Exact BF16 Past GDDR7 & HBM3e Walls",
+    sub: "Reverse-engineered 4-tier Blackwell L2-ROP compressor · zero Huffman decode · 0 B extra VRAM · 0 bit diffs",
+    cols: [
+      ["2,580", "GB/S SM120 BF16", "+33% past 1.94 TB/s GDDR7 peak", true],
+      ["28 / 28", "WINS VS CUBLAS BF16", "1.073×–1.670× cold-L2 · 0 diffs", false],
+      ["7,944", "GB/S B300 TMA LOAD", "+21.2% raw · >7.67 TB/s spec", false],
+      ["2,545", "GB/S FP32 ADAMW v", "1.311× · KV 1.11×W / 1.23×R", false],
+    ],
+    foot: "RTX PRO 6000 SM120 · HGX B300 sm_103a · memcheck 0 err · honest UTCHMMA boundary · 2026-12-07"
+  },
+  {
+    credit: "note #007 · b300 sm_103a microarchitecture · 36-kernel sass audit",
+    title: "The Hidden B300 (sm_103a) Execution Map",
+    sub: "LDTM.16x256b 2.25× DeepGEMM cliff · FFMA2×IMAD 0% overlap · burying MUFU.EX2.BF16x2 · 148-SM causal FA4",
+    cols: [
+      ["2.25×", "LDTM.16x256b CLIFF", "435.6 vs 181.8–193.6 B/cy/SM", true],
+      ["0%", "FFMA2 × IMAD OVERLAP", "121 FlashMLA hits · 1.85× EX2", false],
+      ["-9.86%", "EX2.BF16x2 IN FA4", "0/15 wins · 10,870× worse err", false],
+      ["4.04×", "CREDUX · 1.78× FP8", "1.1235× FA4 A→D · 15/15 AB/BA", false],
+    ],
+    foot: "HGX B300 SXM6 AC · 148 SM · CUDA 13.3 · 36 cubins audited · 0 memcheck err · 2026-12-07"
+  },
+  {
+    credit: "note #008 · b300 mx-e3m4 & full-stack e0m3 (nvint4) · sm_103a / sm120",
+    title: "Free FP9 on B300 & Completing Blackwell's E0M3 Stack",
+    sub: "MX-E3M4 1-line idesc @ 4.48 PF · B300 .RS stochastic rounding · 12.03 PF 2:4 sparse · 0x63e dual-scale W4A16",
+    cols: [
+      ["+6.02 dB", "B300 MX-E3M4 FP9", "4.00×↓ MSE · 3.74×↓ ΔPPL · 0 NaN", true],
+      ["12.03 PF", "2:4 SPARSE E0M3", "B300 UTCOMMA · 4.344 PF PRO 6000", false],
+      ["HW .RS", "B300 STOCH. ROUND", "0x23e live B300 · trap 715 SM120", false],
+      ["4.04×", "0x63e W4A16 UNPACK", "65.8 Tw/s · .H0/.H1 · 0/919k+ err", false],
+    ],
+    foot: "HGX B300 · RTX PRO 6000 · Qwen3.5-0.8B 186L · NVINT4+H16 -24.9% KL · K=96 9.03 PF · 2026-12-07"
   }
 ];
 
 function setCard(idx, btn) {
-  const c = CARDS[idx];
+  const c = CARDS[idx] || CARDS[0];
   document.getElementById("c-credit").textContent = c.credit;
   document.getElementById("c-title").textContent = c.title;
   document.getElementById("c-sub").textContent = c.sub;
@@ -207,7 +246,8 @@ function setCard(idx, btn) {
     `<div><div class="t-val${em ? ' em' : ''}">${v}</div><div class="t-lbl">${l}</div><div class="t-sub">${s}</div></div>`
   ).join("");
   document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
-  if (btn) btn.classList.add("active");
+  const targetBtn = btn || document.querySelector(`.tab-btn[data-card="${idx}"]`);
+  if (targetBtn) targetBtn.classList.add("active");
 }
 
 const params = new URLSearchParams(location.search);
