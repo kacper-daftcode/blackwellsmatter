@@ -2,6 +2,7 @@
    Every page reads fine without this file.
 
    - note pages: a contents rail built from the section headings
+   - a diagram or listing that is a little too wide is set slightly smaller
    - home: the register diagram answers when you point at it, and the title
      block reads the latest note and the note count off the list below it */
 (() => {
@@ -67,6 +68,35 @@
     addEventListener('scroll', queue, { passive: true });
     addEventListener('resize', queue);
     mark();
+  }
+
+  /* ── diagrams and listings that are only a little too wide ──────────── */
+  // Set the block slightly smaller so that nothing is cut off. If that would
+  // take the type under 10px (a phone), leave it alone: it scrolls sideways.
+  const blocks = $$('.article pre, .ascii-strip');
+  const fit = () => blocks.forEach(pre => {
+    const set = px => px ? pre.style.setProperty('--fit', px.toFixed(2) + 'px') : pre.style.removeProperty('--fit');
+    set(0);
+    if (pre.scrollWidth <= pre.clientWidth) return;
+    const cs = getComputedStyle(pre);
+    const pad = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
+    let size = parseFloat(cs.fontSize) * (pre.clientWidth - pad) / (pre.scrollWidth - pad);
+    if (size < 10) return;
+    set(size);
+    while (pre.scrollWidth > pre.clientWidth && size > 10) set(size -= .05);
+    if (pre.scrollWidth > pre.clientWidth) set(0);
+  });
+  if (blocks.length) {
+    // the widths are only final once the web fonts are in
+    let pending = 0;
+    const refit = () => { cancelAnimationFrame(pending); pending = requestAnimationFrame(fit); };
+    fit();
+    addEventListener('load', refit);
+    addEventListener('resize', refit);
+    if (document.fonts) {
+      document.fonts.ready.then(refit);
+      document.fonts.addEventListener('loadingdone', refit);
+    }
   }
 
   /* ── home: figure 1 ─────────────────────────────────────────────────── */

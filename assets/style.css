@@ -199,6 +199,9 @@ code, pre, kbd, samp { font-family: var(--mono); font-variant-ligatures: none; }
 
 .article pre { margin: 24px 0 28px; padding: 15px 18px; overflow-x: auto; background: var(--paper-2); border-left: 3px solid var(--ink); font: 400 12.5px/1.6 var(--mono); color: var(--ink); tab-size: 4; }
 .article pre.ascii-diagram { padding: 18px 20px; line-height: 1.3; background: none; border: 1px solid var(--ink); }
+/* site.js sets --fit on a block that is a little too wide for the column */
+.article pre { font-size: var(--fit, 12.5px); }
+.ascii-strip { font-size: var(--fit, 11.5px); }
 pre .cm { color: var(--mute); }
 pre .kw { font-weight: 600; }
 pre.ascii-diagram .kw { background: var(--hl); }
