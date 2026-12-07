@@ -26,6 +26,7 @@ Live site: **https://blackwellsmatter.com**
 Hand-written HTML, no build step. The whole look is `assets/style.css`, `assets/site.js` and the self-hosted fonts in `assets/fonts/` (OFL subsets, see the `LICENSE.txt` there). The `/v1`–`/v3` explorations and their `design/` generator are gone: the chosen one (v2, the data sheet) is this stylesheet now.
 
 - **New note:** copy an existing `posts/*.html`. Keep both `<head>` lines (`style.css` and `site.js` — the script builds the contents rail from the note's `<h2>`s) and the `<!--email_off-->` … `<!--/email_off-->` pair around the body, which stops Cloudflare from rewriting tokens like `ULP@1.0` as e-mail addresses.
+- **Changing the design:** Cloudflare lets browsers keep CSS and JS for four hours, so after editing `style.css` or `site.js` bump the `?v=` on both asset URLs in every page.
 - **Figures:** `gen_assets.py` draws them light-on-dark and the stylesheet flips them to ink on paper. A chart that is already dark-on-light opts out with `<img class="light">`.
 - **Cards:** `card.html?card=N&clean=1` gives a chrome-free 16:9 frame for screenshots.
 
