@@ -50,8 +50,8 @@
     Using our open-source Blackwell toolchain — <a href="https://github.com/kacper-daftcode/blackwell-isa"><code>blackwell-isa</code></a> (164,759 machine-readable encoding variants across SM120/SM103a/SM100a/SM121a, SM120 100.00% measured) and <a href="https://github.com/kacper-daftcode/cubit"><code>cubit</code></a> (a Rust SASS assembler compiling standalone ELF <code>.cubin</code>s directly without <code>nvcc</code> or <code>ptxas</code>) — we rebuilt the entire SM120 Kangaroo stack from scratch. Because programmatic Python generators emitting verified <code>cubit</code> SASS let us test hundreds of microarchitectural schedules in minutes, we uncovered silicon laws, scheduler phase locks, inverter spin-convoys, and a power-capped L2 cliff that black-box hand assembly cannot easily see.
   </p>
   <ul>
-    <li><strong>100% Drop-in Replacement (<code>kernel_sm120_stage10_5090.cubin</code>):</strong> Drops directly into unmodified <code>./rckangaroo</code> v4.0 (<code>BS=256, GS=24, inv=7</code>). Delivers <strong>+21.76% iso-clock</strong>, <strong>+19.4% Boost</strong>, <strong>+18.9% Steady @ 600 W</strong>, and <strong>22,475 MKeys/s live</strong> (+18.3%) on RTX 5090 — plus <strong>+22.05% iso-clock</strong> on RTX PRO 6000 — while eliminating all 171 illegal OPEX encodings present in RC's cubin.</li>
-    <li><strong>Full-Stack Co-Designed Solver (<code>rckangaroo_5090_full</code> &amp; Track B v2):</strong> Combines our SM120 SASS arithmetic with a dedicated 2-stream <code>KernelInv</code>, Compact-C L2 + shifted persisting L2 window, 100% bit-exact <code>KernelB_turbo</code>, and a 2-in-flight double-buffered async host DP pipeline — hitting <strong>25.36 GH/s cool Boost</strong> (25.17 GH/s 3-rd avg, <strong>+21.1%</strong>), <strong>23.48 GH/s Steady @ 600 W</strong> (<strong>+20.5%</strong>), and <strong>23,130–23,368 MKeys/s live</strong> (<strong>+21.8%</strong>, +4.13 GH/s live over RC) on RTX 5090, and <strong>+26.74% iso-clock</strong> on RTX PRO 6000.</li>
+    <li><strong>100% Drop-in Replacement (<a href="https://github.com/kacper-daftcode/kangaroo-sm120/releases/download/v1.0.0/kernel_sm120_stage10_5090.cubin"><code>kernel_sm120_stage10_5090.cubin</code></a>):</strong> Drops directly into unmodified <code>./rckangaroo</code> v4.0 (<code>BS=256, GS=24, inv=7</code>). Delivers <strong>+21.76% iso-clock</strong>, <strong>+19.4% Boost</strong>, <strong>+18.9% Steady @ 600 W</strong>, and <strong>22,475 MKeys/s live</strong> (+18.3%) on RTX 5090 — plus <strong>+22.05% iso-clock</strong> on RTX PRO 6000 — while eliminating all 171 illegal OPEX encodings present in RC's cubin.</li>
+    <li><strong>Full-Stack Co-Designed Solver (<a href="https://github.com/kacper-daftcode/kangaroo-sm120"><code>rckangaroo_5090_full</code> &amp; Track B v2</a>):</strong> Combines our SM120 SASS arithmetic with a dedicated 2-stream <code>KernelInv</code>, Compact-C L2 + shifted persisting L2 window, 100% bit-exact <code>KernelB_turbo</code>, and a 2-in-flight double-buffered async host DP pipeline — hitting <strong>25.36 GH/s cool Boost</strong> (25.17 GH/s 3-rd avg, <strong>+21.1%</strong>), <strong>23.48 GH/s Steady @ 600 W</strong> (<strong>+20.5%</strong>), and <strong>23,130–23,368 MKeys/s live</strong> (<strong>+21.8%</strong>, +4.13 GH/s live over RC) on RTX 5090, and <strong>+26.74% iso-clock</strong> on RTX PRO 6000.</li>
   </ul>
 
   <h2><span class="idx">02</span> Complete Benchmark Results</h2>
@@ -218,11 +218,19 @@
   <p>
     Every shipped cubin passed all 5 silicon verification gates: <strong>0 OPEX</strong> in local and remote <code>nvdisasm</code> (vs 171 in RC), <strong>256/256 EXACT</strong> adversarial <code>w=1</code> arithmetic verification, <strong>4096/4096 – 4105/4105 EXACT</strong> CPU elliptic-curve invariant verification across 60.46B–79.13B jumps, live <code>-dp 14</code> 78-bit ECDLP solving with <strong><code>Err: 0</code></strong>, and 3-round counter-ordered benchmarks.
   </p>
+  <p>
+    All SASS generators, the double-buffered 2-stream async solver (<code>rckangaroo_5090_full</code>), Track B v2 RTX PRO 6000 kernels, verification harnesses, and prebuilt 0-OPEX <code>.cubin</code> binaries (including drop-in <a href="https://github.com/kacper-daftcode/kangaroo-sm120/releases/download/v1.0.0/kernel_sm120_stage10_5090.cubin"><code>kernel_sm120_stage10_5090.cubin</code></a>) are open-source (GPLv3) in <a href="https://github.com/kacper-daftcode/kangaroo-sm120"><code>kacper-daftcode/kangaroo-sm120</code></a> (<a href="https://github.com/kacper-daftcode/kangaroo-sm120/releases/tag/v1.0.0"><code>v1.0.0</code> Release</a>).
+  </p>
 
-<pre><span class="cm"># Assemble &amp; verify with our open-source Blackwell SASS stack</span>
-git clone https://github.com/kacper-daftcode/cubit.git &amp;&amp; cd cubit &amp;&amp; cargo build --release
-<span class="cm"># Browse the SM120 / SM103a / SM100a / SM121a ISA tables:</span>
-<span class="cm"># https://kacper-daftcode.github.io/blackwell-isa/</span></pre>
+<pre><span class="cm"># 1. Build our open-source Blackwell SASS assembler</span>
+git clone https://github.com/kacper-daftcode/cubit.git &amp;&amp; (cd cubit &amp;&amp; cargo build --release)
+
+<span class="cm"># 2. Assemble all SM120 cubins (drop-in 5090, full-stack 5090, Track B PRO 6000) &amp; run silicon verification</span>
+git clone https://github.com/kacper-daftcode/kangaroo-sm120.git &amp;&amp; cd kangaroo-sm120
+CUBIT_BIN=../cubit/target/release/cubit make all &amp;&amp; make verify
+
+<span class="cm"># Or download prebuilt kernel_sm120_stage10_5090.cubin directly:</span>
+<span class="cm"># https://github.com/kacper-daftcode/kangaroo-sm120/releases/tag/v1.0.0</span></pre>
 
   <div class="post-nav">
     <a href="gb202-undocumented-silicon.html">← #004 undocumented gb202</a>
@@ -236,6 +244,7 @@ git clone https://github.com/kacper-daftcode/cubit.git &amp;&amp; cd cubit &amp;
     <div class="footer-links">
       <a href="../index.html">notes</a>
       <a href="../card.html?card=0">x-card</a>
+      <a href="https://github.com/kacper-daftcode/kangaroo-sm120">kangaroo-sm120</a>
       <a href="https://github.com/kacper-daftcode/cubit">cubit</a>
       <a href="https://github.com/kacper-daftcode/blackwell-isa">blackwell-isa</a>
       <a href="mailto:kacper@daftcode.com">kacper@daftcode.com</a>
