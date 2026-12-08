@@ -1190,6 +1190,374 @@ def fig17_sm120_e5m2_dcc_p2p():
     plt.close(fig)
 
 
+def fig18_b300_rf_tmem_smem():
+    """Note #011 Figure 1: B300 FFMA2 RF-Port Wall (3.00->2.125->2.00 cy) & Equal-16KB TMEM/SMEM Physics."""
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.4, 4.65), dpi=300, gridspec_kw={"width_ratios": [1.0, 1.18]})
+    fig.patch.set_facecolor(BG)
+
+    # Panel A: B300 FFMA2 effective cycles/insn/SMSP (2w/SP ÷ 2, stall=1, non-clobbered)
+    variants = [
+        "RRR DIFF%8\nreuse=none",
+        "RRR SAME%8\nreuse=none",
+        "RRR .reuse\nyield=0!",
+        "RRR 1×.reuse\nyield=1",
+        "R_R_UR_R\n(Rb=UR!)",
+    ]
+    cy_smsp = [3.00, 3.00, 3.00, 2.125, 2.00]
+    w4_lbl  = ["12.07 cy", "12.00 cy", "12.00 cy", "8.53 cy\n(+41.2%)", "8.02 cy\n(+50.5%!)"]
+    cols    = [RC_C, RC_C, CORAL, S10_C, EM_C]
+    x = np.arange(len(variants))
+    bars = ax1.bar(x, cy_smsp, width=0.56, color=cols, edgecolor=BG, lw=0.8)
+    bars[4].set_edgecolor(EM_HI); bars[4].set_linewidth(1.4)
+
+    ax1.axhline(2.00, color=EM_HI, linestyle="--", lw=1.0, alpha=0.85, label="FP32×2 ALU floor (2.00 cy)")
+    ax1.axhline(3.00, color=AMBER, linestyle=":",  lw=1.0, alpha=0.85, label="RF 1-pair/cy wall (3.00 cy)")
+
+    for i, (b, v, lb) in enumerate(zip(bars, cy_smsp, w4_lbl)):
+        top_txt = f"{v:.3f} cy" if v == 2.125 else f"{v:.2f} cy"
+        ax1.text(b.get_x() + b.get_width()/2, v + 0.08, top_txt,
+                 ha="center", va="bottom", fontsize=7.5, fontweight="bold",
+                 color=EM_HI if i == 4 else ("#FCA5A5" if i == 2 else "#E2E8F0"))
+        ax1.text(b.get_x() + b.get_width()/2, v * 0.48, f"4w/SP:\n{lb}",
+                 ha="center", va="center", fontsize=6.5, fontweight="bold",
+                 color="#FFFFFF" if i != 4 else "#041F15")
+
+    ax1.annotate("yield=0 nullifies .reuse 100%!\nUR beats .reuse +6.4% (0 refill)",
+                 xy=(4.0, 2.34), xytext=(1.50, 3.38),
+                 fontsize=6.8, fontweight="bold", color=EM_HI,
+                 bbox=dict(boxstyle="round,pad=0.28", facecolor="#072219", edgecolor=EM_C, lw=0.9),
+                 arrowprops=dict(arrowstyle="->", color=EM_HI, lw=1.0, connectionstyle="arc3,rad=-0.16"))
+
+    ax1.set_xticks(x); ax1.set_xticklabels(variants, fontsize=7.0, fontweight="bold", color=INK)
+    ax1.set_ylim(0, 3.92)
+    ax1.set_ylabel("Cycles / FFMA2 / SMSP (lower = faster)")
+    ax1.set_title("A. B300 FFMA2 6-Read RF Port Wall (0 Bank Penalty)", pad=28, fontsize=9.2)
+    ax1.grid(axis="y", linestyle="--", color=GRID); ax1.set_axisbelow(True)
+    ax1.spines["top"].set_visible(False); ax1.spines["right"].set_visible(False)
+    leg1 = ax1.legend(loc="upper center", bbox_to_anchor=(0.5, 1.11), ncol=2, fontsize=6.6)
+    for t in leg1.get_texts(): t.set_color("#D4D4DC")
+
+    # Panel B: Equal-16KB TMEM Port Bandwidth & Clean Zero-Atomic SMEM Retention (B/cy/SM)
+    labels = [
+        "STTM.32x32b.x32\n(16 KB/it)",
+        "LDTM.32x32b.x32\n(16 KB/it)",
+        "STTM.16x256b.x8\n(16 KB/it!)",
+        "LDTM.16x256b.x8\n(16 KB/it!)",
+        "tcgen05.cp\n128x256b",
+        "LDS.128 + MMA\n(M128×N256)",
+        "LDS.128 + MMA\n(M128×N128)",
+        "STS.128 + MMA\n(M128×N256)",
+    ]
+    bws = [800.4, 607.9, 247.4, 218.6, 53.7, 220.5, 199.9, 107.7]
+    c2  = [EM_C, S10_C, CORAL, CORAL, AMBER, EM_HI, S9_C, INDIGO]
+    y   = np.arange(len(labels))
+    b2  = ax2.barh(y, bws, height=0.62, color=c2, edgecolor=BG, lw=0.8)
+    b2[0].set_edgecolor(EM_HI); b2[0].set_linewidth(1.3)
+
+    tags = [
+        "800.4 B/cy (1.00× · +1.7% MMA)",
+        "607.9 B/cy (1.00× · +2.1% MMA)",
+        "247.4 B/cy (3.24× cliff!)",
+        "218.6 B/cy (2.78× cliff!)",
+        "53.7 B/cy (+37.2% MMA stall!)",
+        "220.5 B/cy (96.3% of 229 · +0% MMA)",
+        "199.9 B/cy (87.3% of 229 · +0% MMA)",
+        "107.7 B/cy (99.6% of 108 · +0% MMA)",
+    ]
+    for i, (v, tg) in enumerate(zip(bws, tags)):
+        ax2.text(v + 14, y[i], tg, va="center", fontsize=6.7,
+                 fontweight="bold" if i in (0, 2, 3, 4, 5) else "normal",
+                 color=EM_HI if i in (0, 5) else ("#FCA5A5" if i in (2, 3) else ("#FCD34D" if i == 4 else "#E2E8F0")))
+
+    ax2.axhline(4.5, color=MUTED, linestyle="--", lw=0.9, alpha=0.75)
+    ax2.text(1190, 4.35, "Above: TMEM ports (148 SMs)", ha="right", va="bottom", fontsize=6.5, color=MUTED, style="italic")
+    ax2.text(1190, 4.65, "Below: Clean zero-atomic SMEM + MMA", ha="right", va="top", fontsize=6.5, color=EM_HI, style="italic")
+
+    ax2.set_yticks(y); ax2.set_yticklabels(labels, fontsize=6.9, fontweight="bold", color=INK)
+    ax2.invert_yaxis()
+    ax2.set_xlim(0, 1210)
+    ax2.set_xlabel("Measured Per-SM Bandwidth (B/cy/SM · SASS-verified, 0 DCE)")
+    ax2.set_title("B. B300 TMEM 16x256b Cliff & Clean Zero-Atomic SMEM", pad=22, fontsize=9.2)
+    ax2.grid(axis="x", linestyle="--", color=GRID); ax2.set_axisbelow(True)
+    ax2.spines["top"].set_visible(False); ax2.spines["right"].set_visible(False)
+
+    fig.tight_layout(w_pad=1.6)
+    fig.savefig(f"{OUT}/fig_b300_rf_tmem_smem.png", dpi=300, bbox_inches="tight", facecolor=BG)
+    plt.close(fig)
+
+
+def fig19_b300_dualdie_host_tma():
+    """Note #011 Figure 2: B300 Symmetric Dual-Die L2 (16.37 TB/s) & SM120 Host TMA / UBLKRED + Clock Ramp."""
+    fig = plt.figure(figsize=(11.4, 4.75), dpi=300)
+    fig.patch.set_facecolor(BG)
+    gs = fig.add_gridspec(2, 2, width_ratios=[1.22, 1.0], height_ratios=[1.0, 1.05], wspace=0.28, hspace=0.46)
+    ax1 = fig.add_subplot(gs[:, 0])
+    ax2 = fig.add_subplot(gs[0, 1])
+    ax3 = fig.add_subplot(gs[1, 1])
+
+    # Panel A: B300 Symmetric Equal-Block L2 & NV-HBI Bandwidth (N=512 1-KiB blks, exact 4 CTA/SM)
+    pats = [
+        "ALL (148 SM) -> 50/50 BOTH",
+        "ALL (148 SM) -> Die1 ONLY",
+        "ALL (148 SM) -> Die0 ONLY",
+        "Die1 (76 SM) -> 50/50 BOTH",
+        "Die0 (72 SM) -> 50/50 BOTH",
+        "Die1 (76 SM) -> Die1 LOCAL",
+        "Die1 (76 SM) -> Die0 NV-HBI",
+        "Die0 (72 SM) -> Die0 LOCAL",
+        "Die0 (72 SM) -> Die1 NV-HBI",
+    ]
+    gbs = [16373.6, 11037.6, 10373.6, 8930.1, 8635.2, 5400.3, 5371.3, 5086.6, 4972.5]
+    per = ["110.6/SM", "74.6/SM", "70.1/SM", "117.5/SM (+65%)", "119.9/SM (+70%)",
+           "71.1/SM", "70.7/SM (99%)", "70.6/SM", "69.1/SM (98%)"]
+    cols = [EM_C, CORAL, CORAL, S10_C, S10_C, S9_C, INDIGO, S9_C, INDIGO]
+    y = np.arange(len(pats))
+    bars = ax1.barh(y, [g/1000.0 for g in gbs], height=0.64, color=cols, edgecolor=BG, lw=0.8)
+    bars[0].set_edgecolor(EM_HI); bars[0].set_linewidth(1.4)
+
+    for i, (g, p) in enumerate(zip(gbs, per)):
+        ax1.text(g/1000.0 + 0.25, y[i], f"{g/1000.0:.2f} TB/s ({p})", va="center", fontsize=6.6,
+                 fontweight="bold" if i in (0, 3, 4) else "normal",
+                 color=EM_HI if i == 0 else ("#FCA5A5" if i in (1, 2) else "#E2E8F0"))
+
+    ax1.text(14.0, 6.75, "cuGreenCtxCreate (CUDA 13.3):\n0/3 flags isolate Die0 vs Die1!\n0x0 / 0x1 / 0x2 all mix dies\n(closest: 0x2 P1 = D0:2, D1:38)",
+             fontsize=6.4, fontweight="bold", color="#FCA5A5", va="center",
+             bbox=dict(boxstyle="round,pad=0.30", facecolor="#220A0A", edgecolor=CORAL, lw=0.9))
+
+    ax1.set_yticks(y); ax1.set_yticklabels(pats, fontsize=6.85, fontweight="bold", color=INK)
+    ax1.invert_yaxis()
+    ax1.set_xlim(0, 24.5)
+    ax1.set_xlabel("Aggregate L2 Bandwidth (TB/s · 0.5 MiB L2-resident, exact 4 CTA/SM)")
+    ax1.set_title("A. B300 Dual-Die Symmetric L2 & NV-HBI (1 KiB Homing)", pad=12, fontsize=9.2)
+    ax1.grid(axis="x", linestyle="--", color=GRID); ax1.set_axisbelow(True)
+    ax1.spines["top"].set_visible(False); ax1.spines["right"].set_visible(False)
+
+    # Panel B (top right): SM120 PCIe Gen5 Host-RAM TMA & P2P UBLKRED (64 MiB)
+    p_lbl = ["Host->GPU CE\n(Memcpy)", "Host->GPU TMA\n(1 thd/CTA)", "P2P TMA Push\n(GPU<->GPU)", "P2P UBLKRED\n(BF16 reduce)"]
+    p_bw  = [57.05, 52.23, 51.20, 22.20]
+    p_col = [RC_C, EM_C, S10_C, AMBER]
+    y2 = np.arange(len(p_lbl))
+    b2 = ax2.barh(y2, p_bw, height=0.60, color=p_col, edgecolor=BG, lw=0.8)
+    b2[1].set_edgecolor(EM_HI); b2[1].set_linewidth(1.3)
+    p_txt = ["57.1 GB/s (CE ref)", "52.2 GB/s (92% CE!)", "51.2 GB/s (0 staging)", "22.2 GB/s (+Host exact)"]
+    for i, (v, t) in enumerate(zip(p_bw, p_txt)):
+        ax2.text(v + 1.0, y2[i], t, va="center", fontsize=6.7,
+                 fontweight="bold" if i in (1, 3) else "normal",
+                 color=EM_HI if i == 1 else ("#FCD34D" if i == 3 else "#E2E8F0"))
+    ax2.set_yticks(y2); ax2.set_yticklabels(p_lbl, fontsize=6.7, fontweight="bold", color=INK)
+    ax2.invert_yaxis()
+    ax2.set_xlim(0, 88)
+    ax2.set_xlabel("PCIe Gen5 Bandwidth (GB/s · 64 MiB)", fontsize=7.8)
+    ax2.set_title("B. SM120 Native Host-RAM TMA & P2P UBLKRED", pad=8, fontsize=8.9)
+    ax2.grid(axis="x", linestyle="--", color=GRID); ax2.set_axisbelow(True)
+    ax2.spines["top"].set_visible(False); ax2.spines["right"].set_visible(False)
+
+    # Panel C (bottom right): Sub-ms Cold-Launch Clock Oscilloscope (% of peak boost clock)
+    t_b300 = [1.3, 2.7, 4.1, 6.8, 13.6, 27.2, 53.8, 106.8, 159.6, 212.6]
+    c_b300 = [1860.1/1920*100, 1830.7/1920*100, 1874.3/1920*100, 1874.3/1920*100,
+              1874.3/1920*100, 1830.7/1920*100, 100.0, 1874.3/1920*100, 100.0, 100.0]
+    t_sm12 = [1.8, 3.5, 5.2, 8.4, 16.3, 32.1, 62.0, 120.7, 177.5, 234.0]
+    c_sm12 = [2435.2/2920.5*100, 2426.3/2920.5*100, 2424.5/2920.5*100, 2570.0/2920.5*100,
+              2622.4/2920.5*100, 2570.0/2920.5*100, 2793.5/2920.5*100, 2855.6/2920.5*100, 100.0, 100.0]
+
+    ax3.plot(t_b300, c_b300, "-o", color=EM_HI, lw=1.8, ms=3.5, label="B300 SXM6 (182 W hot VRM: 1.3 us -> 1,860 MHz)")
+    ax3.plot(t_sm12, c_sm12, "-s", color=CORAL, lw=1.8, ms=3.5, label="SM120 PRO 6000 (14 W idle: 175 us ramp, -17%!)")
+    ax3.axhline(100.0, color=MUTED, linestyle=":", lw=0.9)
+    ax3.annotate("2,424 MHz\n(-17% tax)", xy=(5.2, 83.0), xytext=(36, 80.5),
+                 fontsize=6.5, fontweight="bold", color="#FCA5A5",
+                 arrowprops=dict(arrowstyle="->", color=CORAL, lw=0.9))
+    ax3.annotate("175 us -> 2,920 MHz", xy=(177.5, 100.0), xytext=(116, 90.0),
+                 fontsize=6.5, fontweight="bold", color="#FCA5A5",
+                 arrowprops=dict(arrowstyle="->", color=CORAL, lw=0.9))
+
+    ax3.set_xlim(0, 245); ax3.set_ylim(77, 105)
+    ax3.set_xlabel("Time Since Cold Kernel Launch (µs · %clock64/%globaltimer)", fontsize=7.8)
+    ax3.set_ylabel("% Boost Clock", fontsize=7.8)
+    ax3.set_title("C. Cold-Launch Clock Oscilloscope (B300 vs SM120)", pad=8, fontsize=8.9)
+    ax3.grid(True, linestyle="--", color=GRID); ax3.set_axisbelow(True)
+    ax3.spines["top"].set_visible(False); ax3.spines["right"].set_visible(False)
+    leg3 = ax3.legend(loc="lower right", fontsize=5.9)
+    for t in leg3.get_texts(): t.set_color("#D4D4DC")
+
+    fig.savefig(f"{OUT}/fig_b300_dualdie_host_tma.png", dpi=300, bbox_inches="tight", facecolor=BG)
+    plt.close(fig)
+
+
+def fig20_b300_power_wall_formats():
+    """Note #012 Figure 1: Apples-to-Apples B300 1100W Format Wall (cuBLASLt + tcgen05) & HBM3e Power Split."""
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.6, 4.75), dpi=300, gridspec_kw={"width_ratios": [1.48, 0.92]})
+    fig.patch.set_facecolor(BG)
+
+    # Panel A: Apples-to-Apples B300 1100W Sustained Throughput (PFLOPS)
+    fmts = [
+        "cuBLASLt BF16\n(8-copy HBM · 1177 MHz)",
+        "cuBLASLt FP8 E4M3\n(8-copy HBM · 1125 MHz)",
+        "cuBLASLt NVFP4\n(8-copy HBM · 1327 MHz)",
+        "SMEM BF16 K16\n(tcgen05 · 1544 MHz)",
+        "SMEM MXFP8 K32\n(tcgen05 · 1512 MHz)",
+        "SMEM W6A8 K32\n(E2M3×E3M4 · 1520 MHz)",
+        "SMEM NVFP4 K64\n(tcgen05 · 1815 MHz)",
+        "SMEM NVINT4 K64\n(E0M3 · 1825 MHz)",
+        "SMEM 2:4 SP NVINT4\n(K128 · 1883 MHz)",
+    ]
+    pfs  = [1.368, 2.610, 6.673, 1.872, 3.667, 3.685, 8.801, 8.852, 14.614]
+    cols = [RC_C, S9_C, EM_C, RC_C, S9_C, S10_C, EM_C, EM_C, EM_HI]
+    tags = [
+        "1.368 PF (1.00×)",
+        "2.610 PF (1.91×)",
+        "6.673 PF (4.88× BF16 · 2.56× FP8!)",
+        "1.872 PF (1.00×)",
+        "3.667 PF (1.96×)",
+        "3.685 PF (beats FP8!)",
+        "8.801 PF (4.70× · 2.40× FP8)",
+        "8.852 PF (4.73× · 2.41× FP8)",
+        "14.614 PF (7.81× · 98.8% peak!)",
+    ]
+    y = np.arange(len(fmts))
+    bars = ax1.barh(y, pfs, height=0.64, color=cols, edgecolor=BG, lw=0.8)
+    bars[2].set_edgecolor(EM_HI); bars[2].set_linewidth(1.4)
+    bars[8].set_edgecolor("#A7F3D0"); bars[8].set_linewidth(1.4)
+
+    for i, (v, tg) in enumerate(zip(pfs, tags)):
+        ax1.text(v + 0.22, y[i], tg, va="center", fontsize=6.65,
+                 fontweight="bold" if i in (2, 7, 8) else "normal",
+                 color=EM_HI if i in (2, 7, 8) else "#E2E8F0")
+
+    ax1.axhline(2.5, color=MUTED, linestyle="--", lw=0.9, alpha=0.8)
+    ax1.text(22.2, 2.35, "Above: Full-HBM 8-copy cuBLASLt 8192³ (3.0 GiB)", ha="right", va="bottom", fontsize=6.3, color=MUTED, style="italic")
+    ax1.text(22.2, 2.65, "Below: Same-harness SMEM-only tcgen05 (REAL_RAND)", ha="right", va="top", fontsize=6.3, color=EM_HI, style="italic")
+
+    ax1.set_yticks(y); ax1.set_yticklabels(fmts, fontsize=6.7, fontweight="bold", color=INK)
+    ax1.invert_yaxis()
+    ax1.set_xlim(0, 22.6)
+    ax1.set_xlabel("Sustained Real-Data Throughput at 1100 W TDP (PFLOPS)")
+    ax1.set_title("A. Apples-to-Apples B300 1100 W Format Power Wall", pad=16, fontsize=9.2)
+    ax1.grid(axis="x", linestyle="--", color=GRID); ax1.set_axisbelow(True)
+    ax1.spines["top"].set_visible(False); ax1.spines["right"].set_visible(False)
+
+    # Panel B: Direct NVML B300 HBM3e Memory Rail Power Split (comp=0 vs COMP_GENERIC=1)
+    modes = [
+        "Raw LDG.256 .cs\n(comp=0)\n7.34 TB/s",
+        "COMP=1 Tier-1\n(4:1 non-zero)\n16.27 TB/s",
+        "COMP=1 Tier-0\n(Zero-Clear)\n19.72 TB/s",
+    ]
+    hbm_w = [233.6, 171.3, 47.3]
+    c2    = [CORAL, AMBER, EM_C]
+    x2    = np.arange(len(modes))
+    b2    = ax2.bar(x2, hbm_w, width=0.52, color=c2, edgecolor=BG, lw=0.9)
+    b2[2].set_edgecolor(EM_HI); b2[2].set_linewidth(1.4)
+
+    ax2.axhline(38.0, color=MUTED, linestyle="--", lw=1.0, label="Idle HBM3e floor (~38 W)")
+
+    lbls = ["233.6 W\n(32.3% of 722 W)", "171.3 W\n(-62.3 W)", "47.3 W\n(-186.3 W!\n4.94× lower)"]
+    for i, (b, v, lb) in enumerate(zip(b2, hbm_w, lbls)):
+        ax2.text(b.get_x() + b.get_width()/2, v + 5.5, lb, ha="center", va="bottom",
+                 fontsize=7.0, fontweight="bold",
+                 color="#FCA5A5" if i == 0 else ("#FCD34D" if i == 1 else EM_HI))
+
+    ax2.annotate("BF16 Zero-Plane 12+4\n(25% hi4 plane) returns\n~45–50 W to SM boost!",
+                 xy=(2.0, 92), xytext=(0.68, 226),
+                 fontsize=6.7, fontweight="bold", color=EM_HI,
+                 bbox=dict(boxstyle="round,pad=0.28", facecolor="#072219", edgecolor=EM_C, lw=0.9),
+                 arrowprops=dict(arrowstyle="->", color=EM_HI, lw=1.0, connectionstyle="arc3,rad=-0.16"))
+
+    ax2.set_xticks(x2); ax2.set_xticklabels(modes, fontsize=6.9, fontweight="bold", color=INK)
+    ax2.set_ylim(0, 298)
+    ax2.set_ylabel("Direct NVML HBM3e Rail Power (W)")
+    ax2.set_title("B. B300 HBM3e Power Split (COMP_GENERIC=1)", pad=24, fontsize=9.2)
+    ax2.grid(axis="y", linestyle="--", color=GRID); ax2.set_axisbelow(True)
+    ax2.spines["top"].set_visible(False); ax2.spines["right"].set_visible(False)
+    leg2 = ax2.legend(loc="upper center", bbox_to_anchor=(0.5, 1.095), ncol=1, fontsize=6.6)
+    for t in leg2.get_texts(): t.set_color("#D4D4DC")
+
+    fig.tight_layout(w_pad=1.6)
+    fig.savefig(f"{OUT}/fig_b300_power_wall_formats.png", dpi=300, bbox_inches="tight", facecolor=BG)
+    plt.close(fig)
+
+
+def fig21_bf13_bf12_e2e():
+    """Note #012 Figure 2: Clean Interleaved W-ONLY BF13/BF12 GEMM + Dense 8B E2E Prefill & KL Pareto."""
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.4, 4.6), dpi=300)
+    fig.patch.set_facecolor(BG)
+
+    # Panel A: Clean Interleaved Throughput Gains (% vs BF16 Full, overflow-safe RNE)
+    cats = ["W-ONLY BF13\n(0 runtime)", "W-ONLY BF12\n(0 runtime)", "BF13 A+W", "BF12 A+W"]
+    b300_g = [7.41, 9.85, 10.45, 14.22]
+    sm12_g = [4.56, 5.52,  9.78, 11.12]
+    e2e_8b = [3.29, 4.47,  0.00,  0.00]  # Only W-ONLY tested E2E (0 runtime overhead)
+
+    x = np.arange(len(cats)); w = 0.26
+    r1 = ax1.bar(x - w, b300_g, w, color=EM_C,  edgecolor=BG, lw=0.8, label="B300 1100W cuBLASLt (8-copy)")
+    r2 = ax1.bar(x,     sm12_g, w, color=S10_C, edgecolor=BG, lw=0.8, label="SM120 400W cuBLASLt (4-copy)")
+    r3 = ax1.bar(x[:2] + w, e2e_8b[:2], w, color=AMBER, edgecolor=BG, lw=0.8, label="SM120 Dense 8B E2E Prefill (5/5)")
+
+    for b, v in zip(r1, b300_g):
+        ax1.text(b.get_x() + b.get_width()/2, v + 0.35, f"+{v:.2f}%", ha="center", va="bottom",
+                 fontsize=6.8, fontweight="bold", color=EM_HI)
+    for b, v in zip(r2, sm12_g):
+        ax1.text(b.get_x() + b.get_width()/2, v + 0.35, f"+{v:.2f}%", ha="center", va="bottom",
+                 fontsize=6.7, color="#BAE6FD")
+    for b, v in zip(r3, e2e_8b[:2]):
+        ax1.text(b.get_x() + b.get_width()/2, v + 0.35, f"+{v:.2f}%", ha="center", va="bottom",
+                 fontsize=6.8, fontweight="bold", color="#FCD34D")
+
+    ax1.annotate("Dense 8B E2E retains 72-81% of\npure GEMM gain (5/5 rounds)!\nHonest bounds:\n- Hybrid 0.8B DeltaNet: +0.52/+0.55%\n- Decode M<=8: ~0% (use Zero-Plane)",
+                 xy=(1 + w, 5.45), xytext=(-0.38, 12.6),
+                 fontsize=6.3, fontweight="bold", color="#FCD34D",
+                 bbox=dict(boxstyle="round,pad=0.28", facecolor="#1F1707", edgecolor=AMBER, lw=0.9),
+                 arrowprops=dict(arrowstyle="->", color=AMBER, lw=1.0, connectionstyle="arc3,rad=-0.36"))
+
+    ax1.set_xticks(x); ax1.set_xticklabels(cats, fontsize=7.2, fontweight="bold", color=INK)
+    ax1.set_ylim(0, 18.8)
+    ax1.set_ylabel("Speedup Over Unmodified BF16 (%)")
+    ax1.set_title("A. Clean Interleaved BF13/BF12 GEMM & 8B E2E Prefill", pad=32, fontsize=9.1)
+    ax1.grid(axis="y", linestyle="--", color=GRID); ax1.set_axisbelow(True)
+    ax1.spines["top"].set_visible(False); ax1.spines["right"].set_visible(False)
+    leg1 = ax1.legend(loc="upper center", bbox_to_anchor=(0.5, 1.135), ncol=2, fontsize=6.4)
+    for t in leg1.get_texts(): t.set_color("#D4D4DC")
+
+    # Panel B: 17,374-Token Quality (KL Divergence) vs B300 1100W GEMM Speedup Pareto
+    pts = [
+        ("BF16 Full\n(ref)", 0.000000, 0.00, RC_C,   (0.0007,  0.55)),
+        ("W-ONLY BF13\n(ΔPPL -0.03%)", 0.002364, 7.41, EM_C,  (0.0008, -1.65)),
+        ("BF13 A+W\n(ΔPPL +0.20%)", 0.003929, 10.45, S10_C,  (-0.0032, 1.35)),
+        ("W-ONLY BF12\n(ΔPPL -0.23%)", 0.006527, 9.85, EM_HI, (0.0007, -1.65)),
+        ("BF12 A+W\n(ΔPPL +0.17%)", 0.012492, 14.22, S9_C,   (-0.0046, 0.65)),
+    ]
+    # Pareto frontier line (W-ONLY BF13 -> BF13 A+W -> BF12 A+W)
+    px = [0.000000, 0.002364, 0.003929, 0.012492]
+    py = [0.00, 7.41, 10.45, 14.22]
+    ax2.plot(px, py, "--", color=EM_C, lw=1.2, alpha=0.65, label="Pareto frontier (0 kernel edits)")
+    ax2.axvline(0.013131, color=CORAL, linestyle=":", lw=1.2, label="MXFP8 E4M3 KL ref (0.0131, w/ scales)")
+
+    for name, kl, spd, col, (dx, dy) in pts:
+        ms = 115 if "W-ONLY" in name else 72
+        mk = "*" if "W-ONLY" in name else "o"
+        ax2.scatter([kl], [spd], s=ms, marker=mk, color=col, edgecolor="#FFFFFF", linewidth=0.8, zorder=5)
+        ax2.text(kl + dx, spd + dy, f"{name}\nKL={kl:.4f} · +{spd:.2f}%",
+                 fontsize=6.5, fontweight="bold" if "W-ONLY" in name else "normal",
+                 color=EM_HI if "W-ONLY" in name else "#E2E8F0")
+
+    ax2.annotate("W-ONLY BF11 cliff:\nKL = 0.0249 (+2.04% ΔPPL)\n-> stop at BF12/BF13!",
+                 xy=(0.0131, 4.0), xytext=(0.0085, 2.2),
+                 fontsize=6.5, fontweight="bold", color="#FCA5A5",
+                 bbox=dict(boxstyle="round,pad=0.28", facecolor="#220A0A", edgecolor=CORAL, lw=0.9))
+
+    ax2.set_xlim(-0.0008, 0.0168)
+    ax2.set_ylim(-0.6, 17.5)
+    ax2.set_xlabel("KL Divergence vs BF16 (17,374 tokens, 186 layers · lower = better)")
+    ax2.set_ylabel("B300 1100 W cuBLASLt Speedup (%)")
+    ax2.set_title("B. Offline RNE Quality vs Speedup Pareto (Zero Scales)", pad=32, fontsize=9.1)
+    ax2.grid(True, linestyle="--", color=GRID); ax2.set_axisbelow(True)
+    ax2.spines["top"].set_visible(False); ax2.spines["right"].set_visible(False)
+    leg2 = ax2.legend(loc="upper center", bbox_to_anchor=(0.5, 1.135), ncol=1, fontsize=6.5)
+    for t in leg2.get_texts(): t.set_color("#D4D4DC")
+
+    fig.tight_layout(w_pad=1.7)
+    fig.savefig(f"{OUT}/fig_bf13_bf12_e2e.png", dpi=300, bbox_inches="tight", facecolor=BG)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     art = make_dot_matrix_art()
     print("=== HERO DOT-MATRIX ART PREVIEW ===")
@@ -1201,4 +1569,6 @@ if __name__ == "__main__":
     fig13_mxe3m4_e0m3_qwen35()
     fig14_b300_qfma4_w6a8(); fig15_b300_cluster_gather4()
     fig16_sm120_mxint8_qwen(); fig17_sm120_e5m2_dcc_p2p()
-    print("Generated all 17 dark-mode obsidian figures in", OUT)
+    fig18_b300_rf_tmem_smem(); fig19_b300_dualdie_host_tma()
+    fig20_b300_power_wall_formats(); fig21_bf13_bf12_e2e()
+    print("Generated all 21 dark-mode obsidian figures in", OUT)

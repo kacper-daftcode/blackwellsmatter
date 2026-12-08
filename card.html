@@ -57,6 +57,8 @@
     <button class="tab-btn" data-card="6" onclick="setCard(6, this)">#008 · MX-E3M4 &amp; E0M3</button>
     <button class="tab-btn" data-card="7" onclick="setCard(7, this)">#009 · B300 QFMA4 &amp; W6A8</button>
     <button class="tab-btn" data-card="8" onclick="setCard(8, this)">#010 · SM120 MXINT8 &amp; P2P</button>
+    <button class="tab-btn" data-card="9" onclick="setCard(9, this)">#011 · B300 RF, TMEM &amp; Dual-Die</button>
+    <button class="tab-btn" data-card="10" onclick="setCard(10, this)">#012 · B300 1100W Power Wall</button>
   </div>
   <div style="color: var(--dim);">Tip: append <code>?clean=1</code> for chrome-free 16:9 X screenshot</div>
 </div>
@@ -205,6 +207,30 @@ const CARDS = [
       ["CUDA 700", "P2P + COMP_GENERIC=1", "cuMemSetAccess=0 → peer fault", false],
     ],
     foot: "RTX PRO 6000 SM120 · 188 SM · Qwen3.5 186L · dual-GPU P2P guard landed in vLLM-Moet · 2026-12-08"
+  },
+  {
+    credit: "note #011 · b300 rf ports · tmem/smem · dual-die l2 · sm120 host tma",
+    title: "B300 FFMA2 RF Wall (+50.5%), TMEM Cliff & 16.37 TB/s Dual-Die",
+    sub: "FFMA2_R_R_UR_R hits 2.00 cy floor (yield=0 kills .reuse) · STTM 3.24× cliff · clean 96.3% LDS.128 · 52.2 GB/s Host-RAM TMA",
+    cols: [
+      ["+50.5%", "FFMA2 RF-PORT WALL", "3.00→2.125 (.reuse) · 2.00 cy (UR)", true],
+      ["3.24×", "STTM.16x256b CLIFF", "247 vs 800 B/cy · LDS.128 96.3%!", false],
+      ["16.37 TB/s", "DUAL-DIE STRIPED L2", "5.4 TB/s NV-HBI · 0/3 GreenCtx iso", false],
+      ["52.2 GB/s", "SM120 HOST-RAM TMA", "92% CE · 22.2 UBLKRED · 175 µs ramp", false],
+    ],
+    foot: "HGX B300 sm_103a (148 SM) · RTX PRO 6000 SM120 · 0 memcheck err · 16/16 2:4 MUX · 2026-12-08"
+  },
+  {
+    credit: "note #012 · b300 1100w power wall · nvfp4/nvint4 · hbm3e power · bf13/bf12",
+    title: "B300 1100 W Power Wall: NVFP4 4.88×, −186 W HBM3e & BF12",
+    sub: "Apples-to-apples 8-copy HBM cuBLASLt & SMEM tcgen05 · 14.61 PF 2:4 sparse @ 98.8% · offline W-ONLY BF12 +9.85% / +4.47% E2E",
+    cols: [
+      ["4.88× / 2.56×", "cuBLASLt NVFP4 vs BF16/FP8", "6,673 TF full-HBM 8-copy @ 1100 W", true],
+      ["98.8% PEAK", "2:4 SP NVINT4 @ 1100 W", "14.61 PF · 13.5 PF/kW · 4.73× SMEM", false],
+      ["−186.3 W", "HBM3e ZERO-PLANE RAIL", "233.6 W → 47.3 W (4.94× lower!)", false],
+      ["+9.85% / +4.47%", "OFFLINE W-ONLY BF12", "B300 cuBLAS · 8B E2E 5/5 · 0 edits", false],
+    ],
+    foot: "HGX B300 (1100 W) · RTX PRO 6000 (400 W) · 458,752/458,752 RNE exact · 17,374-tok eval · 2026-12-08"
   }
 ];
 

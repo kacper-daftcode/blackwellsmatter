@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>#012 The 1100 W Power-Wall Reality on B300: Why NVFP4/NVINT4 Beat FP8 by 2.41–2.56× (and BF16 by 4.88×), −186 W HBM3e Zero-Plane &amp; Offline W-ONLY BF13/BF12 — blackwellsmatter.com</title>
+<meta name="description" content="Silicon-verified 1100 W B300 power-wall reality: apples-to-apples full-HBM 8-copy cuBLASLt NVFP4 hits 6,673 TF (4.88x vs BF16, 2.56x vs FP8), SMEM-only tcgen05 NVINT4 hits 8.85 PF (4.73x) and 2:4 sparse 14.61 PF (98.8% peak, 13.5 PF/kW), direct NVML HBM3e Zero-Plane drops 233.6 W -> 47.3 W (-186.3 W, 4.94x), and overflow-safe offline W-ONLY BF13/BF12 yields +7.41%/+9.85% B300 cuBLAS and +3.29%/+4.47% real 8B E2E Transformer prefill with zero kernel changes.">
+<link rel="stylesheet" href="../assets/style.css?v=3">
+<script src="../assets/site.js?v=3" defer></script>
+</head>
+<body>
+<!--email_off-->
+
+<header class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="../index.html">blackwellsmatter<span>.com</span></a>
+    <div class="nav-right">
+      <nav class="nav-links">
+        <a href="../index.html#posts" class="active">notes</a>
+        <a href="../index.html#tools">tools</a>
+        <a href="../card.html">cards</a>
+      </nav>
+      <div class="measured-pill"><span class="dot-live"></span>MEASURED</div>
+    </div>
+  </div>
+</header>
+
+<article class="article">
+  <div class="article-crumb"><a href="../index.html">← blackwellsmatter.com</a> / #012 · 2026-12-08</div>
+
+  <header class="article-head">
+    <div class="article-kicker">
+      <span>note #012 · b300 1100w power wall · nvfp4/nvint4 · hbm3e power · bf13/bf12</span>
+      <span>hgx b300 sm_103a (1100 w) · rtx pro 6000 sm_120a (400 w) · cuda 13.3</span>
+    </div>
+    <h1 class="article-title">The <code>1100 W</code> Power-Wall Reality on B300: Why <code>NVFP4</code>/<code>NVINT4</code> Beat <code>FP8</code> by <code>2.41–2.56×</code> (and <code>BF16</code> by <code>4.88×</code>), <code>−186 W</code> HBM3e Zero-Plane &amp; Offline <code>W-ONLY BF13/BF12</code></h1>
+    <p class="article-sub">Apples-to-apples 1100 W B300 matrix (8-copy HBM cuBLASLt 8192³ &amp; same-harness SMEM tcgen05) · 14.61 PF 2:4 sparse NVINT4 @ 98.8% peak (13.5 PF/kW) · direct NVML HBM3e rail 233.6 W → 47.3 W · overflow-safe RNE W-ONLY BF13/BF12 (+7.41%/+9.85% B300 GEMM, +3.29%/+4.47% real 8B E2E prefill)</p>
+    <div class="telemetry-grid">
+      <div><div class="t-val em">4.88× / 2.56×</div><div class="t-lbl">cuBLASLt NVFP4 vs BF16/FP8</div><div class="t-sub">6,673 TF full-HBM 8-copy @ 1100 W</div></div>
+      <div><div class="t-val">98.8% · 13.5 PF/kW</div><div class="t-lbl">2:4 SP NVINT4 @ 1100 W</div><div class="t-sub">14.61 PF · NVINT4 4.73× SMEM-only</div></div>
+      <div><div class="t-val">−186.3 W (4.94×)</div><div class="t-lbl">HBM3e ZERO-PLANE POWER</div><div class="t-sub">233.6 W → 47.3 W direct NVML memory rail</div></div>
+      <div><div class="t-val">+9.85% / +4.47%</div><div class="t-lbl">OFFLINE W-ONLY BF12 (RNE)</div><div class="t-sub">cuBLAS B300 · real 8B E2E prefill 5/5, 0 kernel changes</div></div>
+    </div>
+  </header>
+
+  <h2><span class="idx">01</span> Prior Art &amp; Why Spec Ratios Break at <code>1100 W</code></h2>
+  <p>
+    Before reporting a single watt, let's credit the prior art clearly and honestly. Input-dependent dynamic CMOS switching power (<code>P ≈ α·C·V²·f</code>) driving GPU DVFS clocks under a hard power cap is <strong>well-established in the literature</strong>: <strong>NVIDIA's CUTLASS</strong> fill-distribution methodology explicitly warns against synthetic zero/constant benchmark fills; <strong>Microsoft Research</strong> (<em>Input-Dependent Power Usage in GPUs</em>) demonstrated how operand entropy and mantissa bit-toggling directly govern power-capped GPU clocks; <strong>Horace He</strong> (<em>Thonking.ai</em>) analyzed data-dependent power throttling on modern GEMM pipelines; <strong>Geometric</strong> (<em>Dense Matmuls are Faster When Inputs Are Sparse</em>) measured substantial zero-sparsity clock boosts on H100 and B200; the <strong>MICRO Power Roofline</strong> work formalized power-capped throughput ceilings; and the <strong>NeurIPS 2025 ML.Energy Tutorial</strong> already showed GB300 FP8 throttling dramatically between zero and random inputs.
+  </p>
+  <p>
+    On stock Blackwell <code>cuBLAS</code> <code>8192³</code>, synthetic fills exaggerate throughput by <code>+61–78%</code>: B300 BF16 swings from <code>1,341 TF</code> (max-entropy) / <code>1,364 TF</code> (LLM Gaussian) to <code>2,244 TF</code> (<code>+67.3%</code>, zeros/const = datasheet spec), B300 FP8 swings <code>2,607 → 4,448 TF</code> (<code>+70.6%</code>), SM120 BF16 swings <code>255.6 → 453.9 TF</code> (<code>+77.6%</code>), and SM120 FP8 swings <code>518.7 → 911.9 TF</code> (<code>+75.8%</code>). Even <code>90%</code>-zero <code>ReLU²</code>-like activations earn <code>+35–40%</code> on dense <code>cuBLAS</code>. What had <strong>not</strong> been measured cleanly and apples-to-apples on live B300 &amp; SM120 silicon are three concrete engineering gaps:
+  </p>
+  <ol>
+    <li><strong>The full apples-to-apples <code>1100 W</code> B300 format matrix</strong> — comparing <code>BF16</code>, <code>MXFP8</code>, <code>MX-E3M4</code>, <code>W6A8</code>, <code>NVFP4</code>, <code>NVINT4</code>, and <code>2:4</code> Sparse <code>NVFP4</code>/<code>NVINT4</code> in BOTH a single SMEM-only <code>tcgen05</code> harness AND a cold-L2 8-copy HBM-backed <code>cuBLASLt 8192³</code> harness.</li>
+    <li><strong>Direct NVML HBM3e rail power measurement</strong> for Blackwell's hardware <code>COMP_GENERIC=1</code> Zero-Clear compressor (<a href="zero-plane-bf16-hardware-compression.html">Note #006</a>), quantifying exact watts returned from HBM3e to SM boost clocks.</li>
+    <li><strong>Overflow-safe, zero-kernel-change offline <code>W-ONLY BF13</code> / <code>BF12</code> (RNE)</strong> — cleanly interleaved on cold-L2 GEMMs and tested end-to-end on real 8B-scale dense Transformer prefill alongside honest failure boundaries.</li>
+  </ol>
+
+  <h2><span class="idx">02</span> Complete Apples-to-Apples <code>1100 W</code> B300 Format Matrix</h2>
+  <p>
+    Comparing one format in an SMEM-only microkernel against another in full-HBM <code>cuBLAS</code> distorts real speedup ratios. Below are <strong>strictly apples-to-apples</strong> measurements under continuous <code>100 ms</code> NVML polling (median steady-state after a <code>250 ms</code> thermal/VRM settle) in BOTH harnesses: (1) full-HBM <strong>8-copy rotating <code>cuBLASLt 8192³</code></strong> (<code>3.0 GiB</code> BF16 / <code>2.0 GiB</code> FP8 / <code>1.6 GiB</code> NVFP4 = <code>13–24×</code> larger than B300's <code>126.5 MiB</code> L2, Box-Muller Gaussian inputs, 3 interleaved <code>FWD/REV/FWD</code> rounds), and (2) identical-harness <strong>SMEM-only <code>tcgen05</code></strong> (<code>M128×N256</code> across all 148 SMs, with BF16 <code>kind::f16</code> numerically verified exact <code>D[0,0]=16.00</code>).
+  </p>
+
+  <figure class="fig">
+    <img src="../assets/figs/fig_b300_power_wall_formats.png" alt="Apples-to-apples B300 1100W format power wall in full-HBM 8-copy cuBLASLt (NVFP4 6.673 PF = 4.88x BF16, 2.56x FP8) and SMEM-only tcgen05 (NVINT4 8.852 PF = 4.73x, 2:4 sparse 14.614 PF = 98.8% peak), plus direct NVML HBM3e power split dropping from 233.6 W to 47.3 W">
+    <figcaption><strong>Figure 1.</strong> (A) Apples-to-apples sustained real-data throughput at B300's <code>1100 W</code> TDP: in full-HBM 8-copy <code>cuBLASLt 8192³</code>, native <code>NVFP4</code> hits <code>6,673 TF</code> (<code>4.88×</code> BF16, <code>2.56×</code> FP8); in same-harness SMEM-only <code>tcgen05</code>, <code>NVINT4</code> hits <code>8.85 PF</code> (<code>4.73×</code> BF16, <code>2.41×</code> MXFP8) and <code>2:4</code> Sparse <code>NVINT4</code> reaches <code>14.61 PF</code> (<code>98.8%</code> of unthrottled peak, <code>13.5 PF/kW</code>). (B) Direct NVML HBM3e rail power drops <code>4.94×</code> (<code>233.6 → 47.3 W</code>) under <code>COMP_GENERIC=1</code> Tier-0 Zero-Clear.</figcaption>
+  </figure>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Full-HBM <code>cuBLASLt 8192³</code> (8-Copy L2 Rotation, 3 Rounds)</th>
+        <th class="num">Tot W (Inst)</th>
+        <th class="num">HBM W</th>
+        <th class="num">SM MHz</th>
+        <th class="num">Median Real TF</th>
+        <th class="num">vs BF16</th>
+        <th class="num">vs FP8</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>BF16 full</code> (Box-Muller Gaussian, <code>3.0 GiB</code>)</td>
+        <td class="num"><code>1,084.7</code> (<code>1,091</code>)</td>
+        <td class="num"><code>121.6 W</code></td>
+        <td class="num"><code>1,177</code></td>
+        <td class="num"><code>1,367.8 TF</code></td>
+        <td class="num"><code>1.000×</code></td>
+        <td class="num"><code>0.524×</code></td>
+      </tr>
+      <tr>
+        <td><code>FP8 E4M3</code> (<code>2.0 GiB</code>)</td>
+        <td class="num"><code>1,037.2</code> (<code>1,084</code>)</td>
+        <td class="num"><code>98.8 W</code></td>
+        <td class="num"><code>1,125</code></td>
+        <td class="num"><code>2,609.8 TF</code></td>
+        <td class="num"><code>1.908×</code></td>
+        <td class="num"><code>1.000×</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>NVFP4 E2M1</code> (<code>CUDA_R_4F_E2M1</code> + <code>VEC16_UE4M3</code>)</strong></td>
+        <td class="num"><code>1,058.5</code> (<code>1,068</code>)</td>
+        <td class="num"><code>101.1 W</code></td>
+        <td class="num"><strong><code>1,327</code></strong></td>
+        <td class="num"><strong><code>6,673.4 TF</code></strong></td>
+        <td class="num"><strong><code>4.879×</code></strong></td>
+        <td class="num"><strong><code>2.557×</code>!</strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Same-Harness SMEM-Only <code>tcgen05</code> (<code>M128×N256</code>, <code>REAL_RAND</code>)</th>
+        <th class="num">Inst W</th>
+        <th class="num">Inst MHz</th>
+        <th class="num">Wall PF</th>
+        <th class="num">% of Const Peak</th>
+        <th class="num">PF/kW</th>
+        <th class="num">vs BF16 / MXFP8</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>BF16</code> (<code>kind::f16 K16</code>)</td>
+        <td class="num"><code>1,095.0 W</code></td>
+        <td class="num"><code>1,544</code></td>
+        <td class="num"><code>1.872 PF</code></td>
+        <td class="num"><code>81.1%</code> (<code>2.309</code>)</td>
+        <td class="num"><code>1.71</code></td>
+        <td class="num"><code>1.00× / 0.51×</code></td>
+      </tr>
+      <tr>
+        <td><code>MX-E3M4</code> (<code>E3M4×E3M4 K32</code>)</td>
+        <td class="num"><code>1,092.2 W</code></td>
+        <td class="num"><code>1,504</code></td>
+        <td class="num"><code>3.647 PF</code></td>
+        <td class="num"><code>79.2%</code> (<code>4.606</code>)</td>
+        <td class="num"><code>3.34</code></td>
+        <td class="num"><code>1.95× / 0.99×</code></td>
+      </tr>
+      <tr>
+        <td><code>MXFP8</code> (<code>E4M3×E4M3 K32</code>)</td>
+        <td class="num"><code>1,086.2 W</code></td>
+        <td class="num"><code>1,512</code></td>
+        <td class="num"><code>3.667 PF</code></td>
+        <td class="num"><code>79.5%</code> (<code>4.611</code>)</td>
+        <td class="num"><code>3.38</code></td>
+        <td class="num"><code>1.96× / 1.00×</code></td>
+      </tr>
+      <tr>
+        <td><strong><code>W6A8</code> (<code>E2M3×E3M4 K32</code>)</strong> — beats both FP8s!</td>
+        <td class="num"><code>1,088.0 W</code></td>
+        <td class="num"><code>1,520</code></td>
+        <td class="num"><strong><code>3.685 PF</code></strong></td>
+        <td class="num"><code>80.2%</code> (<code>4.592</code>)</td>
+        <td class="num"><code>3.39</code></td>
+        <td class="num"><code>1.97× / 1.01×</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>NVFP4</code> (<code>E2M1×E2M1 K64</code>)</strong></td>
+        <td class="num"><code>1,091.2 W</code></td>
+        <td class="num"><strong><code>1,815</code></strong></td>
+        <td class="num"><strong><code>8.801 PF</code></strong></td>
+        <td class="num"><strong><code>95.3%</code></strong> (<code>9.235</code>)</td>
+        <td class="num"><code>8.07</code></td>
+        <td class="num"><strong><code>4.70× / 2.40×</code></strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>NVINT4</code> (<code>E0M3×E0M3 K64</code>)</strong></td>
+        <td class="num"><code>1,083.3 W</code></td>
+        <td class="num"><strong><code>1,825</code></strong></td>
+        <td class="num"><strong><code>8.852 PF</code></strong></td>
+        <td class="num"><strong><code>95.9%</code></strong> (<code>9.234</code>)</td>
+        <td class="num"><code>8.17</code></td>
+        <td class="num"><strong><code>4.73× / 2.41×</code></strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>2:4 SP NVFP4 / NVINT4</code> (<code>K128</code>)</strong></td>
+        <td class="num"><code>1,084–1,093 W</code></td>
+        <td class="num"><strong><code>1,883</code></strong></td>
+        <td class="num"><strong><code>14.614 PF</code></strong></td>
+        <td class="num"><strong><code>98.8–98.9%</code></strong> (<code>14.77</code>)</td>
+        <td class="num"><strong><code>13.4–13.5</code></strong></td>
+        <td class="num"><strong><code>7.81× / 3.99×</code></strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <strong>Why the datasheet ratios break on real silicon:</strong> Under realistic random/Gaussian data, both <code>BF16</code> and <code>FP8</code> slam straight into the <code>1100 W</code> ceiling (<code>throttle = 0x4</code>) and shed <code>20–40%</code> of SM clock (<code>1,125–1,177 MHz</code> in HBM-backed <code>cuBLASLt</code>, <code>1,504–1,544 MHz</code> in SMEM-only). Four-bit multipliers toggle far fewer logic gates per FLOP, letting <code>NVFP4</code>/<code>NVINT4</code> hold <code>1,327 MHz</code> in full-HBM <code>cuBLASLt</code> and <code>1,815–1,883 MHz</code> in SMEM-only — turning nominal <code>2×</code> (<code>FP8 → FP4</code>) into <strong><code>2.41–2.56×</code></strong> and nominal <code>4×</code> (<code>BF16 → FP4</code>) into <strong><code>4.70–4.88×</code></strong> (with <code>2:4</code> sparse reaching <code>98.8%</code> of unthrottled peak at <code>~74 fJ/FLOP</code>, and 6-bit <code>W6A8</code> quietly edging out both 8-bit FP8 formats by <code>+8–16 MHz</code>).
+  </p>
+
+  <h2><span class="idx">03</span> Direct NVML HBM3e Power Split: <code>233.6 W → 47.3 W</code> (<code>4.94×</code> Saved by <code>COMP_GENERIC=1</code>)</h2>
+  <p>
+    In <a href="zero-plane-bf16-hardware-compression.html">Note #006</a> we proved that Blackwell's L2-ROP hardware compressor (<code>CU_MEM_ALLOCATION_COMP_GENERIC = 1</code>) pushes bit-exact BF16 past the physical HBM3e and GDDR7 bandwidth walls via <code>Zero-Plane 12+4</code>. Direct NVML <code>GPU Memory Power Readings</code> on B300 now close the <em>power</em> loop:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>B300 1 GiB Streaming Workload (<code>LDG.256 .cs</code>, <code>2,032 MHz</code>)</th>
+        <th class="num">Total W</th>
+        <th class="num"><strong>HBM3e Rail W</strong></th>
+        <th class="num">Core W</th>
+        <th class="num">Measured BW</th>
+        <th class="num">HBM3e Power Delta</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>comp = 0</code> (Raw non-zero HBM3e streaming)</td>
+        <td class="num"><code>722.3 W</code></td>
+        <td class="num"><strong><code>233.6 W</code></strong> (<code>32.3%</code>!)</td>
+        <td class="num"><code>488.7 W</code></td>
+        <td class="num"><code>7,338.4 GB/s</code></td>
+        <td class="num"><code>1.00×</code> (baseline)</td>
+      </tr>
+      <tr>
+        <td><code>comp = 1</code> Tier-1 (4:1 compressed, non-zero)</td>
+        <td class="num"><code>746.5 W</code></td>
+        <td class="num"><code>171.3 W</code></td>
+        <td class="num"><code>575.1 W</code></td>
+        <td class="num"><code>16.27 TB/s</code></td>
+        <td class="num"><code>−62.3 W</code> (<code>1.36×</code>↓)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>comp = 1</code> Tier-0 (Zero-Clear)</strong></td>
+        <td class="num"><code>640.1 W</code></td>
+        <td class="num"><strong><code>47.3 W</code></strong></td>
+        <td class="num"><code>592.9 W</code></td>
+        <td class="num"><strong><code>19.72 TB/s</code></strong></td>
+        <td class="num"><strong><code>−186.3 W</code> (<code>4.94×</code>↓!)</strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    At full streaming bandwidth, B300's HBM3e stacks alone burn <strong><code>233.6 W</code></strong> (<code>32.3%</code> of total GPU power). Tier-0 Zero-Clear collapses the HBM3e rail all the way down to <strong><code>47.3 W</code></strong> — practically sitting on the <code>~38–42 W</code> idle HBM floor while delivering <code>19.72 TB/s</code> from L2 comptags. On BF16 <code>Zero-Plane 12+4</code> (where the <code>hi4</code> plane is <code>25%</code> of weight traffic and clears <code>94.6–97.9%</code> of lines in Tier 0), eliminating physical HBM3e I/O returns <strong><code>~45–50 W</code></strong> directly from the memory rail back into SM boost clocks on power-capped mixed workloads.
+  </p>
+
+  <h2><span class="idx">04</span> Zero-Kernel-Change Offline <code>W-ONLY BF13</code> / <code>BF12</code> (Overflow-Safe RNE): GEMM, Real 8B E2E Prefill &amp; Honest Boundaries</h2>
+  <p>
+    Because B300 BF16 GEMMs are pinned hard against <code>1100 W</code> (<code>1,177 MHz</code>), zeroing the lowest <code>3</code> or <code>4</code> mantissa LSBs of stored BF16 weights offline (<strong><code>W-ONLY BF13</code></strong> = 4 mantissa bits; <strong><code>W-ONLY BF12</code></strong> = 3 mantissa bits) reduces switching activity inside the stock BF16 Tensor Core multiplier array — raising SM clocks automatically with <strong>zero kernel modifications, zero block scales, and zero runtime overhead</strong>. Getting rounding right matters: naive integer rounding overflows max-finite BF16 values to <code>±Inf</code>. Our overflow-safe, sign-symmetric round-to-nearest-even (RNE) helper was verified exhaustively across all <code>7 × 65,536 = 458,752</code> BF16 bit-patterns in both C++/CUDA and PyTorch (<code>0</code> finite→Inf/NaN, <code>0</code> special alterations, <code>0</code> sign-symmetry or tie errors):
+  </p>
+
+  <pre><code>def q_bf16_rne(x: torch.Tensor, zbits: int) -&gt; torch.Tensor:
+    u = x.to(torch.bfloat16).view(torch.uint16).to(torch.int32)
+    sign, mag = u &amp; 0x8000, u &amp; 0x7FFF
+    is_special = (mag &amp; 0x7F80) == 0x7F80
+    half, mask = 1 &lt;&lt; (zbits - 1), ~((1 &lt;&lt; zbits) - 1)
+    rmag = (mag + (half - 1) + ((mag &gt;&gt; zbits) &amp; 1)) &amp; mask
+    rmag = torch.where(rmag &gt;= 0x7F80, torch.full_like(rmag, 0x7F7F &amp; mask), rmag)
+    return torch.where(is_special, u, sign | rmag).to(torch.uint16).view(torch.bfloat16)</code></pre>
+
+  <figure class="fig">
+    <img src="../assets/figs/fig_bf13_bf12_e2e.png" alt="Clean interleaved B300 1100W and SM120 400W W-ONLY BF13/BF12 GEMM gains plus real dense 8B E2E Transformer prefill (+3.29%/+4.47%, 5/5 rounds) and 17,374-token KL vs speedup Pareto curve">
+    <figcaption><strong>Figure 2.</strong> (A) Clean L2-rotated interleaved <code>cuBLASLt 8192³</code> gains on B300 (<code>1100 W</code>, 8-copy) and SM120 (<code>400 W</code>, 4-copy), alongside real 5-round interleaved E2E dense 8B Transformer prefill (<code>+3.29%</code> BF13, <code>+4.47%</code> BF12 — retaining <code>72–81%</code> of the pure GEMM gain). (B) <code>17,374</code>-token quality vs B300 speedup Pareto (186 linear layers, fixed RNE): <code>W-ONLY BF13/BF12</code> sit at <code>KL = 0.0024 / 0.0065</code> with <code>−0.03% / −0.23%</code> ΔPPL, while <code>BF12 A+W</code> stays below <code>MXFP8</code> KL without block scales.</figcaption>
+  </figure>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Clean Interleaved <code>cuBLASLt 8192³</code> (Box-Muller Gaussian, 3 Rounds)</th>
+        <th class="num">B300 (<code>1100 W</code>, 8-Copy)</th>
+        <th class="num">B300 MHz</th>
+        <th class="num">SM120 (<code>400 W</code>, 4-Copy)</th>
+        <th class="num">SM120 MHz</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>BF16 full</code> (7 mantissa bits, ref)</td>
+        <td class="num"><code>1,367.8 TF</code> (<code>+0.00%</code>)</td>
+        <td class="num"><code>1,177</code></td>
+        <td class="num"><code>265.62 TF</code> (<code>+0.00%</code>)</td>
+        <td class="num"><code>1,432</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>W-ONLY BF13</code> (fixed RNE, 0 runtime cost)</strong></td>
+        <td class="num"><strong><code>1,469.2 TF (+7.41%)</code></strong></td>
+        <td class="num"><code>1,260</code></td>
+        <td class="num"><strong><code>277.72 TF (+4.56%)</code></strong></td>
+        <td class="num"><code>1,492</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>W-ONLY BF12</code> (fixed RNE, 0 runtime cost)</strong></td>
+        <td class="num"><strong><code>1,502.5 TF (+9.85%)</code></strong></td>
+        <td class="num"><code>1,275</code></td>
+        <td class="num"><strong><code>280.27 TF (+5.52%)</code></strong></td>
+        <td class="num"><code>1,515</code></td>
+      </tr>
+      <tr>
+        <td><code>BF13 A+W</code> (fixed RNE)</td>
+        <td class="num"><code>1,510.7 TF (+10.45%)</code></td>
+        <td class="num"><code>1,305</code></td>
+        <td class="num"><code>291.60 TF (+9.78%)</code></td>
+        <td class="num"><code>1,567</code></td>
+      </tr>
+      <tr>
+        <td><code>BF12 A+W</code> (fixed RNE)</td>
+        <td class="num"><code>1,562.3 TF (+14.22%)</code></td>
+        <td class="num"><code>1,327</code></td>
+        <td class="num"><code>295.14 TF (+11.12%)</code></td>
+        <td class="num"><code>1,605</code></td>
+      </tr>
+    </tbody>
+  </table>
+  <p>
+    <em>Silicon bonus:</em> Feeding <code>SUBNORMAL</code> BF16 inputs runs <strong><code>+26–28%</code> faster</strong> than normal Gaussian/max-entropy data on stock <code>cuBLAS</code> (<code>1,742.5 TF</code> on B300; <code>321.5 TF</code> on SM120) — proving Blackwell Tensor Cores have zero subnormal microcode trap (all-zero exponent bits simply cut switching power).
+  </p>
+
+  <h3>Honest End-to-End Prefill Reality Check &amp; <code>17,374</code>-Token Quality</h3>
+  <table>
+    <thead>
+      <tr>
+        <th>Real E2E BF16 Prefill (SM120 <code>400 W</code>, 5 Interleaved Rounds)</th>
+        <th class="num">BF16 Full</th>
+        <th class="num"><strong>W-ONLY BF13</strong></th>
+        <th class="num"><strong>W-ONLY BF12</strong></th>
+        <th class="num">Wins / Temp</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl">
+        <td><strong>Dense 8B-Scale Transformer</strong> (5 real Qwen3-8B layers, <code>d=4096, inter=12288</code>, RMSNorm + GQA FlashAttn + SwiGLU, <code>B=16, S=1024</code>)</td>
+        <td class="num"><code>100.3k tok/s</code><br>(<code>1,432 MHz</code>)</td>
+        <td class="num"><strong><code>103.6k tok/s</code><br>(<code>+3.29%</code>, +45 MHz)</strong></td>
+        <td class="num"><strong><code>104.8k tok/s</code><br>(<code>+4.47%</code>, +68 MHz)</strong></td>
+        <td class="num"><strong><code>5 / 5</code></strong><br><code>68–69°C</code></td>
+      </tr>
+      <tr>
+        <td><strong>Hybrid <code>Qwen3.5-0.8B</code></strong> (18/24 Gated DeltaNet FP32 torch fallback, <code>d=1024, B=64, S=1024</code>)</td>
+        <td class="num"><code>43.55k tok/s</code><br>(<code>1,762 MHz</code>)</td>
+        <td class="num"><code>43.77k tok/s</code><br>(<code>+0.52%</code>)</td>
+        <td class="num"><code>43.79k tok/s</code><br>(<code>+0.55%</code>)</td>
+        <td class="num"><code>5 / 5</code><br><code>64–65°C</code></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="callout amber">
+    <div class="callout-title">Honest Serving Boundaries: Where Offline <code>W-ONLY BF13/BF12</code> Wins vs Doesn't</div>
+    <p>
+      <strong>Wins big:</strong> Compute-bound, power-capped dense Transformer prefill &amp; BF16 training GEMMs (<code>d ≥ 4096</code>), where <strong><code>72–81%</code> of the pure GEMM speedup survives full E2E Transformer execution</strong> (<code>+3.29%</code> / <code>+4.47%</code> on SM120 400 W; even higher on B300 1100 W where pure GEMM hits <code>+7.41%</code> / <code>+9.85%</code>!).<br>
+      <strong>Honest limits:</strong> On tiny hybrid models bottlenecked by unoptimized FP32 linear-attention fallbacks (<code>Qwen3.5-0.8B</code>), Amdahl's Law caps E2E gain to <code>+0.52–0.55%</code>. And on memory-bound single-batch decode (<code>M ≤ 8</code>), the GPU runs far below TDP so mantissa-zeroing yields <strong><code>~0%</code></strong> speedup — use bit-exact <strong><code>Zero-Plane 12+4</code></strong> from <a href="zero-plane-bf16-hardware-compression.html">Note #006</a> there instead!
+    </p>
+  </div>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Fixed-RNE Quality (<code>Qwen3.5-0.8B</code>, 186 Linear Layers, <code>17,374</code> Target Tokens)</th>
+        <th class="num">PPL</th>
+        <th class="num">ΔPPL (%)</th>
+        <th class="num">KL Divergence</th>
+        <th class="num">Top-1 Match</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>BF16 Full</code> (7m, Reference)</td>
+        <td class="num"><code>46.4816</code></td>
+        <td class="num"><code>+0.00%</code></td>
+        <td class="num"><code>0.0000</code></td>
+        <td class="num"><code>100.00%</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>W-ONLY BF13</code> (4m, fixed RNE, 0 runtime cost)</strong></td>
+        <td class="num"><strong><code>46.4689</code></strong></td>
+        <td class="num"><strong><code>−0.03%</code></strong></td>
+        <td class="num"><strong><code>0.0024</code></strong></td>
+        <td class="num"><strong><code>96.82%</code></strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>W-ONLY BF12</code> (3m, fixed RNE, 0 runtime cost)</strong></td>
+        <td class="num"><strong><code>46.3748</code></strong></td>
+        <td class="num"><strong><code>−0.23%</code></strong></td>
+        <td class="num"><strong><code>0.0065</code></strong></td>
+        <td class="num"><strong><code>94.85%</code></strong></td>
+      </tr>
+      <tr>
+        <td><code>W-ONLY BF11</code> (2m, quality cliff!)</td>
+        <td class="num"><code>47.4311</code></td>
+        <td class="num"><code>+2.04%</code></td>
+        <td class="num"><code>0.0249</code></td>
+        <td class="num"><code>90.19%</code></td>
+      </tr>
+      <tr>
+        <td><code>BF13 A+W</code> (4m, fixed RNE)</td>
+        <td class="num"><code>46.5755</code></td>
+        <td class="num"><code>+0.20%</code></td>
+        <td class="num"><code>0.0039</code></td>
+        <td class="num"><code>95.97%</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>BF12 A+W</code> (3m, beats block-32 <code>MXFP8</code> on KL w/ 0 scales!)</strong></td>
+        <td class="num"><code>46.5620</code></td>
+        <td class="num"><code>+0.17%</code></td>
+        <td class="num"><strong><code>0.0125</code></strong></td>
+        <td class="num"><code>92.73%</code></td>
+      </tr>
+    </tbody>
+  </table>
+  <p>
+    Even when quantizing <em>both</em> activations and weights, <code>BF12 A+W</code> (<code>KL = 0.0125</code> on 17,374 tokens; <code>KL = 0.0128</code> vs official block-32 <code>MXFP8</code> <code>KL = 0.0131</code> in our controlled 8,176-token head-to-head) preserves BF16's full 8-bit exponent without any block scaling factors — while offline <strong><code>W-ONLY BF13</code></strong> (<code>KL = 0.0024</code>, <code>−0.03%</code> ΔPPL) and <strong><code>W-ONLY BF12</code></strong> (<code>KL = 0.0065</code>, <code>−0.23%</code> ΔPPL) deliver free, drop-in power-wall clock gains on every stock BF16 GEMM kernel shipping today.
+  </p>
+
+  <div class="post-nav">
+    <a href="../index.html">← all notes</a>
+    <a href="b300-rf-ports-tmem-dualdie-and-pcie-tma.html">#011 b300 rf ports, tmem, dual-die &amp; pcie tma →</a>
+  </div>
+</article>
+
+<footer class="footer">
+  <div class="footer-inner">
+    <div>blackwellsmatter.com · #012 · 2026-12-08</div>
+    <div class="footer-links">
+      <a href="../index.html">notes</a>
+      <a href="../card.html?card=10">x-card</a>
+      <a href="https://github.com/kacper-daftcode/blackwell-isa">blackwell-isa</a>
+      <a href="https://github.com/kacper-daftcode/vLLM-Moet">vLLM-Moet</a>
+    </div>
+  </div>
+</footer>
+<!--/email_off-->
+</body>
+</html>

@@ -34,10 +34,10 @@
     </div>
     <!-- "Latest" and "Notes" are refreshed from the list below by assets/site.js -->
     <dl class="tb-meta">
-      <div><dt>Latest</dt><dd><a data-latest href="posts/sm120-mxint8-dcc-and-p2p-trap.html">#010 · 2026-12-08</a></dd></div>
+      <div><dt>Latest</dt><dd><a data-latest href="posts/b300-1100w-power-wall-nvint4-and-bf13.html">#012 · 2026-12-08</a></dd></div>
       <div><dt>Silicon</dt><dd>GB202 · GB100 · B300</dd></div>
       <div><dt>Encoding</dt><dd>128-bit SASS · 0 OPEX</dd></div>
-      <div><dt>Notes</dt><dd data-count>10 published</dd></div>
+      <div><dt>Notes</dt><dd data-count>12 published</dd></div>
       <div><dt>Status</dt><dd class="live"><span class="dot-live"></span>MEASURED</dd></div>
     </dl>
   </section>
@@ -88,10 +88,44 @@
   <section id="posts">
     <div class="sec-label">
       <span>field notes</span>
-      <span>10 published · newest first</span>
+      <span>12 published · newest first</span>
     </div>
 
     <div class="post-list">
+
+      <a class="post-item" href="posts/b300-1100w-power-wall-nvint4-and-bf13.html">
+        <div class="post-meta">
+          <div class="post-meta-left">
+            <span class="post-num">#012</span>
+            <span>2026-12-08</span>
+            <span class="post-topic">b300 · 1100w power wall · nvfp4 · hbm3e · bf13/bf12</span>
+          </div>
+          <span class="post-metric">4.88× NVFP4 · −186 W HBM3e · +9.85% BF12</span>
+        </div>
+        <h2 class="post-title">The 1100 W Power-Wall Reality on B300: Why NVFP4/NVINT4 Beat FP8 by 2.41–2.56× (and BF16 by 4.88×), −186 W HBM3e Zero-Plane &amp; Offline W-ONLY BF13/BF12</h2>
+        <p class="post-excerpt">
+          Apples-to-apples B300 <code>1100 W</code> matrix: full-HBM 8-copy <code>cuBLASLt NVFP4</code> hits <code>6,673 TF</code> (<code>4.88×</code> BF16, <code>2.56×</code> FP8), SMEM-only <code>NVINT4</code> hits <code>8.85 PF</code> (<code>4.73×</code>) &amp; <code>2:4</code> sparse hits <code>14.61 PF</code> (<code>98.8%</code> peak, <code>13.5 PF/kW</code>); direct NVML HBM3e Zero-Plane drops <code>233.6 → 47.3 W</code> (<code>4.94×</code>); and overflow-safe offline <code>W-ONLY BF13/BF12</code> yields <code>+7.41%/+9.85%</code> B300 <code>cuBLAS</code> &amp; <code>+3.29%/+4.47%</code> real 8B E2E prefill (<code>0</code> kernel edits).
+        </p>
+        <pre class="ascii-strip"><span class="dm">B300 1100W Wall:</span> <span class="em">cuBLASLt NVFP4 6,673 TF</span> (4.88× BF16, 2.56× FP8) · <span class="hi">2:4 SP 14.61 PF</span> (98.8% peak, 13.5 PF/kW)
+<span class="dm">HBM3e &amp; BF12:</span>    <span class="em">HBM3e 233.6→47.3 W</span> (−186.3 W, 4.94×) · <span class="hi">W-ONLY BF12 +9.85% GEMM / +4.47% 8B E2E</span> (KL 0.0065)</pre>
+      </a>
+
+      <a class="post-item" href="posts/b300-rf-ports-tmem-dualdie-and-pcie-tma.html">
+        <div class="post-meta">
+          <div class="post-meta-left">
+            <span class="post-num">#011</span>
+            <span>2026-12-08</span>
+            <span class="post-topic">b300 · rf ports · tmem · dual-die l2 · sm120 host tma</span>
+          </div>
+          <span class="post-metric">+50.5% FFMA2 · 3.24× STTM · 16.37 TB/s L2</span>
+        </div>
+        <h2 class="post-title">Inside B300's Hidden Execution &amp; Fabric Laws: FFMA2's 6-Read RF Wall (+50.5%), STTM.16x256b's 3.24× Cliff, 16.37 TB/s Dual-Die L2 &amp; SM120 Host-RAM TMA</h2>
+        <p class="post-excerpt">
+          Non-clobbered B300 <code>FFMA2</code> hits a <code>3.00 cy</code> RF-port wall (<code>0</code> bank penalty), drops to <code>2.125 cy</code> with <code>1× .reuse + yield=1</code> (<code>yield=0</code> kills <code>.reuse</code> 100%) and <code>2.00 cy</code> with <code>UR</code> (<code>+50.5%</code>); equal-16KB <code>STTM.16x256b</code> has a <code>3.24×</code> cliff while clean zero-atomic <code>LDS.128</code> retains <code>96.3%</code>; 50/50 striped dual-die L2 hits <code>16.37 TB/s</code> (<code>0/3</code> GreenCtx isolation); plus SM120 <code>52.2 GB/s</code> Host-RAM TMA &amp; <code>175 µs</code> vs <code>1.3 µs</code> clock ramp.
+        </p>
+        <pre class="ascii-strip"><span class="dm">B300 RF &amp; TMEM:</span>  <span class="em">FFMA2_R_R_UR_R 2.00 cy</span> (+50.5%) · <span class="rd">STTM.16x256b 3.24×</span> · <span class="rd">tcgen05.cp +37.2%</span> · <span class="hi">LDS.128 96.3%</span>
+<span class="dm">Fabric &amp; PCIe:</span>   <span class="em">Dual-Die L2 16.37 TB/s</span> (0/3 GreenCtx) · <span class="hi">SM120 Host TMA 52.2 GB/s</span> · <span class="rd">175 µs vs 1.3 µs ramp</span></pre>
+      </a>
 
       <a class="post-item" href="posts/sm120-mxint8-dcc-and-p2p-trap.html">
         <div class="post-meta">

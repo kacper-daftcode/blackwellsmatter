@@ -1,0 +1,479 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>#011 Inside B300's Hidden Execution &amp; Fabric Laws: FFMA2's 6-Read RF Wall (+50.5%), STTM.16x256b's 3.24× Cliff, 16.37 TB/s Dual-Die L2 &amp; SM120 Host-RAM TMA — blackwellsmatter.com</title>
+<meta name="description" content="Silicon-verified B300 sm_103a and SM120 execution and fabric laws: FFMA2 6-register-read RF port wall (3.00 -> 2.125 cy w/ 1x .reuse + yield=1, 2.00 cy w/ UR), equal-16KB STTM.16x256b 3.24x cliff, tcgen05.cp +37.2% MMA stall, clean zero-atomic SMEM concurrency (96.3% LDS.128, 99.6% STS.128), symmetric 16.37 TB/s dual-die L2 + cuGreenCtxCreate 0/3 die isolation, SM120 52.2 GB/s Host-RAM TMA + 22.2 GB/s P2P UBLKRED, and sub-ms clock oscilloscope.">
+<link rel="stylesheet" href="../assets/style.css?v=3">
+<script src="../assets/site.js?v=3" defer></script>
+</head>
+<body>
+<!--email_off-->
+
+<header class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="../index.html">blackwellsmatter<span>.com</span></a>
+    <div class="nav-right">
+      <nav class="nav-links">
+        <a href="../index.html#posts" class="active">notes</a>
+        <a href="../index.html#tools">tools</a>
+        <a href="../card.html">cards</a>
+      </nav>
+      <div class="measured-pill"><span class="dot-live"></span>MEASURED</div>
+    </div>
+  </div>
+</header>
+
+<article class="article">
+  <div class="article-crumb"><a href="../index.html">← blackwellsmatter.com</a> / #011 · 2026-12-08</div>
+
+  <header class="article-head">
+    <div class="article-kicker">
+      <span>note #011 · b300 rf ports · tmem/smem · dual-die l2 · sm120 host tma</span>
+      <span>hgx b300 sm_103a (148 sm) · rtx pro 6000 sm_120a (188 sm) · cuda 13.3</span>
+    </div>
+    <h1 class="article-title">Inside B300's Hidden Execution &amp; Fabric Laws: <code>FFMA2</code>'s 6-Read RF Wall (<code>+50.5%</code>), <code>STTM.16x256b</code>'s <code>3.24×</code> Cliff, <code>16.37 TB/s</code> Dual-Die L2 &amp; SM120 Host-RAM TMA</h1>
+    <p class="article-sub">FFMA2_R_R_UR_R hits 2.00 cy ALU floor (+50.5%, yield=0 kills .reuse 100%) · equal-16KB STTM 3.24× / LDTM 2.78× cliffs · tcgen05.cp stalls MMA +37.2% while clean zero-atomic LDS.128 keeps 96.3% · 1 KiB dual-die L2 symmetry (5.43 TB/s NV-HBI, 0/3 GreenCtx isolation) · 52.2 GB/s Host-RAM TMA &amp; 175 µs vs 1.3 µs clock ramp</p>
+    <div class="telemetry-grid">
+      <div><div class="t-val em">+41.2% / +50.5%</div><div class="t-lbl">FFMA2 RF-PORT WALL</div><div class="t-sub">3.00 → 2.125 cy w/ 1× .reuse · 2.00 cy w/ UR</div></div>
+      <div><div class="t-val">3.24× / +37.2%</div><div class="t-lbl">STTM CLIFF &amp; tcgen05.cp</div><div class="t-sub">247 vs 800 B/cy · LDS.128 keeps 96.3%!</div></div>
+      <div><div class="t-val">16.37 TB/s · 0/3</div><div class="t-lbl">DUAL-DIE L2 &amp; GREEN CTX</div><div class="t-sub">1 KiB homing · 5.4 TB/s NV-HBI · 0/3 die-isolated</div></div>
+      <div><div class="t-val">52.2 / 22.2 GB/s</div><div class="t-lbl">SM120 HOST TMA &amp; UBLKRED</div><div class="t-sub">92% of CE · 1.3 µs B300 vs 175 µs SM120 ramp</div></div>
+    </div>
+  </header>
+
+  <h2><span class="idx">01</span> <code>FFMA2_R_R_R_R</code> 6-Register-Read RF Port Wall (<code>3.00 → 2.125 / 2.00 cy</code>)</h2>
+  <p>
+    In <a href="b300-sm103a-execution-map.html">Note #007</a> we saw that packed FP32 <code>FFMA2</code> (2× FP32 FMA = 4 FLOPs/insn) ran at <code>3.01 cy/insn</code> under <code>4w/SMSP</code> — only <code>66.7%</code> of B300's <code>2.00 cy</code> FP32×2 ALU rate. Was that a register-file bank conflict (<code>mod-8</code> alignment) or a hard register-file read-port bandwidth wall? To settle it cleanly, we built a strictly non-clobbered 16× unrolled ELF-patched sweep (<code>Rd = {R22..R36}</code> disjoint from live initialized sources <code>Ra, Rb, Rc</code>, plus native <code>ptxas</code> <code>LDCU.64 UR8</code> emission for <code>FFMA2_R_R_UR_R</code>), verified every patched cubin with <code>nvdisasm -c -hex</code> and <code>compute-sanitizer --tool memcheck</code> (<code>0 errors</code>), and checked exact numeric outputs across all 80 sweep rows (<code>0</code> NaN/Inf).
+  </p>
+
+  <figure class="fig">
+    <img src="../assets/figs/fig_b300_rf_tmem_smem.png" alt="B300 FFMA2 6-register-read RF port wall dropping from 3.00 cy to 2.125 cy with 1x .reuse + yield=1 and 2.00 cy with UR, alongside equal-16KB STTM/LDTM TMEM cliffs and clean zero-atomic SMEM concurrency">
+    <figcaption><strong>Figure 1.</strong> (A) Non-clobbered B300 <code>FFMA2</code> throughput (<code>stall=1</code>): all <code>mod-8</code> bank alignments hit a flat <code>3.00 cy/FFMA2/SMSP</code> RF read-port wall; <code>yield=0</code> nullifies <code>.reuse</code> 100%, any single <code>.reuse</code> + <code>yield=1</code> drops to <code>2.125 cy</code> (<code>+41.2%</code>), and <code>FFMA2_R_R_UR_R</code> reaches the exact <code>2.00 cy</code> FP32×2 hardware floor (<code>+50.5%</code>). (B) Equal-16 KB/iter B300 TMEM port bandwidth (<code>STTM.16x256b</code> <code>3.24×</code> cliff, <code>tcgen05.cp</code> <code>+37.2%</code> MMA stall) vs clean zero-atomic SMEM concurrency (<code>96.3%</code> <code>LDS.128</code>, <code>99.6%</code> <code>STS.128</code>, <code>+0.00%</code> MMA).</figcaption>
+  </figure>
+
+  <table>
+    <thead>
+      <tr>
+        <th>B300 <code>FFMA2</code> Variant (<code>stall=1</code>, Non-Clobbered)</th>
+        <th><code>.reuse</code></th>
+        <th><code>yield</code></th>
+        <th class="num"><code>1w</code></th>
+        <th class="num"><code>2w/SP</code></th>
+        <th class="num"><code>4w/SP</code></th>
+        <th class="num">Speedup (<code>4w/SP</code>)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>RRR DIFF%8 (R8, R2, Rd)</code> <code>[0,2,Rd]</code></td>
+        <td><code>none</code></td>
+        <td><code>1</code></td>
+        <td class="num"><code>3.56 cy</code></td>
+        <td class="num"><code>6.00 cy</code></td>
+        <td class="num"><code>12.07 cy</code></td>
+        <td class="num"><code>1.000×</code> (3.00 cy/op)</td>
+      </tr>
+      <tr>
+        <td><code>RRR 3×SAME%8 (R8, R16, R40)</code> <code>[0,0,0]</code></td>
+        <td><code>none</code></td>
+        <td><code>1</code></td>
+        <td class="num"><code>3.56 cy</code></td>
+        <td class="num"><code>6.00 cy</code></td>
+        <td class="num"><code>12.00 cy</code></td>
+        <td class="num"><code>0</code> bank penalty</td>
+      </tr>
+      <tr>
+        <td><code>RRR DIFF%8 (R8, R2, Rd)</code> — <strong>yield trap!</strong></td>
+        <td><code>Ra+Rb</code></td>
+        <td><strong><code>0 (YIELD)</code></strong></td>
+        <td class="num"><code>3.56 cy</code></td>
+        <td class="num"><code>6.00 cy</code></td>
+        <td class="num"><code>12.00 cy</code></td>
+        <td class="num"><strong><code>.reuse</code> 100% dead</strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>RRR</code> (any <code>mod-8</code>, <code>Rc=Rd</code> or 3-src)</strong></td>
+        <td><strong>any <code>1×</code> (<code>Ra</code>/<code>Rb</code>/<code>Rc</code>)</strong></td>
+        <td><strong><code>1 (NO-YIELD)</code></strong></td>
+        <td class="num"><code>2.63 cy</code></td>
+        <td class="num"><strong><code>4.25 cy</code></strong></td>
+        <td class="num"><strong><code>8.53 cy</code></strong></td>
+        <td class="num"><strong><code>+41.2%</code></strong> (2.125 cy/op)</td>
+      </tr>
+      <tr>
+        <td><code>RRR SAMEREG (R8, R8, Rd/R8)</code></td>
+        <td><code>none</code> / <code>Ra+Rb</code></td>
+        <td><code>1</code></td>
+        <td class="num"><code>2.63 cy</code></td>
+        <td class="num"><code>4.00 cy</code></td>
+        <td class="num"><code>8.06–8.15 cy</code></td>
+        <td class="num"><code>+48.1%</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>FFMA2_R_R_UR_R (R2, UR8, Rd/R4)</code></strong></td>
+        <td><strong><code>none</code> (0 needed)</strong></td>
+        <td><strong><code>1</code></strong></td>
+        <td class="num"><strong><code>2.63 cy</code></strong></td>
+        <td class="num"><strong><code>4.00 cy</code></strong></td>
+        <td class="num"><strong><code>8.02 cy</code></strong></td>
+        <td class="num"><strong><code>+50.5%</code></strong> (2.00 cy floor!)</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <ul>
+    <li><strong>Silicon mechanism proven:</strong> Each B300 SMSP register file delivers <strong>1× 64-bit register pair (2× 32-bit) per cycle</strong> to <code>FFMA2</code>, while the FP32×2 execution pipe runs at <code>2.00 cy/FFMA2</code>. Reading 3 distinct 64-bit general-register sources (6× 32-bit reads) saturates the RF read port at a flat <strong><code>3.00 cy/FFMA2</code></strong> across every <code>mod-8</code> bank alignment (zero bank-conflict penalty).</li>
+    <li><strong>Live silicon proof of NVIDIA's yield-gated <code>.reuse</code> law:</strong> Cutting general RF reads from 3 → 2 with <strong>any single <code>.reuse</code> bit</strong> + <code>yield=1</code> drops <code>2w/SP</code> from <code>6.00 → 4.25 cy</code> and <code>4w/SP</code> from <code>12.07 → 8.53 cy</code> (<code>+41.2%</code>; the <code>0.25 cy</code> overhead above <code>4.00</code> is the 16-insn loop-boundary operand-collector refill). Flipping the control word to <code>yield=0</code> (<code>YIELD</code>) flushes the reuse cache and returns straight to <code>6.00 / 12.00 cy</code> — <strong>100% nullifying <code>.reuse</code></strong>.</li>
+    <li><strong>Compiler rule for <code>cubit</code>, FA4 &amp; FlashMLA:</strong> In softmax / online-rescaling loops, always hoist loop-invariant 64-bit constants (<code>log2(e)</code>, scale pairs) into uniform registers via <strong><code>FFMA2_R_R_UR_R</code></strong> (<code>Rb = UR</code>). It permanently removes the 3rd general RF read, hits the exact <code>2.00 cy</code> hardware floor (<code>4.00 / 8.02 cy</code>, <code>+50.5%</code> vs <code>reuse=none</code>), and beats <code>.reuse</code> by <strong><code>+6.4%</code></strong> with zero loop-edge refill cost. When all three operands must stay in general registers, mark at least one invariant source <code>.reuse</code> AND strictly enforce <code>yield=1</code> (<code>NO-YIELD</code>).</li>
+  </ul>
+
+  <h2><span class="idx">02</span> TMEM &amp; SMEM Port Physics: <code>STTM.16x256b</code>'s <code>3.24×</code> Cliff, <code>tcgen05.cp</code>'s <code>+37.2%</code> MMA Stall &amp; Debunking Naive SMEM Starvation</h2>
+  <p>
+    In <a href="b300-sm103a-execution-map.html">Note #007</a> we exposed the <code>LDTM.16x256b</code> read cliff in shipping DeepGEMM kernels. Extending the probe across the full B300 TMEM and SMEM port matrix at <strong>equal 16 KB/iter payloads</strong> (148 SMs, 4 warps/CTA, 1,000 iters, with every inner loop verified via <code>cuobjdump -sass</code> for zero dead-code elimination and zero spurious <code>IMAD.MOV</code>) reveals three sharp hardware laws — and cleanly debunks a subtle SMEM benchmarking artifact.
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>B300 TMEM Instruction (148 SMs, 4 warps/CTA)</th>
+        <th class="num">Payload / iter</th>
+        <th class="num">Cycles / iter</th>
+        <th class="num">BW / SM</th>
+        <th class="num">vs <code>32x32b.x32</code></th>
+        <th class="num">Concurrent MMA Stall</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl">
+        <td><strong><code>STTM.32x32b.x32</code></strong></td>
+        <td class="num"><code>16 KB</code></td>
+        <td class="num"><strong><code>20.47 cy</code></strong></td>
+        <td class="num"><strong><code>800.4 B/cy</code></strong></td>
+        <td class="num"><code>1.00×</code></td>
+        <td class="num"><strong><code>+1.7%</code></strong> (dual-port!)</td>
+      </tr>
+      <tr>
+        <td><strong><code>STTM.16x256b.x8</code></strong> (equal 16 KB!)</td>
+        <td class="num"><code>16 KB</code></td>
+        <td class="num"><code>66.23 cy</code></td>
+        <td class="num"><strong><code>247.4 B/cy</code></strong></td>
+        <td class="num"><strong><code>3.24× slower</code></strong></td>
+        <td class="num">—</td>
+      </tr>
+      <tr>
+        <td><code>STTM.16x256b.x4</code></td>
+        <td class="num"><code>8 KB</code></td>
+        <td class="num"><code>32.72 cy</code></td>
+        <td class="num"><code>250.3 B/cy</code></td>
+        <td class="num"><code>3.20× slower</code></td>
+        <td class="num">—</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>LDTM.32x32b.x32</code></strong></td>
+        <td class="num"><code>16 KB</code></td>
+        <td class="num"><strong><code>26.95 cy</code></strong></td>
+        <td class="num"><strong><code>607.9 B/cy</code></strong></td>
+        <td class="num"><code>1.00×</code></td>
+        <td class="num"><code>+2.1%</code> (<code>65.51 cy</code>)</td>
+      </tr>
+      <tr>
+        <td><strong><code>LDTM.16x256b.x8</code></strong> (equal 16 KB!)</td>
+        <td class="num"><code>16 KB</code></td>
+        <td class="num"><code>74.95 cy</code></td>
+        <td class="num"><strong><code>218.6 B/cy</code></strong></td>
+        <td class="num"><strong><code>2.78× slower</code></strong></td>
+        <td class="num">—</td>
+      </tr>
+      <tr>
+        <td><code>LDTM.16x256b.x4</code></td>
+        <td class="num"><code>8 KB</code></td>
+        <td class="num"><code>34.70 cy</code></td>
+        <td class="num"><code>236.1 B/cy</code></td>
+        <td class="num"><code>2.58× slower</code></td>
+        <td class="num">—</td>
+      </tr>
+      <tr>
+        <td><strong><code>tcgen05.cp.128x256b</code></strong> (SMEM → TMEM)</td>
+        <td class="num"><code>4 KB</code></td>
+        <td class="num"><code>64.3–76.3 cy</code></td>
+        <td class="num"><strong><code>53.7–63.7 B/cy</code></strong></td>
+        <td class="num"><code>12.6–14.9× slower</code></td>
+        <td class="num"><strong><code>+37.2%</code></strong> (<code>64.17→88.06</code>!)</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <ul>
+    <li><strong>Never feed TMEM with <code>STTM.16x256b</code> or <code>tcgen05.cp</code> alongside live MMA:</strong> At equal 16 KB/iter, <code>STTM.16x256b.x8</code> caps at <code>247.4 B/cy/SM</code> (<strong><code>3.24×</code> slower</strong> than <code>STTM.32x32b.x32</code> at <code>800.4 B/cy/SM</code>), mirroring <code>LDTM.16x256b.x8</code>'s <strong><code>2.78×</code> cliff</strong> (<code>218.6</code> vs <code>607.9 B/cy/SM</code>). Worse, <code>tcgen05.cp.128x256b</code> delivers only <strong><code>53.7–63.7 B/cy/SM</code></strong> AND stalls concurrent <code>tcgen05.mma</code> (<code>M128×N128 FP8</code>) by <strong><code>+37.2%</code></strong> (<code>64.17 → 88.06 cy/MMA</code>) — directly refuting the "free overlap" assumption in <code>arXiv:2512.02189</code>! By contrast, 4-warp <code>STTM.32x32b.x32</code> uses TMEM's dedicated warp port (<code>+1.7%</code> MMA overhead, <code>64.17 → 65.27 cy</code>), making <code>LDS + STTM.32x32b</code> far superior when initializing/reloading TMEM during live tensor math. Lifecycle costs: <code>tcgen05.alloc = 172–204 cy</code>, <code>tcgen05.dealloc = 197–208 cy</code>.</li>
+  </ul>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Clean Zero-Atomic SMEM Concurrency (<code>512 × 8</code> ops, 100% <code>%clock64</code> Nested)</th>
+        <th class="num">Cycles</th>
+        <th class="num">SMEM BW / SM</th>
+        <th class="num">Retained / Delta</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>4-warp LDS.128 ALONE</code></td>
+        <td class="num"><code>71.55 cy/8op</code></td>
+        <td class="num"><code>229.0 B/cy</code></td>
+        <td class="num"><code>100.0%</code> (ref)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>4-warp LDS.128 + tcgen05 M128×N256 FP8</code></strong></td>
+        <td class="num"><strong><code>74.29 cy/8op</code></strong></td>
+        <td class="num"><strong><code>220.5 B/cy</code></strong></td>
+        <td class="num"><strong><code>96.3%</code> retained</strong> (<code>1.038×</code>)</td>
+      </tr>
+      <tr>
+        <td><code>4-warp LDS.128 + tcgen05 M128×N128 FP8</code></td>
+        <td class="num"><code>81.94 cy/8op</code></td>
+        <td class="num"><code>199.9 B/cy</code></td>
+        <td class="num"><strong><code>87.3%</code> retained</strong> (<code>1.145×</code>)</td>
+      </tr>
+      <tr>
+        <td><code>4-warp STS.128 ALONE</code></td>
+        <td class="num"><code>151.54 cy/8op</code></td>
+        <td class="num"><code>108.1 B/cy</code></td>
+        <td class="num"><code>100.0%</code> (ref)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>4-warp STS.128 + tcgen05 M128×N256 / N128</code></strong></td>
+        <td class="num"><strong><code>152.18 cy/8op</code></strong></td>
+        <td class="num"><strong><code>107.7 B/cy</code></strong></td>
+        <td class="num"><strong><code>99.6%</code> retained</strong> (<code>1.004×</code>)</td>
+      </tr>
+      <tr>
+        <td><code>tcgen05 M128×N256 / N128</code> + <code>4-warp LDS/STS.128</code></td>
+        <td class="num"><code>128.14 / 64.14 cy</code></td>
+        <td class="num">—</td>
+        <td class="num"><strong><code>+0.00%</code> MMA stall</strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="callout amber">
+    <div class="callout-title">Methodology Warning: How SMEM <code>atomicAdd</code> Polling Fakes Severe (&gt;5×) Starvation</div>
+    <p>
+      In our first pass on SMEM contention, the concurrent 4-warp <code>LDS.128</code> loop checked a stop flag via <code>atomicAdd(&amp;done_flag, 0u)</code> in shared memory every 8 loads while the solo baseline ran a fixed trip count without atomics — manufacturing a dramatic <strong>&gt;5× apparent SMEM starvation artifact</strong> (and <code>ptxas</code> silently DCE'd an unguarded solo <code>STS.128</code> loop to <code>0.00 cy</code>!). Eliminating the SMEM atomic, verifying exact <code>8× LDS.128</code> / <code>8× STS.128</code> SASS op counts, and proving 100% overlap via pre/post <code>%clock64</code> nesting timestamps debunked that artifact completely: B300's SMEM crossbar cleanly serves both <code>tcgen05.mma</code> (<strong><code>+0.00%</code> stall</strong>) and 4-warp <code>LDS.128</code> (<strong><code>96.3%</code></strong> under <code>M128×N256</code>, <strong><code>87.3%</code></strong> under <code>M128×N128</code>) / <code>STS.128</code> (<strong><code>99.6%</code></strong>) simultaneously. Never poll shared-memory atomics inside a timed SMEM microbenchmark.
+    </p>
+  </div>
+
+  <h2><span class="idx">03</span> B300 Dual-Die L2 Physics (<code>1 KiB</code> Zero-Replication Homing, <code>16.37 TB/s</code> Striped L2) &amp; <code>cuGreenCtxCreate</code> Non-Isolation</h2>
+  <p>
+    B300 packages 148 SMs across two compute dies stitched by a <code>10 TB/s</code> bidirectional (<code>5 TB/s/dir</code>) NV-HBI bridge. Probing a <code>148 × 51</code> L2-hit latency correlation matrix splits the chip cleanly into <strong>Die 0 = 72 SMs</strong> (min intra-die correlation <code>+0.864</code>) and <strong>Die 1 = 76 SMs</strong> (max cross-die correlation <code>−0.184</code>). Every <strong><code>1 KiB</code> block</strong> (8 consecutive 128 B cache lines) is strictly single-homed on one die — local hits measure <code>275–283 cy</code> vs <code>305–336 cy</code> over NV-HBI (<code>+22–44 cy</code>) with <strong>zero cross-die L2 replication</strong>.
+  </p>
+  <p>
+    How fast is NV-HBI under full load? To avoid CTA-imbalance artifacts, we probed <code>8,192</code> 1-KiB blocks to isolate exact Die-0 and Die-1 block pools, enforced <strong>exact <code>4 CTAs/SM</code> residency</strong> (<code>288</code> Die-0 CTAs, <code>304</code> Die-1 CTAs, <code>592</code> full-chip CTAs via <code>52 KB</code> SMEM + atomic arrival barrier), and measured equal working-set sizes <code>N = 512 / 1,024 / 2,048</code> blocks (<code>0.5–2.0 MiB</code>, 100% L2-resident):
+  </p>
+
+  <figure class="fig">
+    <img src="../assets/figs/fig_b300_dualdie_host_tma.png" alt="B300 symmetric dual-die L2 and NV-HBI bandwidth peaking at 16.37 TB/s with 50/50 striping and 0/3 GreenCtx die isolation, plus SM120 52.2 GB/s Host-RAM TMA / 22.2 GB/s P2P UBLKRED and B300 1.3 us vs SM120 175 us cold-launch clock oscilloscope">
+    <figcaption><strong>Figure 2.</strong> (A) Equal-block-count symmetric B300 L2 bandwidth (<code>N=512</code>, <code>4 CTAs/SM</code>): Die 0 and Die 1 are perfectly symmetric (<code>~70.6–71.1 GB/s/SM</code> local, <code>4.97–5.43 TB/s</code> NV-HBI = <code>97–102%</code> of local); 50/50 dual-die striping boosts single-die bandwidth by <code>+65–70%</code> and hits <code>16.37 TB/s</code> chip-wide, while <code>cuGreenCtxCreate</code> fails to isolate dies across all 3 flags. (B) SM120 native PCIe Gen5 Host-RAM TMA (<code>52.2 GB/s</code>) and P2P <code>UBLKRED</code> (<code>22.2 GB/s</code>). (C) Cold-launch clock oscilloscope: B300 reaches <code>1,860 MHz</code> in <code>1.3 µs</code> vs SM120's <code>175 µs</code> VRM ramp (<code>−17%</code> short-kernel tax).</figcaption>
+  </figure>
+
+  <table>
+    <thead>
+      <tr>
+        <th>B300 Dual-Die L2 Traffic (Exact <code>4 CTAs/SM</code>)</th>
+        <th class="num">CTAs</th>
+        <th class="num"><code>N=512</code> (0.5 MiB)</th>
+        <th class="num"><code>N=1024</code> (1.0 MiB)</th>
+        <th class="num"><code>N=2048</code> (2.0 MiB)</th>
+        <th class="num">Per-SM (<code>N=512</code>)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>Die0 (72 SM) → Die0</code> (LOCAL)</td>
+        <td class="num"><code>288</code></td>
+        <td class="num"><code>5,086.6 GB/s</code></td>
+        <td class="num"><code>5,160.5 GB/s</code></td>
+        <td class="num"><code>5,031.8 GB/s</code></td>
+        <td class="num"><code>70.65 GB/s/SM</code></td>
+      </tr>
+      <tr>
+        <td><code>Die0 (72 SM) → Die1</code> (NV-HBI)</td>
+        <td class="num"><code>288</code></td>
+        <td class="num"><code>4,972.5 GB/s</code></td>
+        <td class="num"><code>4,914.9 GB/s</code></td>
+        <td class="num"><code>4,851.6 GB/s</code></td>
+        <td class="num"><code>69.06 GB/s/SM</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>Die0 (72 SM) → 50/50 BOTH DIES</code></strong></td>
+        <td class="num"><code>288</code></td>
+        <td class="num"><strong><code>8,635.2 GB/s</code></strong></td>
+        <td class="num"><strong><code>8,515.4 GB/s</code></strong></td>
+        <td class="num"><strong><code>8,377.0 GB/s</code></strong></td>
+        <td class="num"><strong><code>119.93</code> (<code>+70%</code>!)</strong></td>
+      </tr>
+      <tr>
+        <td><code>Die1 (76 SM) → Die1</code> (LOCAL)</td>
+        <td class="num"><code>304</code></td>
+        <td class="num"><code>5,400.3 GB/s</code></td>
+        <td class="num"><code>5,317.6 GB/s</code></td>
+        <td class="num"><code>5,220.6 GB/s</code></td>
+        <td class="num"><code>71.06 GB/s/SM</code></td>
+      </tr>
+      <tr>
+        <td><code>Die1 (76 SM) → Die0</code> (NV-HBI)</td>
+        <td class="num"><code>304</code></td>
+        <td class="num"><code>5,371.3 GB/s</code></td>
+        <td class="num"><code>5,434.1 GB/s</code></td>
+        <td class="num"><code>5,299.4 GB/s</code></td>
+        <td class="num"><code>70.68 GB/s/SM</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>Die1 (76 SM) → 50/50 BOTH DIES</code></strong></td>
+        <td class="num"><code>304</code></td>
+        <td class="num"><strong><code>8,930.1 GB/s</code></strong></td>
+        <td class="num"><strong><code>8,815.0 GB/s</code></strong></td>
+        <td class="num"><strong><code>8,802.8 GB/s</code></strong></td>
+        <td class="num"><strong><code>117.50</code> (<code>+65%</code>!)</strong></td>
+      </tr>
+      <tr>
+        <td><code>ALL (148 SM) → Die0 / Die1 ONLY</code> (1/2 L2)</td>
+        <td class="num"><code>592</code></td>
+        <td class="num"><code>10.37 / 11.04 TB/s</code></td>
+        <td class="num"><code>10.68 / 10.25 TB/s</code></td>
+        <td class="num"><code>10.39 / 10.03 TB/s</code></td>
+        <td class="num"><code>70.1–74.6 /SM</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>ALL (148 SM) → 50/50 BOTH DIES</code></strong></td>
+        <td class="num"><code>592</code></td>
+        <td class="num"><strong><code>16,373.6 GB/s</code></strong></td>
+        <td class="num"><strong><code>15,997.2 GB/s</code></strong></td>
+        <td class="num"><strong><code>16,298.0 GB/s</code></strong></td>
+        <td class="num"><strong><code>110.63 GB/s/SM</code></strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <strong>Architectural reversal:</strong> Unidirectional NV-HBI delivers <strong><code>4.97–5.43 TB/s</code></strong> (<code>97–102%</code> of local die bandwidth — matching NVIDIA's <code>5 TB/s/dir</code> spec). NV-HBI is <em>not</em> a bandwidth cliff; the true ceiling is <strong>single-die L2 fan-in (<code>~10.5 TB/s</code>)</strong>. Pulling from both dies' 1-KiB hash buckets concurrently lets each SM feed from local L2 AND NV-HBI in parallel, lifting single-die bandwidth by <strong><code>+65–70%</code></strong> (<code>5.1 → 8.6 TB/s</code> on Die 0, <code>5.4 → 8.9 TB/s</code> on Die 1) and chip-wide L2 to <strong><code>16.37 TB/s</code></strong>.
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>CUDA 13.3 <code>cuDevSmResourceSplitByCount</code> Flag Audit (Target <code>36</code> SMs, <code>Die0=72 / Die1=76</code>)</th>
+        <th class="num">Partitions</th>
+        <th>Measured Die Composition per Green Context</th>
+        <th class="num">Die-Isolated?</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>flag = 0x0</code> (Default — also tested <code>target = 72, 64, 32, 16</code>)</td>
+        <td class="num"><code>3</code> (40 each)</td>
+        <td><code>P0(D0=24,D1=16)</code> · <code>P1(D0=16,D1=24)</code> · <code>P2(D0=16,D1=24)</code><br><em>(at target=72: <code>P0=40/32</code>, <code>P1=28/44</code>; at target=16: <code>8/8</code>!)</em></td>
+        <td class="num"><strong><code>NO (0/3)</code></strong></td>
+      </tr>
+      <tr>
+        <td><code>flag = 0x1</code> (<code>IGNORE_SM_COSCHEDULING</code>)</td>
+        <td class="num"><code>4</code> (36 each)</td>
+        <td><code>P0(20,16)</code> · <code>P1(10,26)</code> · <code>P2(16,20)</code> · <code>P3(26,10)</code></td>
+        <td class="num"><strong><code>NO (0/4)</code></strong></td>
+      </tr>
+      <tr>
+        <td><code>flag = 0x2</code> (<code>MAX_POTENTIAL_CLUSTER_SIZE</code>)</td>
+        <td class="num"><code>3</code> (40 each)</td>
+        <td><code>P0(22,18)</code> · <code>P1(D0=2,D1=38)</code> (closest!) · <code>P2(20,20)</code></td>
+        <td class="num"><strong><code>NO (0/3)</code></strong></td>
+      </tr>
+    </tbody>
+  </table>
+  <p>
+    <strong>Result: <code>0 / 3</code> Green Context flags isolate Die 0 from Die 1 in CUDA 13.3.</strong> Even <code>MAX_POTENTIAL_CLUSTER_SIZE</code> leaves mixed-die partitions (<code>P0=22/18</code>, <code>P1=2/38</code>, <code>P2=20/20</code>). For latency-sensitive multi-die placement, CUDA 13.3 Green Contexts cannot substitute for topology-aware CTA/cluster placement.
+  </p>
+
+  <h2><span class="idx">04</span> SM120 Native Host-RAM TMA (<code>52.2 GB/s</code>), PCIe P2P / Host <code>UBLKRED</code> (<code>22.2 GB/s</code>) &amp; System Timing Laws</h2>
+  <p>
+    Moving to workstation Blackwell (RTX PRO 6000, SM120, PCIe Gen5): Blackwell's Tensor Memory Accelerator (<code>cp.async.bulk</code>) does not stop at local VRAM. We confirmed live on dual PCIe Gen5 SM120 GPUs that <strong>1-thread-per-CTA TMA LOAD &amp; STORE execute natively over BOTH Host DDR5 Pinned RAM and PCIe P2P BAR1</strong> — with zero VRAM staging buffers and zero Copy Engine stream synchronization:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>SM120 PCIe Gen5 Zero-Copy / P2P Path (<code>64 MiB</code>)</th>
+        <th class="num">Measured BW</th>
+        <th class="num">% of CE</th>
+        <th>Notes &amp; Production Role</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl">
+        <td><strong>Host DDR5 Pinned → SMEM <code>TMA 1D</code> (<code>16 KB × 4</code>)</strong></td>
+        <td class="num"><strong><code>52.23 GB/s</code></strong></td>
+        <td class="num"><strong><code>92%</code></strong> (CE <code>57.05</code>)</td>
+        <td>1 thread/CTA; <code>48.5 GB/s</code> @ 1 MiB, <code>52.1 GB/s</code> @ 16 MiB; ideal for KV/MoE offload</td>
+      </tr>
+      <tr>
+        <td>SMEM → Host DDR5 Pinned <code>TMA STORE</code> (<code>16 KB</code>)</td>
+        <td class="num"><code>51.20 GB/s</code></td>
+        <td class="num"><code>90%</code> (CE <code>56.60</code>)</td>
+        <td>Matches <code>STG.256</code> push (<code>51.2 GB/s</code>) with 0 SM warp occupancy</td>
+      </tr>
+      <tr>
+        <td>PCIe P2P <code>TMA LOAD / STORE</code> (<code>GPU A ↔ GPU B</code>)</td>
+        <td class="num"><code>50.9 / 51.2 GB/s</code></td>
+        <td class="num"><code>91%</code> (CE <code>56.30</code>)</td>
+        <td>Matches <code>LDG.128/STG.256</code> P2P; best path for deterministic TP4/TP8 push</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>UBLKRED.ADD.BF16 / F32</code> over PCIe P2P &amp; Host RAM</strong></td>
+        <td class="num"><strong><code>22.20 GB/s</code></strong> (P2P)</td>
+        <td class="num"><code>39%</code></td>
+        <td><strong>Bit-exact HW atomic BF16/FP32 reduction directly into P2P or Host DDR5 RAM!</strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="callout amber">
+    <div class="callout-title">Two Hard Production Rules for SM120 P2P TMA &amp; <code>UBLKRED</code></div>
+    <p>
+      <strong>1. Know when NOT to use P2P <code>UBLKRED</code>:</strong> At <code>22.2 GB/s</code>, PCIe P2P <code>UBLKRED</code> is <code>2.3×</code> slower than phased P2P push (<code>51.2 GB/s</code>). Do <em>not</em> use it in latency-critical deterministic TP4/TP8 decode all-reduce — reserve it for asynchronous background gradient/partial reduction into peer VRAM or Host DDR5 RAM where 1 thread/CTA frees the entire SM.<br>
+      <strong>2. Never combine P2P TMA / <code>UBLKRED</code> with <code>COMP_GENERIC=1</code>:</strong> As proven in <a href="sm120-mxint8-dcc-and-p2p-trap.html">Note #010</a>, <code>cuMemSetAccess</code> silently returns <code>0</code> on compressed VMM buffers, and the first remote PCIe peer access poisons the peer context with <code>CUDA_ERROR_ILLEGAL_ADDRESS (700)</code>.
+    </p>
+  </div>
+
+  <h3>Sub-Millisecond Clock Oscilloscope &amp; Quick-Reference Silicon Laws</h3>
+  <p>
+    Sampling <code>%clock64 / %globaltimer</code> every <code>1.3–1.8 µs</code> from cold idle launch explains a mystery that plagues short-burst LLM decode benchmarks on workstation cards:
+  </p>
+  <ul>
+    <li><strong>SM120 <code>175 µs</code> VRM Ramp vs B300 <code>1.3 µs</code> Instant Boost:</strong> From its <code>~14 W</code> idle state, RTX PRO 6000 launches cold kernels at <strong><code>2,424–2,435 MHz</code></strong> (<code>t = 1.8–5.2 µs</code>), stepping through <code>2,570 → 2,622 → 2,794 → 2,856 MHz</code> before finally hitting <strong><code>2,920.5 MHz</code> at <code>t = 177.5 µs</code></strong> — a hidden <strong><code>−17%</code> short-kernel tax</strong> on sparse bursts. B300 SXM6 keeps its VRM hot (<code>~182 W</code> idle) and launches straight at <strong><code>1,860.1 MHz</code> in <code>1.3 µs</code></strong> (reaching <code>1,920.0 MHz</code> by <code>53.8 µs</code>).</li>
+    <li><strong><code>LDG.256 .cs</code> (<code>v4.u64</code>) &amp; Memory R/W Turnaround:</strong> On B300 HBM3e, <code>LDG.256 .cs</code> reaches <strong><code>7,338.4 GB/s</code></strong> on 1 GiB streaming (<code>95.6%</code> of <code>7.67 TB/s</code> spec; <code>+18.1%</code> over <code>LDG.128 .nc</code> at <code>6,214.9 GB/s</code> on 512 MiB, where <code>LDG.256</code> hits <code>6,782 GB/s</code>). Dense mixed R/W turnaround costs <strong><code>−10.8%</code></strong> at <code>50R:50W</code> on B300 HBM3e (<code>6,786 → 6,057 GB/s</code>; <code>25R:75W</code> <code>−16.9%</code>) and <strong><code>−9.8%</code></strong> on SM120 GDDR7 (<code>1,955 → 1,765 GB/s</code>; <code>25R:75W</code> <code>−14.7%</code>, while pure GDDR7 write <code>1,961 GB/s</code> actually beats pure read <code>1,955 GB/s</code>).</li>
+    <li><strong>MMU / TLB Hierarchy &amp; the B300 <code>1 KB</code> KV Cliff:</strong> L2-clean pointer-chasing (<code>warmup = 2N</code>) across <code>32 GiB</code> proves that <code>cudaMalloc</code> and VMM (<code>2 MiB</code> &amp; <code>512 MiB</code> chunks) all use <strong><code>2 MiB</code> PTEs</strong>, a <strong><code>128–256</code>-entry L1 uTLB</strong> (<code>+10.5 cy</code> miss at <code>256 → 512 MiB</code>: <code>301.9 → 312.2 cy</code> B300, <code>354.6 → 365.1 cy</code> SM120), and a <strong><code>≥16,384</code>-entry L2 TLB covering <code>≥32 GiB</code> flat</strong> (<code>313 cy</code> B300 / <code>366 cy</code> SM120) — falsifying TLB thrashing panic for PagedAttention pools <code>≤32 GiB</code>. However, on B300, <strong><code>1 KB</code> KV blocks suffer a <code>−29%</code> bandwidth cliff</strong> (<code>4,440 GB/s</code> vs <code>6,212–6,333 GB/s</code> for <code>4–16 KB</code> blocks across 32 GiB; SM120 drops only <code>−3.7%</code>).</li>
+    <li><strong><code>PDL</code> (<code>griddepcontrol</code>) True Multi-Kernel Co-Residency:</strong> CUDA Graph + <code>PDL</code> overlaps kernel B <strong><code>49.66 µs</code></strong> (SM120) / <strong><code>49.02 µs</code></strong> (B300) into kernel A's <code>50.0 µs</code> epilogue, cutting wakeup to <strong><code>0.26 µs</code> wait / <code>0.35 µs</code> launch</strong> on SM120 and <strong><code>0.67 µs</code> wait / <code>1.02 µs</code> launch</strong> on dual-die B300 (<code>5.4×</code> lower than B300's <code>3.65 µs</code> non-Graph/non-PDL launch bubble). <code>USETMAXREG</code> (<code>setmaxnreg</code>) costs <code>50–70 cy</code> on B300 and <code>64–69 cy</code> on SM120.</li>
+    <li><strong>Undocumented <code>2:4</code> Sparse <code>2×3:1</code> MUX Crossbar (<code>16/16</code> Verified) &amp; B300 <code>idesc[2]=0</code> Trap:</strong> Exhaustive 16-nibble (<code>0x0..0xF</code>) probes prove exact <strong><code>16/16</code> 3-way hardware identity</strong> across <code>HMMA.SP</code> (BF16), <code>QMMA.SP</code> (FP8), AND <code>OMMA.SF.SP</code> (NVFP4, both even &amp; odd nibbles) on SM120 as well as <code>tcgen05.mma.sp</code> on B300: hardware uses two 3:1 MUXes (<code>mux0 ∈ {0,1,2}</code> clamping <code>3→2</code>; <code>mux1 ∈ {1,2,3}</code> clamping <code>0→1</code>), so <strong><code>meta=0x5 (1,1)</code> and <code>0xA (2,2)</code> natively broadcast one activation to both weight slots</strong> and <code>0x6 (2,1)</code> swaps channels at 100% sparse speed with zero traps. <strong>B300 silicon trap:</strong> issuing <code>tcgen05.mma.sp</code> with <code>idesc</code> bit 2 = <code>0</code> <em>silently executes dense</em> without trapping!</li>
+  </ul>
+
+  <div class="post-nav">
+    <a href="b300-1100w-power-wall-nvint4-and-bf13.html">← #012 b300 1100w power wall &amp; bf13/bf12</a>
+    <a href="sm120-mxint8-dcc-and-p2p-trap.html">#010 sm120 mxint8, e5m2 &amp; p2p trap →</a>
+  </div>
+</article>
+
+<footer class="footer">
+  <div class="footer-inner">
+    <div>blackwellsmatter.com · #011 · 2026-12-08</div>
+    <div class="footer-links">
+      <a href="../index.html">notes</a>
+      <a href="../card.html?card=9">x-card</a>
+      <a href="https://github.com/kacper-daftcode/blackwell-isa">blackwell-isa</a>
+      <a href="https://github.com/kacper-daftcode/cubit">cubit</a>
+    </div>
+  </div>
+</footer>
+<!--/email_off-->
+</body>
+</html>
