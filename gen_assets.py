@@ -944,6 +944,252 @@ def fig13_mxe3m4_e0m3_qwen35():
     plt.close(fig)
 
 
+def fig14_b300_qfma4_w6a8():
+    """Note #009 Figure 1: B300 QFMA4 3rd SMSP Pipe (167.7 TF) & 800-Step Eager 53M Pretraining (W6A8)."""
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.0, 4.45), dpi=300)
+    fig.patch.set_facecolor(BG)
+
+    # Panel A: B300 Non-TC Vector ALU Peak TFLOPS (148 SMs)
+    ops = ["FFMA2\n(2×FP32)", "HFMA2\n(2×BF16)", "QADD4\n(4×FP8)", "QMUL4\n(4×FP8)", "QFMA4\n(0x27b)"]
+    tfs = [74.16, 75.98, 94.43, 104.57, 167.70]
+    cols = [RC_C, S9_C, S10_C, S10_C, EM_C]
+    x = np.arange(len(ops))
+    bars = ax1.bar(x, tfs, width=0.56, color=cols, edgecolor=BG, lw=0.8)
+    bars[4].set_edgecolor(EM_HI); bars[4].set_linewidth(1.3)
+    for i, (b, v) in enumerate(zip(bars, tfs)):
+        ax1.text(b.get_x() + b.get_width()/2, v + 3.2, f"{v:.1f} TF",
+                 ha="center", va="bottom", fontsize=7.6, fontweight="bold" if i >= 2 else "normal",
+                 color=EM_HI if i == 4 else "#E2E8F0")
+    ax1.annotate("3rd concurrent B300 SMSP pipe!\nQMUL4|FFMA2 89% · QADD4|FFMA2 90%\nQFMA4|FFMA2 57% · Q*|EX2 86–87%\nQ*|HFMA2 = 0% (full serialization!)",
+                 xy=(4.0, 148), xytext=(0.08, 126),
+                 fontsize=6.9, fontweight="bold", color=EM_HI,
+                 bbox=dict(boxstyle="round,pad=0.30", facecolor="#072219", edgecolor=EM_C, lw=0.9),
+                 arrowprops=dict(arrowstyle="->", color=EM_HI, lw=1.0, connectionstyle="arc3,rad=-0.12"))
+    ax1.set_xticks(x); ax1.set_xticklabels(ops, fontsize=7.4, fontweight="bold", color=INK)
+    ax1.set_ylim(0, 196)
+    ax1.set_ylabel("Peak Non-TC Vector ALU Throughput (TFLOPS)")
+    ax1.set_title("A. B300 (148 SM) Hidden Vector FP8 Engine (0x27b–0x27d)", pad=22, fontsize=9.3)
+    ax1.grid(axis="y", linestyle="--", color=GRID); ax1.set_axisbelow(True)
+    ax1.spines["top"].set_visible(False); ax1.spines["right"].set_visible(False)
+
+    # Panel B: 800-Step 100% Eager 53M Transformer Pretraining Val Loss (13.11M Real Tokens)
+    recipes = [
+        "BF16\n(ref)",
+        "W6A8\n(6b×8b!)",
+        "NVINT4\n+H₁₆+.RS",
+        "MXINT8\n(unrot)",
+        "MX-E3M4\n(8b×8b)",
+        "MXFP8\n(official)",
+        "NVFP4\n+SR",
+    ]
+    vals = [4.3897, 4.3966, 4.4059, 4.4200, 4.4234, 4.4299, 4.4683]
+    c2 = [RC_C, EM_C, S10_C, S10_C, S9_C, S9_C, CORAL]
+    y = np.arange(len(recipes))
+    b2 = ax2.barh(y, vals, height=0.58, color=c2, edgecolor=BG, lw=0.8)
+    b2[1].set_edgecolor(EM_HI); b2[1].set_linewidth(1.3)
+    ax2.axvline(4.3897, color="#7DD3FC", linestyle="--", lw=1.0, alpha=0.8)
+    for i, v in enumerate(vals):
+        dpct = (np.exp(v) / np.exp(4.3897) - 1.0) * 100.0
+        tag = f"{v:.4f} ({dpct:+.2f}% PPL)" if i > 0 else f"{v:.4f} (BF16 ref)"
+        ax2.text(v + 0.0025, y[i], tag, va="center", fontsize=7.0,
+                 fontweight="bold" if i in (0, 1, 2) else "normal",
+                 color=EM_HI if i == 1 else ("#FCA5A5" if i == 6 else "#E2E8F0"))
+    ax2.set_yticks(y); ax2.set_yticklabels(recipes, fontsize=7.2, fontweight="bold", color=INK)
+    ax2.invert_yaxis()
+    ax2.set_xlim(4.37, 4.535)
+    ax2.set_xlabel("Held-Out Validation Loss @ Step 800 (lower = better)")
+    ax2.set_title("B. 100% Eager 800-Step 53M Pretraining (13.11M Tokens)", pad=22, fontsize=9.3)
+    ax2.grid(axis="x", linestyle="--", color=GRID); ax2.set_axisbelow(True)
+    ax2.spines["top"].set_visible(False); ax2.spines["right"].set_visible(False)
+
+    fig.tight_layout(w_pad=1.8)
+    fig.savefig(f"{OUT}/fig_b300_qfma4_w6a8.png", dpi=300, bbox_inches="tight", facecolor=BG)
+    plt.close(fig)
+
+
+def fig15_b300_cluster_gather4():
+    """Note #009 Figure 2: B300 Cluster=2->4 Multicast Cliff & Fair TMA GATHER4 vs LDG+STS Crossover."""
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.0, 4.45), dpi=300)
+    fig.patch.set_facecolor(BG)
+
+    # Panel A: Cluster=1..16 TMA Multicast Effective SMEM vs Physical HBM3e
+    cs = ["C=1", "C=2\n(TPC)", "C=4\n(GPC)", "C=8\n(GPC)", "C=16\n(GPC)"]
+    eff  = [6556, 12197, 9280, 9536, 9536]
+    phys = [6556, 6099, 2320, 1192, 596]
+    x = np.arange(len(cs)); w = 0.36
+    b1 = ax1.bar(x - w/2, eff,  w, color=EM_C, edgecolor=BG, lw=0.8, label="Effective SMEM Delivered (GB/s)")
+    b2 = ax1.bar(x + w/2, phys, w, color=RC_C, edgecolor=BG, lw=0.8, label="Physical HBM3e Read (GB/s)")
+    b1[1].set_edgecolor(EM_HI); b1[1].set_linewidth(1.3)
+    ax1.axhline(9532, color=CORAL, linestyle="--", lw=1.1, label="GPC NoC Ceiling (66.2 GB/s/SM)")
+    for i, v in enumerate(eff):
+        ax1.text(x[i] - w/2, v + 220, f"{v:,}", ha="center", va="bottom", fontsize=6.9,
+                 fontweight="bold" if i == 1 else "normal", color=EM_HI if i == 1 else "#E2E8F0")
+    ax1.annotate("Intra-TPC sweet spot:\n12,197 GB/s multicast\n35.5 GB/s/SM DSMEM\n(-22% / -47% cliff at C>=4!)",
+                 xy=(1 - w/2, 12197), xytext=(2.05, 11200),
+                 fontsize=6.8, fontweight="bold", color=EM_HI,
+                 bbox=dict(boxstyle="round,pad=0.28", facecolor="#072219", edgecolor=EM_C, lw=0.9),
+                 arrowprops=dict(arrowstyle="->", color=EM_HI, lw=1.0, connectionstyle="arc3,rad=0.14"))
+    ax1.set_xticks(x); ax1.set_xticklabels(cs, fontsize=7.4, fontweight="bold", color=INK)
+    ax1.set_ylim(0, 14600)
+    ax1.set_ylabel("Bandwidth (GB/s · 512 MiB Cold-L2)")
+    ax1.set_title("A. B300 Cluster=2 to 4 TMA Multicast Cliff", pad=34, fontsize=9.3)
+    ax1.grid(axis="y", linestyle="--", color=GRID); ax1.set_axisbelow(True)
+    ax1.spines["top"].set_visible(False); ax1.spines["right"].set_visible(False)
+    leg1 = ax1.legend(loc="upper center", bbox_to_anchor=(0.5, 1.125), ncol=2, fontsize=6.5)
+    for t in leg1.get_texts(): t.set_color("#D4D4DC")
+
+    # Panel B: Fair Apples-to-Apples TMA GATHER4 vs LDG+STS (swizzled SMEM) vs LDG(reg)
+    widths = ["128 B\n(HD=64)", "256 B\n(HD=128)", "512 B\n(MLA!)", "1024 B"]
+    ldg_reg  = [3855.1, 4854.5, 5246.2, 6558.7]
+    ldg_smem = [4098.0, 5702.7, 5698.8, 5962.1]
+    tma_g4   = [2570.0, 4369.1, 5698.8, 5962.1]
+    x2 = np.arange(len(widths)); w2 = 0.26
+    ax2.bar(x2 - w2, ldg_reg,  w2, color=RC_C,  edgecolor=BG, lw=0.7, label="LDG.128/256 (reg only)")
+    ax2.bar(x2,      ldg_smem, w2, color=S10_C, edgecolor=BG, lw=0.7, label="LDG+STS (swizzled SMEM)")
+    g4b = ax2.bar(x2 + w2, tma_g4, w2, color=EM_C, edgecolor=BG, lw=0.7, label="TMA GATHER4 (4-st, L2_256B)")
+    g4b[2].set_edgecolor(EM_HI); g4b[2].set_linewidth(1.3)
+    g4b[3].set_edgecolor(EM_HI); g4b[3].set_linewidth(1.3)
+    for i in range(len(widths)):
+        ratio = tma_g4[i] / ldg_smem[i]
+        ax2.text(x2[i] + w2, tma_g4[i] + 130, f"{ratio:.2f}×", ha="center", va="bottom",
+                 fontsize=7.0, fontweight="bold", color=EM_HI if ratio >= 0.99 else "#FCA5A5")
+    ax2.annotate("MLA 512B crossover!\n1.000× vs LDG+STS (5,699 GB/s)\n1.086× vs LDG(reg) @ 0% SM warp!",
+                 xy=(2 + w2, 5760), xytext=(0.18, 6080),
+                 fontsize=6.8, fontweight="bold", color=EM_HI,
+                 bbox=dict(boxstyle="round,pad=0.28", facecolor="#072219", edgecolor=EM_C, lw=0.9),
+                 arrowprops=dict(arrowstyle="->", color=EM_HI, lw=1.0, connectionstyle="arc3,rad=-0.10"))
+    ax2.set_xticks(x2); ax2.set_xticklabels(widths, fontsize=7.4, fontweight="bold", color=INK)
+    ax2.set_ylim(0, 7450)
+    ax2.set_ylabel("Random KV Gather Bandwidth (GB/s · 256 MiB)")
+    ax2.set_title("B. Fair B300 TMA GATHER4 vs LDG+STS Crossover", pad=34, fontsize=9.3)
+    ax2.grid(axis="y", linestyle="--", color=GRID); ax2.set_axisbelow(True)
+    ax2.spines["top"].set_visible(False); ax2.spines["right"].set_visible(False)
+    leg2 = ax2.legend(loc="upper center", bbox_to_anchor=(0.5, 1.125), ncol=2, fontsize=6.4)
+    for t in leg2.get_texts(): t.set_color("#D4D4DC")
+
+    fig.tight_layout(w_pad=1.8)
+    fig.savefig(f"{OUT}/fig_b300_cluster_gather4.png", dpi=300, bbox_inches="tight", facecolor=BG)
+    plt.close(fig)
+
+
+def fig16_sm120_mxint8_qwen():
+    """Note #010 Figure 1: SM120 MXINT8 (0x47e) Qwen3.5-0.8B Accuracy & Fair F2FP.S2_6 Rc vs PTX 9.1."""
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.0, 4.45), dpi=300)
+    fig.patch.set_facecolor(BG)
+
+    # Panel A: Full Qwen3.5-0.8B (186L, 8192 tok) ΔPPL vs BF16 (2.8635)
+    fmts = ["MXINT8+H₃₂\n(0x47e!)", "MXINT8\n(unrot)", "MX-E3M4\n(E3M4×E3M4)", "W6A8\n(E2M3×E3M4)", "MXFP8\n(official)", "MXFP6-E2M3\n(6b×6b)"]
+    dppl = [0.0089, 0.0177, 0.0196, 0.0527, 0.0691, 0.1198]
+    cols = [EM_C, S10_C, S10_C, S9_C, RC_C, CORAL]
+    y = np.arange(len(fmts))
+    bars = ax1.barh(y, dppl, height=0.58, color=cols, edgecolor=BG, lw=0.8)
+    bars[0].set_edgecolor(EM_HI); bars[0].set_linewidth(1.3)
+    ax1.axvline(0.0691, color=CORAL, linestyle="--", lw=1.0, alpha=0.8)
+    for i, v in enumerate(dppl):
+        extra = " (7.76× lower vs MXFP8!)" if i == 0 else (" (-23.7% @ -24% VRAM)" if i == 3 else "")
+        ax1.text(v + 0.002, y[i], f"+{v:.4f}{extra}", va="center", fontsize=7.0,
+                 fontweight="bold" if i in (0, 1, 3) else "normal",
+                 color=EM_HI if i == 0 else "#E2E8F0")
+    ax1.set_yticks(y); ax1.set_yticklabels(fmts, fontsize=7.2, fontweight="bold", color=INK)
+    ax1.invert_yaxis()
+    ax1.set_xlim(0, 0.155)
+    ax1.set_xlabel("ΔPPL vs BF16 Reference (2.8635 · lower = better)")
+    ax1.set_title("A. Qwen3.5-0.8B (186L): SM120 0x47e @ 1,074 TF", pad=22, fontsize=9.3)
+    ax1.grid(axis="x", linestyle="--", color=GRID); ax1.set_axisbelow(True)
+    ax1.spines["top"].set_visible(False); ax1.spines["right"].set_visible(False)
+
+    # Panel B: Fair 188-SM RTX PRO 6000 Quantizer ALU Throughput (Tvals/s)
+    impls = ["Naive SW\n(FMUL+F2I\n+CLAMP+OR)", "Official PTX 9.1\n(4×FMUL+2×s2f6x2\nimm=1.0+OR)", "HW 0x23e Rc\n(2×F2FP.S2_6\nfused /UE8M0!)"]
+    tvals = [8.04, 18.79, 28.58]
+    c2 = [RC_C, S10_C, EM_C]
+    x2 = np.arange(len(impls))
+    b2 = ax2.bar(x2, tvals, width=0.52, color=c2, edgecolor=BG, lw=0.8)
+    b2[2].set_edgecolor(EM_HI); b2[2].set_linewidth(1.3)
+    labels = ["8.04 Tvals/s\n(1.00×)", "18.79 Tvals/s\n(2.34× vs SW)", "28.58 Tvals/s\n(1.52× vs PTX 9.1!\n3.56× vs SW)"]
+    for i, (b, v, lb) in enumerate(zip(b2, tvals, labels)):
+        ax2.text(b.get_x() + b.get_width()/2, v + 0.7, lb, ha="center", va="bottom", fontsize=7.2,
+                 fontweight="bold" if i == 2 else "normal", color=EM_HI if i == 2 else "#E2E8F0")
+    ax2.annotate("PTX 9.1 hardcodes imm=0x7F7F (1.0)!\nRegister Rc unlocks dual UE8M0 /scale\n+ 0-insn 4-scale pipeline (0/65k diffs)",
+                 xy=(2, 24.5), xytext=(0.05, 25.0),
+                 fontsize=6.8, fontweight="bold", color=EM_HI,
+                 bbox=dict(boxstyle="round,pad=0.28", facecolor="#072219", edgecolor=EM_C, lw=0.9),
+                 arrowprops=dict(arrowstyle="->", color=EM_HI, lw=1.0, connectionstyle="arc3,rad=-0.10"))
+    ax2.set_xticks(x2); ax2.set_xticklabels(impls, fontsize=7.2, fontweight="bold", color=INK)
+    ax2.set_ylim(0, 36.5)
+    ax2.set_ylabel("188-SM Quantization Throughput (Tvals/s)")
+    ax2.set_title("B. SM120 F2FP.SATFINITE.S2_6 Rc vs Official PTX 9.1", pad=22, fontsize=9.3)
+    ax2.grid(axis="y", linestyle="--", color=GRID); ax2.set_axisbelow(True)
+    ax2.spines["top"].set_visible(False); ax2.spines["right"].set_visible(False)
+
+    fig.tight_layout(w_pad=1.8)
+    fig.savefig(f"{OUT}/fig_sm120_mxint8_qwen.png", dpi=300, bbox_inches="tight", facecolor=BG)
+    plt.close(fig)
+
+
+def fig17_sm120_e5m2_dcc_p2p():
+    """Note #010 Figure 2: Real E2E SM120 Zero-Plane E5M2 6+2 Kernel & Multi-Width ROP DCC Modes."""
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.0, 4.45), dpi=300)
+    fig.patch.set_facecolor(BG)
+
+    # Panel A: Real E2E E5M2 6+2 Bit-Exact Unpack Bandwidth on SM120 (256 MiB Cold-L2)
+    cats = ["RAW E5M2\n(1.90 TB/s)", "ZP-NOCMP 6+2\n(unpack ALU)", "ZP-COMP 6+2\n(LLM Weights)", "ZP-COMP 6+2\n(KV N(0,0.7))"]
+    bws  = [1899.6, 1846.1, 2221.6, 2221.6]
+    cols = [RC_C, S9_C, EM_C, EM_C]
+    x = np.arange(len(cats))
+    bars = ax1.bar(x, bws, width=0.52, color=cols, edgecolor=BG, lw=0.8)
+    bars[2].set_edgecolor(EM_HI); bars[2].set_linewidth(1.3)
+    bars[3].set_edgecolor(EM_HI); bars[3].set_linewidth(1.3)
+    ax1.axhline(1940, color=CORAL, linestyle="--", lw=1.1, label="Physical GDDR7 Wall (~1,940 GB/s)")
+    tags = ["1,900\n(1.00×)", "1,846\n(-2.8% ALU)", "2,222\n(1.169×!)", "2,222\n(1.169×!)"]
+    for i, (b, v, tg) in enumerate(zip(bars, bws, tags)):
+        if i <= 1:
+            ax1.text(b.get_x() + b.get_width()/2, v - 190, tg, ha="center", va="center",
+                     fontsize=7.3, fontweight="bold", color="#FFFFFF")
+        else:
+            ax1.text(b.get_x() + b.get_width()/2, v + 45, tg, ha="center", va="bottom",
+                     fontsize=7.3, fontweight="bold", color=EM_HI)
+    ax1.set_xticks(x); ax1.set_xticklabels(cats, fontsize=7.2, fontweight="bold", color=INK)
+    ax1.set_ylim(0, 2650)
+    ax1.set_ylabel("Measured E2E Bandwidth (GB/s · 0/524k bit diffs)")
+    ax1.set_title("A. Real E2E Zero-Plane E5M2 FP8 (6+2) on SM120", pad=28, fontsize=9.3)
+    ax1.grid(axis="y", linestyle="--", color=GRID); ax1.set_axisbelow(True)
+    ax1.spines["top"].set_visible(False); ax1.spines["right"].set_visible(False)
+    leg1 = ax1.legend(loc="upper center", bbox_to_anchor=(0.5, 1.11), ncol=1, fontsize=6.9)
+    for t in leg1.get_texts(): t.set_color("#D4D4DC")
+
+    # Panel B: Forensic 128B L2-ROP Multi-Width DCC True phys_frac (lower = better compression!)
+    modes = [
+        "All-Zero (Tier 0)",
+        "u32 range <= 31 (4:1)",
+        "16B Repeat (4:1)",
+        "BF16 12+4 hi4",
+        "BF16 11+5 hi5 (Tier 1)",
+        "u32 range <= 4095 (2:1)",
+        "u16 range <= 63 (2:1)",
+        "32B Repeat (cliff!)",
+    ]
+    pfs = [0.000, 0.272, 0.273, 0.035, 0.272, 0.510, 0.525, 1.000]
+    c2 = [EM_C, S10_C, S10_C, EM_C, S9_C, S9_C, S9_C, CORAL]
+    y = np.arange(len(modes))
+    b2 = ax2.barh(y, pfs, height=0.58, color=c2, edgecolor=BG, lw=0.8)
+    for i, pf in enumerate(pfs):
+        lbl = f"{pf:.3f} (Zero-Clear)" if pf < 0.05 else f"{pf:.3f}"
+        ax2.text(pf + 0.02, y[i], lbl, va="center", fontsize=7.0,
+                 fontweight="bold" if i in (0, 3, 7) else "normal",
+                 color=EM_HI if i in (0, 3) else ("#FCA5A5" if i == 7 else "#E2E8F0"))
+    ax2.set_yticks(y); ax2.set_yticklabels(modes, fontsize=7.1, fontweight="bold", color=INK)
+    ax2.invert_yaxis()
+    ax2.set_xlim(0, 1.32)
+    ax2.set_xlabel("Measured Physical DRAM Traffic Fraction (phys_frac · lower = better)")
+    ax2.set_title("B. SM120 128B Multi-Width ROP DCC Forensic Map", pad=22, fontsize=9.3)
+    ax2.grid(axis="x", linestyle="--", color=GRID); ax2.set_axisbelow(True)
+    ax2.spines["top"].set_visible(False); ax2.spines["right"].set_visible(False)
+
+    fig.tight_layout(w_pad=1.8)
+    fig.savefig(f"{OUT}/fig_sm120_e5m2_dcc_p2p.png", dpi=300, bbox_inches="tight", facecolor=BG)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     art = make_dot_matrix_art()
     print("=== HERO DOT-MATRIX ART PREVIEW ===")
@@ -953,4 +1199,6 @@ if __name__ == "__main__":
     fig9_zplane_dcc_tiers(); fig10_zplane_28wins()
     fig11_b300_fa4_causal(); fig12_b300_sass_audit()
     fig13_mxe3m4_e0m3_qwen35()
-    print("Generated all 13 dark-mode obsidian figures in", OUT)
+    fig14_b300_qfma4_w6a8(); fig15_b300_cluster_gather4()
+    fig16_sm120_mxint8_qwen(); fig17_sm120_e5m2_dcc_p2p()
+    print("Generated all 17 dark-mode obsidian figures in", OUT)

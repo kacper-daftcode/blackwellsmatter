@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>#009 B300's Hidden 167.7 TFLOPS QFMA4 Pipe, Native 6-Bit W6A8 &amp; the Cluster=2→4 Multicast Cliff — blackwellsmatter.com</title>
+<meta name="description" content="Silicon-verified B300 sm_103a discoveries: undocumented QFMA4 (0x27b, 167.7 TFLOPS, 3rd concurrent SMSP pipe), native 6-bit W6A8 (E2M3 x E3M4) beating MXFP8 in inference and 800-step eager pretraining, PTX 9.1 LDTM.STAT.MAXABS full TMA epilogues (1.14-1.18x), UBLKRED (+26%), Cluster=2->4 multicast cliff, and fair TMA GATHER4 MLA 512B parity.">
+<link rel="stylesheet" href="../assets/style.css?v=3">
+<script src="../assets/site.js?v=3" defer></script>
+</head>
+<body>
+<!--email_off-->
+
+<header class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="../index.html">blackwellsmatter<span>.com</span></a>
+    <div class="nav-right">
+      <nav class="nav-links">
+        <a href="../index.html#posts" class="active">notes</a>
+        <a href="../index.html#tools">tools</a>
+        <a href="../card.html">cards</a>
+      </nav>
+      <div class="measured-pill"><span class="dot-live"></span>MEASURED</div>
+    </div>
+  </div>
+</header>
+
+<article class="article">
+  <div class="article-crumb"><a href="../index.html">← blackwellsmatter.com</a> / #009 · 2026-12-08</div>
+
+  <header class="article-head">
+    <div class="article-kicker">
+      <span>note #009 · b300 qfma4 · w6a8 · cluster fabric</span>
+      <span>hgx b300 sm_103a · 148 sm · cuda 13.3</span>
+    </div>
+    <h1 class="article-title">B300's Hidden <code>167.7 TFLOPS</code> <code>QFMA4</code> Pipe, Native 6-Bit <code>W6A8</code> (Beating <code>MXFP8</code> in Inference &amp; Training) &amp; the <code>Cluster=2→4</code> Multicast Cliff</h1>
+    <p class="article-sub">Undocumented QFMA4 (0x27b) 3rd SMSP pipe · W6A8 (af=3 E2M3 × bf=2 E3M4) 8,192/8,192 exact &amp; 4.3966 eager pretraining · PTX 9.1 LDTM.STAT.MAXABS TMA epilogue · Cluster=2 vs 4 GPC NoC wall · fair 512B MLA TMA GATHER4 parity</p>
+    <div class="telemetry-grid">
+      <div><div class="t-val em">167.7 TF</div><div class="t-lbl">QFMA4 (0x27b) VECTOR FP8</div><div class="t-sub">2.26× FFMA2 · 3rd SMSP pipe</div></div>
+      <div><div class="t-val">4.3966</div><div class="t-lbl">W6A8 800-STEP EAGER VAL</div><div class="t-sub">+0.69% vs BF16 · −24.2% VRAM</div></div>
+      <div><div class="t-val">12,197 GB/s</div><div class="t-lbl">CLUSTER=2 TMA MULTICAST</div><div class="t-sub">−22% cliff @ C≥4 · 17.94 PF 2-CTA</div></div>
+      <div><div class="t-val">1.18× / +26%</div><div class="t-lbl">LDTM.MAXABS &amp; UBLKRED</div><div class="t-sub">PTX 9.1 TMA epi · 5,703 GB/s</div></div>
+    </div>
+  </header>
+
+  <h2><span class="idx">01</span> Undocumented <code>QFMA4</code> (<code>0x27b</code>): <code>167.7 TFLOPS</code> FP8 Vector ALU &amp; B300's 3rd Concurrent SMSP Pipe</h2>
+  <p>
+    In <a href="b300-sm103a-execution-map.html">Note #007</a> we mapped B300's primary ALU ports: packed FP32 (<code>FFMA2</code>) overlaps <code>1.85×</code> with <code>MUFU.EX2</code>, while serializing <code>0%</code> against <code>IMAD</code> and <code>HFMA2</code>. Sweeping <code>nvdisasm 13.3</code> and patching raw opcodes on live 148-SM B300 silicon exposed a <strong>hidden 3rd concurrent vector engine</strong> that is absent from PTX: <strong><code>QFMA4</code> (<code>0x27b</code>)</strong>, alongside live silicon encodings for <code>QMUL4</code> (<code>0x27c</code>) and <code>QADD4</code> (<code>0x27d</code>). (Prior RE of <code>ptxas</code> tables noted the mnemonics exist on SM100+ with <code>no-encoding-entry</code>, and our earlier vendor-text rows in <code>sm103a.json</code> listed <code>E2M1</code> — which actually <strong>traps <code>CUDA 715</code></strong> on live B300 silicon!)
+  </p>
+
+  <figure class="fig">
+    <img src="../assets/figs/fig_b300_qfma4_w6a8.png" alt="B300 QFMA4 167.7 TFLOPS non-TC vector ALU and 800-step 100% eager 53M Transformer pretraining showing W6A8 beating MXFP8 and MX-E3M4">
+    <figcaption><strong>Figure 1.</strong> (A) Peak 148-SM B300 non-Tensor-Core vector throughput: <code>QFMA4.E4M3x4</code> hits <code>167.70 TFLOPS</code> (<code>2.26× FFMA2</code>) and executes concurrently with both <code>FFMA2</code> and <code>MUFU.EX2</code>. (B) 100% eager, bit-exact 800-step (<code>13.11M</code> real FineWeb-Edu + Python-Edu tokens) pretraining: 6-bit-weight <code>W6A8</code> reaches <code>4.3966</code> (<code>+0.69%</code> PPL vs BF16), beating every 8-bit and 4-bit baseline.</figcaption>
+  </figure>
+
+  <table>
+    <thead>
+      <tr>
+        <th>B300 Vector ALU (148 SMs, non-TC)</th>
+        <th class="num">Peak TFLOPS</th>
+        <th class="num">4W/SMSP Solo</th>
+        <th class="num">| <code>FFMA2</code></th>
+        <th class="num">| <code>MUFU.EX2</code></th>
+        <th class="num">| <code>HFMA2</code></th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>FFMA2</code> (2× FP32 FMA = 4 FLOPs)</td>
+        <td class="num"><code>74.16</code></td>
+        <td class="num"><code>3.01 cy</code></td>
+        <td class="num">—</td>
+        <td class="num"><code>1.85×</code></td>
+        <td class="num"><code>0%</code></td>
+      </tr>
+      <tr>
+        <td><code>HFMA2</code> (2× BF16 FMA = 4 FLOPs)</td>
+        <td class="num"><code>75.98</code></td>
+        <td class="num"><code>4.02 cy</code></td>
+        <td class="num"><code>0%</code></td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+      </tr>
+      <tr>
+        <td><code>QADD4.E4M3x4</code> (<code>0x27d</code>, 4× FP8 ADD)</td>
+        <td class="num"><code>94.43</code></td>
+        <td class="num"><code>6.32 cy</code></td>
+        <td class="num"><strong><code>90%</code></strong> (<code>6.63 cy</code>)</td>
+        <td class="num"><strong><code>87%</code></strong> (<code>8.88 cy</code>)</td>
+        <td class="num"><code>0%</code> (<code>12.01 cy</code>)</td>
+      </tr>
+      <tr>
+        <td><code>QMUL4.E4M3x4</code> (<code>0x27c</code>, 4× FP8 MUL)</td>
+        <td class="num"><code>104.57</code></td>
+        <td class="num"><code>5.80 cy</code></td>
+        <td class="num"><strong><code>89%</code></strong> (<code>6.13 cy</code>)</td>
+        <td class="num"><strong><code>86%</code></strong> (<code>8.85 cy</code>)</td>
+        <td class="num"><code>0%</code> (<code>12.01 cy</code>)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>QFMA4.E4M3x4</code> (<code>0x27b</code>, 4× FP8 FMA = 8 FLOPs)</strong></td>
+        <td class="num"><strong><code>167.70</code> (2.26×)</strong></td>
+        <td class="num"><code>7.04 cy</code></td>
+        <td class="num"><strong><code>57%</code></strong> (<code>8.34 cy</code>)</td>
+        <td class="num"><strong><code>87%</code></strong> (<code>8.97 cy</code>)</td>
+        <td class="num"><code>0%</code> (<code>12.01 cy</code>)</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <ul>
+    <li><strong>Live silicon format matrix on B300 (all trap <code>715</code> on SM120):</strong> <code>E4M3x4</code>, <code>E5M2x4</code>, undocumented <strong><code>E3M4x4</code></strong> (live as <code>srcA=0x4</code>, <code>srcB=0x2</code>, AND <code>dest=0x2</code>; <code>[ACCEPTED-NO-TEXT]</code> in <code>nvdisasm 13.3</code>), <code>E2M3x4</code>/<code>E3M2x4</code> (FP6), and <strong><code>E8x4</code> (<code>UE8M0</code> block-scale multiply/FMA + <code>.B0</code> broadcast!)</strong>. Both <code>E2M1</code> and <code>E0M3</code> trap <code>CUDA 715</code>.</li>
+    <li><strong>Architectural punchline:</strong> Because the Q-pipe shares hardware with <code>HFMA2</code> (<code>0%</code> overlap) rather than <code>FFMA2</code>, a single B300 SMSP can fire <strong><code>FFMA2</code> + <code>MUFU.EX2</code> + <code>QMUL4/QADD4/QFMA4</code></strong> simultaneously. On a compute-bound 64M-element FP8 scaled residual kernel (<code>Y = E4M3(X · UE8M0 + R)</code>), a single <code>QFMA4.E4M3x4.E4M3x4.E8x4.SATFINITE</code> (<code>0x27b</code>, <code>hi_lo=0x05072000</code>) replaces 14 PTX instructions with bit-exact parity (<code>0x4a484440</code>), running <code>1.20×</code> faster at <code>reps=4</code> and <strong><code>2.19×</code></strong> (<code>0.154 → 0.070 ms</code>) at <code>reps=16</code>.</li>
+  </ul>
+
+  <h2><span class="idx">02</span> Native 6-Bit <code>W6A8</code> (<code>E2M3 × E3M4</code>) + TMA <code>16U6_ALIGN16B</code>: Beats 8-Bit <code>MXFP8</code> at <code>−24.2%</code> VRAM</h2>
+  <p>
+    Why keep weights at 8 bits when 6-bit OCP <code>E2M3</code> already carries the <strong>exact same 3 mantissa bits as 8-bit <code>E4M3</code></strong> (with zero NaN codes) and block-32 <code>UE8M0</code> scales handle dynamic range? Pairing 6-bit <code>E2M3</code> weights with our undocumented 8-bit <strong><code>E3M4</code></strong> activations (4 mantissa bits, hard-clamped <code>±30.0</code>) executes in a <strong>single native <code>tcgen05</code> <code>UTCQMMA</code> instruction at 100% FP8 PFLOPS (<code>4.50 PFLOPS</code>)</strong> — while B300's documented hardware TMA unpacker <code>CU_TENSOR_MAP_DATA_TYPE_16U6_ALIGN16B</code> (<code>.b6x16_p32</code>, see Colfax's sub-byte CUTLASS guide) reads <code>25%</code> fewer bytes from HBM3e straight into <code>SWIZZLE_128B</code> SMEM at <code>0</code> SM ALU cycles.
+  </p>
+
+  <div class="callout warn">
+    <div class="callout-title">Two B300 <code>W6A8</code> Silicon Traps Caught by Our FP64 Verifier</div>
+    <p>
+      <strong>1. <code>idesc</code> swap in B300 <code>UTCQMMA</code>:</strong> <strong><code>af = 3</code> is <code>E2M3</code></strong> and <strong><code>af = 4</code> is <code>E3M2</code></strong> (the opposite of SM120 <code>QMMA.SF</code> intuition!).<br>
+      <strong>2. TMA <code>16U6_ALIGN16B</code> transaction bytes &amp; swizzle:</strong> <code>mbarrier.arrive.expect_tx</code> counts <strong>GMEM packed bytes (<code>12,288</code> for <code>128×128</code>)</strong>, NOT SMEM padded bytes (<code>16,384</code> — passing <code>16,384</code> deadlocks!), and <code>tcgen05</code> requires <code>CU_TENSOR_MAP_SWIZZLE_128B</code> (<code>swizzle_mode = 2</code> at <code>adesc[63:61]</code>) with <code>tcgen05.cp.32x128b.warpx4</code> for block-32 <code>SFA/SFB</code> scales.
+    </p>
+  </div>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Live B300 / Model Proof for <code>W6A8</code> (<code>af=3 E2M3 × bf=2 E3M4</code>)</th>
+        <th class="num"><code>MXFP8</code> (8b×8b)</th>
+        <th class="num"><strong><code>W6A8</code> (6b×8b)</strong></th>
+        <th class="num">Delta / Verdict</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Pure B300 TMA Weight Streaming (<code>536.9M</code> weights: <code>512 vs 384 MiB</code>)</td>
+        <td class="num"><code>6,721.6 Gelem/s</code></td>
+        <td class="num"><strong><code>8,456.3 Gelem/s</code></strong></td>
+        <td class="num"><strong><code>1.258×</code></strong> (<code>−25.0%</code> HBM3e)</td>
+      </tr>
+      <tr>
+        <td>Fixed B300 E2E Decode GEMM (<code>M=131072, K=4096</code>, HBM3e scales, BF16 out)</td>
+        <td class="num"><code>0.1085–0.1495 ms</code></td>
+        <td class="num"><strong><code>0.1044–0.1454 ms</code></strong></td>
+        <td class="num"><strong><code>1.028–1.039×</code></strong> (<code>74/75</code> · <code>8,192/8,192</code> exact)</td>
+      </tr>
+      <tr>
+        <td>Full <code>Qwen3.5-0.8B</code> Inference (all <code>186</code> linear layers, <code>8,192</code> tokens, BF16=<code>2.8635</code>)</td>
+        <td class="num"><code>PPL 2.9326</code> (KL <code>0.0301</code>)</td>
+        <td class="num"><strong><code>PPL 2.9161</code></strong> (KL <code>0.0236</code>)</td>
+        <td class="num"><strong><code>−23.7%</code> ΔPPL</strong> · <code>−24.2%</code> VRAM</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>100% Eager 800-Step 53M Pretraining</strong> (<code>13.11M</code> real FineWeb+Python tok, BF16=<code>4.3897</code>)</td>
+        <td class="num"><code>4.4299</code> (PPL <code>83.92</code>)</td>
+        <td class="num"><strong><code>4.3966</code> (PPL <code>81.17</code>)</strong></td>
+        <td class="num"><strong><code>−0.0333</code> nats</strong> (<code>+0.69%</code> vs BF16!)</td>
+      </tr>
+    </tbody>
+  </table>
+  <p>
+    Note: on the exact same 800-step 100% eager pretraining benchmark from <a href="b300-mxe3m4-and-e0m3-fullstack.html">Note #008</a>, <code>W6A8</code> (<code>val = 4.3966</code>, <code>0</code> NaNs) also beats <code>MX-E3M4</code> (<code>4.4234</code>), <code>MXINT8</code> (<code>4.4200</code>), and <code>NVINT4 + H_16 + .RS</code> (<code>4.4059</code>) without any Hadamard rotation — because Gaussian weights fit inside <code>E2M3</code>'s 6 binades at 3-bit mantissa precision while gentle subnormal clamping suppresses noisy near-zero weight entries during <code>dgrad</code>.
+  </p>
+
+  <h2><span class="idx">03</span> Official PTX 9.1 <code>tcgen05.ld.red.max.abs.f32</code> (<code>1.14–1.18×</code> Full TMA Epilogue) &amp; <code>UBLKRED</code> (<code>+26%</code>)</h2>
+  <p>
+    Unlike <code>QFMA4</code>, B300's fused TMEM absmax reduction (<code>LDTM.STAT.{x16,x32,x64}.MAXABS.F32</code>, <code>0x06</code>, and <code>MINABS</code>, <code>0x0e</code>) is <strong>already an official PTX 9.1 instruction</strong> — <code>tcgen05.ld.red.sync.aligned.32x32b.{x32,x16}.max.abs.f32</code> (already wired into Triton Gluon PR #9151 for attention, though <code>0/36</code> shipping GEMM cubins we audited in DeepGEMM, CUTLASS, or FlashInfer use it for FP8/FP4 quantization!). That is even better news for production: it drops straight into C++/CUDA with <strong>zero SASS patching</strong>.
+  </p>
+  <p>
+    Isolated register loops measure <code>+0.6 cy</code> vs plain <code>LDTM</code> (<code>33.08 vs 32.45 cy</code>). More importantly, we benchmarked <strong>full 148-SM quantizing epilogues including SMEM staging + TMA <code>cp.async.bulk</code> global writeout of both quantized tiles and block scales</strong> (<code>compute-sanitizer --tool memcheck</code> <code>0 errors</code>, <code>0</code> bit diffs, 15-rep cold-L2 AB/BA):
+  </p>
+  <ul>
+    <li><strong>Block-32 FP8 <code>E4M3</code> (<code>.x32.max.abs + TMA</code>, <code>320 MiB</code>):</strong> <code>0.1024 → 0.0901 ms</code> (<code>3,125.8 → 3,553.3 GB/s</code>) = <strong><code>1.1368×</code> (<code>−12.03%</code>, <code>15/15</code> AB/BA, <code>0/131,072</code> diffs)</strong>.</li>
+    <li><strong>Block-16 <code>NVFP4</code> <code>E2M1</code> (<code>.x16.max.abs + TMA</code>, <code>170 MiB</code>):</strong> <code>0.0921 → 0.0778 ms</code> (<code>1,895.1 → 2,244.3 GB/s</code>) = <strong><code>1.1843×</code> (<code>−15.56%</code>, <code>15/15</code> AB/BA, <code>0/65,536</code> diffs)</strong>.</li>
+    <li><strong><code>UBLKRED.ADD.NOFTZ.BF16</code> vs <code>atomicAdd</code> (Split-K = 4..32, <code>256 MiB</code>):</strong> Even when charging <code>UBLKRED</code> for its full <code>64 KiB</code> SMEM fill + <code>fence.proxy.async</code> + <code>__syncthreads()</code>, B300 TMA reduction hits <strong><code>5,465–5,703 GB/s</code></strong> vs <code>4,371–4,522 GB/s</code> for <code>REDG.ADD.BF16x2</code> (<strong><code>1.25–1.26×</code></strong>) while freeing all 256 CTA threads. (FP32 ties at <code>5,962 GB/s</code>; SM120 is <code>0.92–1.04×</code>.)</li>
+  </ul>
+
+  <h2><span class="idx">04</span> Cluster Fabric Laws: <code>Cluster=2→4</code> Cliff, <code>17.94 PF</code> 2-CTA &amp; Fair <code>TMA GATHER4</code> <code>512B</code> MLA Parity</h2>
+
+  <figure class="fig">
+    <img src="../assets/figs/fig_b300_cluster_gather4.png" alt="B300 Cluster=2 to Cluster=4 TMA Multicast cliff at 9,532 GB/s GPC NoC ceiling and fair TMA GATHER4 vs LDG+STS swizzled SMEM crossover at 512B MLA">
+    <figcaption><strong>Figure 2.</strong> (A) B300 TMA Multicast peaks at <code>Cluster=2</code> (intra-TPC, <code>12,197 GB/s</code>) and drops <code>−22%</code> to a flat <code>9,532 GB/s</code> (<code>66.2 GB/s/SM</code>) GPC NoC wall for <code>Cluster=4/8/16</code>. (B) Fair apples-to-apples random KV gather into 128B-swizzled SMEM: <code>LDG+STS</code> wins for <code>≤256 B</code>, while tuned 4-stage <code>L2_256B</code> <code>TMA GATHER4</code> hits exact <code>1.000×</code> parity at <code>512 B</code> (DeepSeek MLA!) and <code>1024 B</code>.</figcaption>
+  </figure>
+
+  <ul>
+    <li><strong><code>Cluster=2</code> (intra-TPC) is the B300 multicast &amp; DSMEM sweet spot:</strong> At <code>Cluster=2</code>, two CTAs share one TPC (<code>12,197 GB/s</code> effective TMA multicast, <code>35.5 GB/s/SM</code> / <code>5.26 TB/s</code> DSMEM ring). At <code>Cluster=4, 8, 16</code>, traffic exits the TPC onto the GPC NoC: effective multicast clamps flat at <strong><code>9,532–9,536 GB/s</code> (<code>66.2 GB/s/SM</code>, <code>−22%</code>)</strong> and DSMEM drops <code>1.88×</code> to <code>16.4–18.9 GB/s/SM</code>. Hardware strictly confines even <code>Cluster=16</code> to 1 GPC on 1 die (<code>0</code> cross-die NV-HBI hops; flat <code>196–233 cy</code> across all 15 peers vs <code>37.1 cy</code> local).</li>
+    <li><strong><code>2-CTA</code> (<code>cta_group::2</code>, <code>M=256, N=256</code>) peak PFLOPS on 1 B300:</strong> <code>MX-E3M4</code> <strong><code>4.490 PF</code></strong>, <code>W6A8</code> <strong><code>4.485 PF</code></strong>, <code>NVINT4</code> <strong><code>9.030 PF</code></strong>, and <strong><code>2:4</code> Sparse <code>NVINT4</code> (<code>E0M3</code>, <code>K=128</code>) = <code>17.942 PFLOPS</code></strong>.</li>
+    <li><strong>The true <code>TMA 2D GATHER4</code> vs <code>LDG+STS</code> crossover (<code>512 B</code> MLA!):</strong> Naive 2-stage single-thread <code>TMA GATHER4</code> with <code>L2_128B</code> loses to register-only <code>LDG</code> across all widths. However, when tuned fairly (<code>4-stage 8 KiB × 6 CTA/SM</code>, <code>L2_256B</code>, vectorized <code>int4</code> index loads) and compared against <code>LDG+STS</code> writing the 128B-swizzled SMEM tiles that <code>tcgen05</code> requires: <code>LDG+STS</code> still wins for narrow rows (<code>128 B</code>: <code>4,098 vs 2,570 GB/s</code>; <code>256 B</code>: <code>5,703 vs 4,369 GB/s</code>), whereas at <strong><code>512 B</code> (exact DeepSeek MLA!) and <code>1024 B</code>, <code>TMA GATHER4</code> hits exact <code>1.000×</code> parity (<code>5,698.8</code> and <code>5,962.1 GB/s</code> — beating register-only <code>LDG</code> <code>5,246.2 GB/s</code> at <code>512 B</code>!) at <code>0%</code> consumer-warp cost</strong>.</li>
+  </ul>
+
+  <h2><span class="idx">05</span> Pure-<code>BF16</code> Training Control Check (<code>.RS</code> Reality Check)</h2>
+  <p>
+    Finally, we verified the full 9-format B300 hardware <code>.RS</code> map (7 official PTX 9.x formats — <code>BF16</code>, <code>F16</code>, <code>E4M3</code>, <code>E5M2</code>, <code>E2M3</code>, <code>E3M2</code>, <code>E2M1</code> — plus our 2 undocumented <code>E0M3.RS</code> and <code>E3M4.RS</code> from Note #008): <strong>all 9 trap <code>CUDA 715</code> on SM120</strong> (and <code>S2_6.RS</code> traps on both). On 800-step 53M master-weight-free BF16 pretraining, keeping <code>emb</code> + <code>RMSNorm</code> in FP32 with plain RN on linear weights (<strong><code>pure_bf16_lin_rn</code>: <code>4.4264</code></strong>) actually edged out <code>pure_bf16_lin_rs</code> (<code>4.4306</code>) — showing that at <code>lr=1e−3..1e−4</code>, most of the gap vs all-BF16 RN (<code>4.4764</code>) comes from FP32 embeddings/norms rather than linear-layer <code>BF16.RS</code> (which primarily helps infrequent BF16 embeddings: <code>4.4764 → 4.4567</code>).
+  </p>
+
+  <div class="callout">
+    <div class="callout-title">Code &amp; ISA Landed</div>
+    <p>
+      <code>W6A8</code> (<code>af=3</code>), official PTX 9.1 <code>ldtm_32x32b_{x32,x16}_maxabs</code>, <code>ublkred_add_bf16</code>, and the <code>Cluster=2</code> / <code>512 B</code> GATHER4 constants are landed in <a href="https://github.com/kacper-daftcode/vLLM-Moet"><code>vLLM-Moet</code></a> (<code>00cbd7b</code>). <code>QFMA4_R_R_R_R</code> (<code>0x27b</code>), <code>LDTM_R_R_II</code> <code>MAXABS/MINABS</code>, and the B300 Q-pipe anti-pairing rules are staged for <code>blackwell-isa</code> + <code>cubit</code> <code>ts-cr11</code> (<code>d11df3c</code> / <code>f5bcd245</code>).
+    </p>
+  </div>
+
+  <div class="post-nav">
+    <a href="sm120-mxint8-dcc-and-p2p-trap.html">← #010 sm120 mxint8, e5m2 &amp; p2p trap</a>
+    <a href="b300-mxe3m4-and-e0m3-fullstack.html">#008 mx-e3m4 &amp; e0m3 full stack →</a>
+  </div>
+</article>
+
+<footer class="footer">
+  <div class="footer-inner">
+    <div>blackwellsmatter.com · #009 · 2026-12-08</div>
+    <div class="footer-links">
+      <a href="../index.html">notes</a>
+      <a href="../card.html?card=7">x-card</a>
+      <a href="https://github.com/kacper-daftcode/blackwell-isa">blackwell-isa</a>
+      <a href="https://github.com/kacper-daftcode/cubit">cubit</a>
+    </div>
+  </div>
+</footer>
+<!--/email_off-->
+</body>
+</html>

@@ -55,6 +55,8 @@
     <button class="tab-btn" data-card="4" onclick="setCard(4, this)">#006 · Zero-Plane 12+4</button>
     <button class="tab-btn" data-card="5" onclick="setCard(5, this)">#007 · B300 Execution Map</button>
     <button class="tab-btn" data-card="6" onclick="setCard(6, this)">#008 · MX-E3M4 &amp; E0M3</button>
+    <button class="tab-btn" data-card="7" onclick="setCard(7, this)">#009 · B300 QFMA4 &amp; W6A8</button>
+    <button class="tab-btn" data-card="8" onclick="setCard(8, this)">#010 · SM120 MXINT8 &amp; P2P</button>
   </div>
   <div style="color: var(--dim);">Tip: append <code>?clean=1</code> for chrome-free 16:9 X screenshot</div>
 </div>
@@ -179,6 +181,30 @@ const CARDS = [
       ["4.04×", "0x63e W4A16 UNPACK", "65.8 Tw/s · .H0/.H1 · 0/919k+ err", false],
     ],
     foot: "HGX B300 · RTX PRO 6000 · Qwen3.5-0.8B 186L · NVINT4+H16 -24.9% KL · K=96 9.03 PF · 2026-12-07"
+  },
+  {
+    credit: "note #009 · b300 qfma4 (0x27b) · native w6a8 · cluster=2->4 cliff · sm_103a",
+    title: "B300's 167.7 TF QFMA4 Pipe, 6-Bit W6A8 & Cluster Cliff",
+    sub: "3rd concurrent SMSP ALU pipe · W6A8 (E2M3×E3M4) beats MXFP8 @ -24% VRAM · PTX 9.1 LDTM.MAXABS · 512B MLA GATHER4",
+    cols: [
+      ["167.7 TF", "QFMA4 (0x27b) FP8 ALU", "2.26× FFMA2 · 89–90% QMUL4|FFMA2", true],
+      ["4.3966", "W6A8 800-STEP EAGER", "+0.69% BF16 · 8,192/8,192 exact", false],
+      ["12.2 TB/s", "CLUSTER=2 MULTICAST", "−22% cliff @ C≥4 · 17.94 PF 2-CTA", false],
+      ["1.18×/+26%", "LDTM.MAXABS & UBLKRED", "PTX 9.1 TMA epi · G4 1.00× @ 512B", false],
+    ],
+    foot: "HGX B300 SXM6 AC · 148 SM · CUDA 13.3 · 13.11M real tokens · memcheck 0 err · 2026-12-08"
+  },
+  {
+    credit: "note #010 · sm120 mxint8 (0x47e) · dual-ue8m0 f2fp · e5m2 zero-plane · p2p trap",
+    title: "SM120 MXINT8 @ 1,074 TF, E5M2 2.22 TB/s & P2P CUDA 700",
+    sub: "BF16 accuracy at FP8 speed on RTX PRO 6000 / 5090 · Rc F2FP.S2_6 beats PTX 9.1 1.52× · COMP_GENERIC=1 P2P guardrail",
+    cols: [
+      ["7.76×↓", "ΔPPL MXINT8 + H₃₂", "PPL 2.8724 · +10.63 dB · 1,073.7 TF", true],
+      ["1.52×", "0x23e F2FP.S2_6 Rc", "28.58 vs 18.79 Tvals/s PTX 9.1", false],
+      ["2,222 GB/s", "E2E E5M2 6+2 UNPACK", "1.169× vs RAW · 0/524k bit diffs", false],
+      ["CUDA 700", "P2P + COMP_GENERIC=1", "cuMemSetAccess=0 → peer fault", false],
+    ],
+    foot: "RTX PRO 6000 SM120 · 188 SM · Qwen3.5 186L · dual-GPU P2P guard landed in vLLM-Moet · 2026-12-08"
   }
 ];
 

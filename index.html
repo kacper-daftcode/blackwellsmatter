@@ -34,10 +34,10 @@
     </div>
     <!-- "Latest" and "Notes" are refreshed from the list below by assets/site.js -->
     <dl class="tb-meta">
-      <div><dt>Latest</dt><dd><a data-latest href="posts/sm120-alu-subunits.html">#005 · 2026-12-05</a></dd></div>
+      <div><dt>Latest</dt><dd><a data-latest href="posts/sm120-mxint8-dcc-and-p2p-trap.html">#010 · 2026-12-08</a></dd></div>
       <div><dt>Silicon</dt><dd>GB202 · GB100 · B300</dd></div>
       <div><dt>Encoding</dt><dd>128-bit SASS · 0 OPEX</dd></div>
-      <div><dt>Notes</dt><dd data-count>5 published</dd></div>
+      <div><dt>Notes</dt><dd data-count>10 published</dd></div>
       <div><dt>Status</dt><dd class="live"><span class="dot-live"></span>MEASURED</dd></div>
     </dl>
   </section>
@@ -88,10 +88,44 @@
   <section id="posts">
     <div class="sec-label">
       <span>field notes</span>
-      <span>8 published · newest first</span>
+      <span>10 published · newest first</span>
     </div>
 
     <div class="post-list">
+
+      <a class="post-item" href="posts/sm120-mxint8-dcc-and-p2p-trap.html">
+        <div class="post-meta">
+          <div class="post-meta-left">
+            <span class="post-num">#010</span>
+            <span>2026-12-08</span>
+            <span class="post-topic">sm120 · mxint8 · rop dcc · p2p</span>
+          </div>
+          <span class="post-metric">7.76×↓ ΔPPL · 2,222 GB/s · CUDA 700</span>
+        </div>
+        <h2 class="post-title">BF16 Accuracy at FP8 Speed on RTX PRO 6000 / 5090: Full SM120 MXINT8 Stack (0x47e + Dual-UE8M0 F2FP), Bit-Exact E5M2 Zero-Plane (2,222 GB/s) &amp; the Silent PCIe P2P Trap</h2>
+        <p class="post-excerpt">
+          SM120-exclusive <code>0x47e</code> <code>MXINT8</code> hits <code>1,073.7 TF</code> and cuts <code>Qwen3.5-0.8B</code> ΔPPL <code>7.76×</code> vs <code>MXFP8</code> (<code>PPL 2.8724</code>, <code>+10.63 dB</code>); register-<code>Rc</code> <code>0x23e F2FP.S2_6</code> unlocks hidden dual-<code>UE8M0</code> scale-divide (<code>1.52×</code> vs PTX 9.1); real E2E <code>E5M2 6+2</code> hits <code>2,222 GB/s</code> (<code>1.169×</code>); plus the silent <code>COMP_GENERIC=1</code> PCIe P2P <code>CUDA 700</code> trap.
+        </p>
+        <pre class="ascii-strip"><span class="dm">SM120 MXINT8:</span> <span class="em">0x47e 1,074 TF</span> (dense-only) · <span class="em">7.76×↓ ΔPPL</span> · <span class="hi">Rc F2FP.S2_6 1.52× vs PTX 9.1</span>
+<span class="dm">DCC &amp; P2P:</span>   <span class="em">E2E E5M2 6+2 2,222 GB/s</span> (0 diffs) · <span class="hi">16B rep / u32≤4095</span> · <span class="rd">P2P+COMP=1 → CUDA 700</span></pre>
+      </a>
+
+      <a class="post-item" href="posts/b300-qfma4-w6a8-and-cluster-fabric.html">
+        <div class="post-meta">
+          <div class="post-meta-left">
+            <span class="post-num">#009</span>
+            <span>2026-12-08</span>
+            <span class="post-topic">b300 · qfma4 · w6a8 · cluster fabric</span>
+          </div>
+          <span class="post-metric">167.7 TF · W6A8 4.3966 · 12.2 TB/s</span>
+        </div>
+        <h2 class="post-title">B300's Hidden 167.7 TFLOPS QFMA4 Pipe, Native 6-Bit W6A8 (Beating MXFP8 in Inference &amp; Training) &amp; the Cluster=2→4 Multicast Cliff</h2>
+        <p class="post-excerpt">
+          Undocumented <code>QFMA4</code> (<code>0x27b</code>, <code>167.7 TF</code>) forms a 3rd concurrent B300 SMSP pipe (<code>89–90%</code> <code>QMUL4/QADD4|FFMA2</code>, <code>57%</code> <code>QFMA4|FFMA2</code>, <code>0%</code> <code>HFMA2</code>); native 6-bit <code>W6A8</code> (<code>af=3 E2M3 × bf=2 E3M4</code>) hits <code>4.3966</code> in 100% eager 800-step pretraining &amp; <code>8,192/8,192</code> exact decode; PTX 9.1 <code>LDTM.MAXABS</code> wins <code>1.14–1.18×</code> on full TMA epilogues; plus the <code>Cluster=2→4</code> cliff &amp; fair <code>512 B</code> MLA <code>TMA GATHER4</code> parity.
+        </p>
+        <pre class="ascii-strip"><span class="dm">B300 Q-pipe &amp; W6A8:</span> <span class="em">QFMA4 167.7 TF</span> (2.26× FFMA2) · <span class="em">W6A8 4.3966 eager</span> (+0.69% BF16, −24% VRAM)
+<span class="dm">Epi &amp; Fabric:</span>      <span class="hi">LDTM.MAXABS 1.18×</span> (PTX 9.1) · <span class="em">UBLKRED +26%</span> · <span class="rd">C≥4 −22% cliff</span> · <span class="hi">G4=1.00× @ 512B</span></pre>
+      </a>
 
       <a class="post-item" href="posts/b300-mxe3m4-and-e0m3-fullstack.html">
         <div class="post-meta">
