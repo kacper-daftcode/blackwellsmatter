@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>#013 Cracking B300's Asymmetric Power Wall: tcgen05 Port-B Switching, Bit-Transition Entropy, A-Collector Bypass &amp; 2 ms Governor Oscilloscope — blackwellsmatter.com</title>
+<meta name="description" content="Transistor-to-GEMM characterization of B300's 1100 W power wall: raw symmetric tcgen05 Port-B streaming asymmetry (+25.4% BF16, +36.1% MXFP8 vs +1.2–4.2% Port A), the BF16 50%-zero exponent-toggle anomaly, cuBLASLt NVFP4 shape-dependent polarity flip (+9.9–16.4%) and free +9.45% BF16 dW_Down, reverse-engineered A-Collector state machine (+7.66% BF16 / +5.62% MXFP8+LDS / +56% LDS.128), and live 2 ms power-governor oscilloscope exposing B300's 50 ms turbo window vs SM120's -51% PID undershoot.">
+<link rel="stylesheet" href="../assets/style.css?v=3">
+<script src="../assets/site.js?v=3" defer></script>
+</head>
+<body>
+<!--email_off-->
+
+<header class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="../index.html">blackwellsmatter<span>.com</span></a>
+    <div class="nav-right">
+      <nav class="nav-links">
+        <a href="../index.html#posts" class="active">notes</a>
+        <a href="../index.html#tools">tools</a>
+        <a href="../card.html">cards</a>
+      </nav>
+      <div class="measured-pill"><span class="dot-live"></span>MEASURED</div>
+    </div>
+  </div>
+</header>
+
+<article class="article">
+  <div class="article-crumb"><a href="../index.html">← blackwellsmatter.com</a> / #013 · 2026-12-08</div>
+
+  <header class="article-head">
+    <div class="article-kicker">
+      <span>note #013 · b300 tcgen05 port-b · bit-transition entropy · a-collector · 2 ms governor</span>
+      <span>hgx b300 sm_103a (1100 w) · rtx pro 6000 sm_120a (400 w) · cuda 13.3</span>
+    </div>
+    <h1 class="article-title">Cracking B300's Asymmetric Power Wall: <code>tcgen05</code> Port-B Switching (<code>+36.1%</code>), Bit-Transition Entropy, A-Collector State Machine &amp; <code>2 ms</code> Governor Oscilloscope</h1>
+    <p class="article-sub">Zero-cuBLAS symmetric M128×N128 Port-B proof (+25.4% BF16 / +36.1% MXFP8) · BF16 50%-zero exponent-toggle anomaly · cuBLASLt NVFP4 shape polarity flip (+9.9–16.4%) &amp; free +9.45% BF16 dW_Down · exact Δt ≤ T_MMA A-Collector drain rule · 50 ms B300 vs 1,168 MHz SM120 PID undershoot</p>
+    <div class="telemetry-grid">
+      <div><div class="t-val em">+36.1% / +25.4%</div><div class="t-lbl">RAW tcgen05 PORT-B FREEZE</div><div class="t-sub">MXFP8 3.39→4.62 PF · BF16 1.84→2.31 PF (vs +1.2–4.2% Port A)</div></div>
+      <div><div class="t-val">+16.4% / +9.45%</div><div class="t-lbl">ZERO-LOSS TRANSPOSE WINS</div><div class="t-sub">L70B Down NVFP4 ReLU² · BF16 dW_Down (0 diffs · SwiGLU ~0%)</div></div>
+      <div><div class="t-val">+7.66% / +56%</div><div class="t-lbl">A-COLLECTOR SMEM BYPASS</div><div class="t-sub">Verified TMA BF16 GEMM · M128×N128 LDS.128 · Δt ≤ T_MMA</div></div>
+      <div><div class="t-val">50 ms / 1,168 MHz</div><div class="t-lbl">2 MS GOVERNOR OSCILLOSCOPE</div><div class="t-sub">B300 turbo window · SM120 −51% PID dip · 100 ms NVML blind</div></div>
+    </div>
+  </header>
+
+  <h2><span class="idx">01</span> Raw Silicon Proof: <code>tcgen05</code> Port-B Streaming Asymmetry (Zero <code>cuBLAS</code>, Zero HBM)</h2>
+  <p>
+    In <a href="b300-1100w-power-wall-nvint4-and-bf13.html">Note #012</a> we quantified how dense <code>cuBLASLt</code> GEMMs on <code>1100 W</code> B300 slam into the board power cap at <code>1,125–1,207 MHz</code> (<code>55–59%</code> of the <code>2,032 MHz</code> boost ceiling), making joules-per-MAC directly govern wall-clock throughput. A natural follow-up question: inside B300's <code>tcgen05</code> Tensor Core array, are Operands <code>A</code> and <code>B</code> power-symmetric?
+  </p>
+  <p>
+    Testing on <code>cuBLASLt</code> alone can be confounded by asymmetric tile shapes (<code>M ≠ N</code>), L2 cache reuse, or TMA fetch geometry. To isolate the Tensor Core transistors directly, we ran a bare-metal 148-SM <code>tcgen05.mma</code> microkernel executing strictly <strong>symmetric square <code>M128×N128</code> tiles</strong> out of SMEM (two alternating <code>16 KB</code> buffers per operand so both ports switch every iteration, zero HBM/L2 traffic, zero <code>cuBLAS</code>):
+  </p>
+
+  <figure class="fig">
+    <img src="../assets/figs/fig_b300_port_b_and_entropy.png" alt="Left: Raw symmetric M128xN128 tcgen05.mma on B300 1100 W showing Port-B freeze yielding +25.4% BF16 and +36.1% MXFP8 vs +1.2-4.2% for Port A. Right: BF16 8192^3 Bit-Transition Entropy Law where unstructured 35-50% zeros run faster on Port A (+4.24% to +4.71% Swap) while structured 2:4 and ReLU^2 90%Z win on Port B (-5.66% to -10.18%).">
+    <figcaption><strong>Figure 1.</strong> (A) Zero-<code>cuBLAS</code>, zero-HBM symmetric <code>M128×N128</code> <code>tcgen05.mma</code> on B300 (<code>1100 W</code>): freezing Port B collapses the power wall across every format (<code>+25.4%</code> BF16, <code>+36.1%</code> MXFP8, unthrottled <code>2,032 MHz</code> in NVFP4/NVINT4), while freezing Port A barely moves the clock (<code>+1.2%–+4.2%</code>). (B) BF16 <code>8192³</code> Bit-Transition Entropy Law (<code>0</code> bit diffs): unstructured <code>35–50%</code> zeros increase Port-B exponent-bus toggling and run <code>+4.24–4.71%</code> faster on Port A, whereas structured <code>2:4</code> / <code>sign=0</code> / <code>ReLU² 90%Z</code> win decisively on Port B.</figcaption>
+  </figure>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Raw Symmetric <code>M128×N128</code> <code>tcgen05.mma</code> (148 SMs, Zero HBM)</th>
+        <th class="num">(Rand A, Rand B)</th>
+        <th class="num">(Const A, Rand B)</th>
+        <th class="num"><strong>(Rand A, Const B)</strong></th>
+        <th class="num">(50%Z A, Rand B)</th>
+        <th class="num"><strong>(Rand A, 50%Z B)</strong></th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>BF16</code> (<code>kind::f16</code>, <code>K=16</code>)</td>
+        <td class="num"><code>1.842 PF</code> (<code>1530 MHz</code>)</td>
+        <td class="num"><code>1.864 PF</code> (<code>+1.2%</code>)</td>
+        <td class="num"><strong><code>2.309 PF (+25.4%)</code></strong> · <code>2032 MHz</code>, <code>1015 W</code></td>
+        <td class="num"><code>1.969 PF</code> (<code>+6.9%</code>)</td>
+        <td class="num"><strong><code>2.075 PF (+12.6%)</code></strong> · <code>1837 MHz</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>MXFP8</code> (<code>E4M3</code>, <code>K=32</code>)</strong></td>
+        <td class="num"><code>3.393 PF</code> (<code>1417 MHz</code>)</td>
+        <td class="num"><code>3.534 PF</code> (<code>+4.2%</code>)</td>
+        <td class="num"><strong><code>4.617 PF (+36.1%)</code></strong> · <code>2032 MHz</code>, <code>1036 W</code></td>
+        <td class="num"><code>3.548 PF</code> (<code>+4.6%</code>)</td>
+        <td class="num"><strong><code>3.955 PF (+16.6%)</code></strong> · <code>1665 MHz</code></td>
+      </tr>
+      <tr>
+        <td><code>NVFP4</code> (<code>E2M1</code>, <code>K=64</code>)</td>
+        <td class="num"><code>8.434 PF</code> (<code>1867 MHz</code>)</td>
+        <td class="num"><code>8.652 PF</code> (<code>+2.6%</code>)</td>
+        <td class="num"><strong><code>9.236 PF (+9.5%)</code></strong> · <code>2032 MHz</code>, <code>980 W</code></td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+      </tr>
+      <tr>
+        <td><code>NVINT4</code> (<code>E0M3</code>, <code>K=64</code>)</td>
+        <td class="num"><code>8.737 PF</code> (<code>1942 MHz</code>)</td>
+        <td class="num"><code>8.887 PF</code> (<code>+1.7%</code>)</td>
+        <td class="num"><strong><code>9.234 PF (+5.7%)</code></strong> · <code>2032 MHz</code>, <code>921 W</code></td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <strong>Why Port B dominates switching power:</strong> Inside a <code>tcgen05</code> MMA (<code>64 cy</code> for <code>M128×N128</code>, <code>128 cy</code> for <code>M128×N256</code>), Operand <code>A</code> is loaded once and held <strong>M-stationary</strong> across the entire <code>N</code>-sweep (1 toggle per 64–128 cycles), while Operand <code>B</code> <strong>streams</strong> across the <code>N</code> columns (2 columns/cycle) and broadcasts vertically across all 128 M-rows every single cycle — roughly <strong><code>64×–128×</code> higher wire-switching leverage</strong>. By contrast, on <strong>SM120 (<code>400 W</code> RTX PRO 6000)</strong> — which uses warp-synchronous <code>HMMA</code>/<code>QMMA</code>/<code>OMMA</code> instead of <code>tcgen05</code> — raw <code>HMMA m16n8k16</code> is near-symmetric (<code>+0.70%</code> Const A vs <code>+1.06%</code> Const B), and <code>cuBLASLt</code> <code>ReLU² 90%Z</code> asymmetry shrinks to <code>1.12%</code> BF16 / <code>5.78%</code> NVFP4 (vs B300's <code>10.02%</code> / <code>12.86%</code>).
+  </p>
+
+  <h2><span class="idx">02</span> The Bit-Transition Entropy Law &amp; the BF16 <code>50%</code>-Zero Exponent-Toggle Anomaly</h2>
+  <p>
+    If Port B dominates switching power, the obvious naive rule is: <em>"Always put the matrix with more zeros on Port B."</em> Our controlled 3-round ABBA sweep on B300 <code>1100 W</code> BF16 <code>8192³</code> (every single case verified <strong><code>0 / 67,108,864</code> bit diffs</strong> between <code>F.linear(W, X)</code> and <code>Swap(X, W)</code>) <strong>falsifies that naive rule</strong>:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>BF16 <code>8192³</code> Activation Distribution <code>X</code> × Dense Gaussian <code>W</code> (3-Rd ABBA)</th>
+        <th class="num"><code>F.linear(W, X)</code> (<code>X→Port B</code>)</th>
+        <th class="num"><code>Swap(X, W)</code> (<code>W→Port B</code>)</th>
+        <th class="num"><code>Swap / F.lin</code></th>
+        <th>Optimal Port for <code>X</code> &amp; Physical Cause</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>0. Dense Gauss</code> (control)</td>
+        <td class="num"><code>1,375.1 TF</code> (<code>1185 MHz</code>)</td>
+        <td class="num"><code>1,370.2 TF</code> (<code>1185 MHz</code>)</td>
+        <td class="num"><code>−0.36%</code></td>
+        <td>Neutral control (<code>diffs = 0</code>)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>3. SwiGLU Pruned (~35%Z)</code></strong></td>
+        <td class="num"><code>1,370.0 TF</code> (<code>1185 MHz</code>)</td>
+        <td class="num"><strong><code>1,434.5 TF</code></strong> (<code>1252 MHz</code>)</td>
+        <td class="num"><strong><code>+4.71%</code></strong></td>
+        <td><strong>Port A (<code>Swap</code>)!</strong> Unstructured <code>0x0000↔0x7Bxx</code> exp toggles</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>4. Signed Bernoulli 50%Z</code></strong></td>
+        <td class="num"><code>1,378.0 TF</code> (<code>1215 MHz</code>)</td>
+        <td class="num"><strong><code>1,436.3 TF</code></strong> (<code>1252 MHz</code>)</td>
+        <td class="num"><strong><code>+4.24%</code></strong></td>
+        <td><strong>Port A (<code>Swap</code>)!</strong> Peak <code>2p(1−p)=0.50</code> exponent flips</td>
+      </tr>
+      <tr>
+        <td><code>5. Real ReLU 50%Z</code> (<code>sign=0</code>)</td>
+        <td class="num"><code>1,435.4 TF</code> (<code>1245 MHz</code>)</td>
+        <td class="num"><code>1,439.7 TF</code> (<code>1260 MHz</code>)</td>
+        <td class="num"><code>+0.30%</code></td>
+        <td>Exact tie: <code>sign=0</code> (<code>+5.0%</code>) cancels exp toggle (<code>−4.2%</code>)!</td>
+      </tr>
+      <tr>
+        <td><code>1. Positive |N|</code> (<code>0%Z</code>, <code>sign=0</code>)</td>
+        <td class="num"><strong><code>1,435.0 TF</code></strong> (<code>1237 MHz</code>)</td>
+        <td class="num"><code>1,363.6 TF</code> (<code>1192 MHz</code>)</td>
+        <td class="num"><strong><code>−4.97%</code></strong></td>
+        <td><strong>Port B (<code>F.lin</code>)</strong> — freezes sign &amp; Booth flips</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>6. Struct Even-Odd 50%Z</code></strong></td>
+        <td class="num"><strong><code>1,555.0 TF</code></strong> (<code>1342 MHz</code>)</td>
+        <td class="num"><code>1,471.2 TF</code> (<code>1275 MHz</code>)</td>
+        <td class="num"><strong><code>−5.39%</code></strong></td>
+        <td><strong>Port B (<code>F.lin</code>)!</strong> Dedicated lanes stay <code>0x0000</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>7. Struct 2:4 50%Z</code></strong></td>
+        <td class="num"><strong><code>1,546.8 TF</code></strong> (<code>1342 MHz</code>)</td>
+        <td class="num"><code>1,459.3 TF</code> (<code>1260 MHz</code>)</td>
+        <td class="num"><strong><code>−5.66%</code></strong></td>
+        <td><strong>Port B (<code>F.lin</code>)!</strong> Eliminates per-lane <code>0↔nz</code> flips</td>
+      </tr>
+      <tr>
+        <td><code>8. ReLU² 75%Z</code> / <strong><code>9. ReLU² 90%Z</code></strong></td>
+        <td class="num"><code>1,561.9</code> / <strong><code>1,717.7 TF</code></strong></td>
+        <td class="num"><code>1,502.5</code> / <code>1,542.8 TF</code></td>
+        <td class="num"><code>−3.80%</code> / <strong><code>−10.18%</code></strong></td>
+        <td><strong>Port B (<code>F.lin</code>)</strong> — <code>p² = 56–81%</code> <code>0→0</code> quiescence</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>10. Dense X × W-ONLY BF12</code></strong></td>
+        <td class="num"><code>1,432.6 TF</code> (<code>1245 MHz</code>)</td>
+        <td class="num"><strong><code>1,493.7 TF</code></strong> (<code>1297 MHz</code>)</td>
+        <td class="num"><strong><code>+4.26%</code></strong></td>
+        <td><strong><code>W</code> on Port B (<code>Swap</code>)!</strong> Zeroed 4 LSBs cut B toggles</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <strong>The circuit physics:</strong> In dense Gaussian BF16 (<code>N(0, 0.04)</code>), nearly all elements share the high exponent prefix <code>011110xx</code>, so the top 5 exponent wires barely toggle. Injecting <code>35–50%</code> <em>unstructured random zeros</em> (<code>0x0000</code>) forces consecutive elements streaming along Port B to thrash <code>0x7Bxx ↔ 0x0000</code> with probability <code>2p(1−p) = 0.50</code> — dumping up to <code>+3.0</code> extra high-fanout exponent bit-flips per cycle onto the 128-row broadcast bus. Moving that unstructured sparse tensor to stationary Port A (<code>Swap(X, W)</code>) removes the broadcast thrashing while keeping zero partial-product gating (<code>+4.24–4.71%</code> free). By contrast, structured <code>50%</code> sparsity (<code>Even-Odd</code> or <code>2:4</code>) locks zero lanes permanently at <code>0x0000</code> (zero transitions!), swinging Port B ahead by <code>+5.7–6.0%</code>. The true governing variable is <strong>sequential bit-transition entropy</strong> <code>E[PopCount(b_t ⊕ b_{t-1})]</code> along the N-stream, not raw zero fraction.
+  </p>
+
+  <h2><span class="idx">03</span> Stock <code>cuBLASLt 13.3</code> LLM Shapes: NVFP4 Polarity Flip, <code>dW_Down</code> Bug &amp; Honest <code>SwiGLU</code> Boundary</h2>
+  <p>
+    PyTorch's <code>F.linear(X, W)</code> computes row-major <code>Y = X Wᵀ</code> via column-major <code>cuBLASLt TN</code> with <code>A_lt = W, B_lt = X</code>. Swapping arguments (<code>Swap(X, W)</code>: <code>A_lt = X, B_lt = W</code>) computes the exact mathematical transpose <code>Yᵀ</code> with <strong><code>0</code> bit differences</strong> across all <code>33.5M–117.4M</code> output elements. Sweeping seven LLM layer geometries (3-round ABBA on B300 <code>1100 W</code>) uncovers three surprising library behaviors invisible in square <code>8192³</code> tests:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>LLM Layer Geometry (<code>B × M × N × K</code>)</th>
+        <th class="num">BF16 <code>ReLU² 90%Z</code><br>(<code>F.lin</code> vs <code>Swap</code>)</th>
+        <th class="num">FP8 <code>ReLU² 90%Z</code><br>(<code>F.lin</code> vs <code>Swap</code>)</th>
+        <th class="num"><strong>NVFP4 <code>ReLU² 90%Z</code></strong><br>(<code>F.lin</code> vs <code>Swap</code>)</th>
+        <th class="num">Standalone <code>Yᵀ→Y</code><br>(HBM3e BF16)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>Sq8192</code> (<code>8k × 8k × 8k</code>)</td>
+        <td class="num"><code>1708.7</code> vs <code>1538.4</code> (<code>−10.0%</code>)</td>
+        <td class="num"><code>3556.8</code> vs <code>2887.3</code> (<code>−18.8%</code>)</td>
+        <td class="num"><code>6414.7</code> vs <strong><code>7239.8 (+12.9%)</code></strong></td>
+        <td class="num"><code>0.0451 ms</code> (<code>5.96 TB/s</code>)</td>
+      </tr>
+      <tr>
+        <td><code>L8B Up</code> (<code>8k × 12k × 4k</code>)</td>
+        <td class="num"><code>1730.0</code> vs <code>1581.3</code> (<code>−8.6%</code>)</td>
+        <td class="num"><code>3424.7</code> vs <code>2838.1</code> (<code>−17.1%</code>)</td>
+        <td class="num"><code>5467.7</code> vs <strong><code>5998.2 (+9.7%)</code></strong></td>
+        <td class="num"><code>0.0655 ms</code> (<code>6.15 TB/s</code>)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>L8B Down</code> (<code>M=8k &gt; N=4k</code> — FLIP!)</strong></td>
+        <td class="num"><code>1712.7</code> vs <code>1545.1</code> (<code>−9.8%</code>)</td>
+        <td class="num"><code>3424.5</code> vs <code>2758.4</code> (<code>−19.5%</code>)</td>
+        <td class="num"><strong><code>7323.3</code></strong> vs <code>6375.5</code> (<strong><code>−12.9%</code> flip!</strong>)</td>
+        <td class="num"><code>0.0246 ms</code> (<code>5.46 TB/s</code>)</td>
+      </tr>
+      <tr>
+        <td><code>L70B Up</code> (<code>4k × 28k × 8k</code>)</td>
+        <td class="num"><code>1736.9</code> vs <code>1541.9</code> (<code>−11.2%</code>)</td>
+        <td class="num"><code>3523.6</code> vs <code>2902.6</code> (<code>−17.6%</code>)</td>
+        <td class="num"><code>6478.0</code> vs <strong><code>7444.2 (+14.9%)</code></strong></td>
+        <td class="num"><code>0.0753 ms</code> (<code>6.24 TB/s</code>)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>L70B Down</code> (<code>4k × 8k × 28k</code>)</strong></td>
+        <td class="num"><code>1699.0</code> vs <code>1552.6</code> (<code>−8.6%</code>)</td>
+        <td class="num"><code>2847.5</code> vs <code>2869.6</code> (<em>both cold!</em>)</td>
+        <td class="num"><code>6318.1</code> vs <strong><code>7357.0 (+16.4%)</code></strong></td>
+        <td class="num"><code>0.0246 ms</code> (<strong><code>+6.4%</code> E2E!</strong>)</td>
+      </tr>
+      <tr>
+        <td><code>DS MoE Up</code> (<code>8 × 1k × 2k × 7k</code>)</td>
+        <td class="num"><code>1475.8</code> vs <code>1343.3</code> (<code>−9.0%</code>)</td>
+        <td class="num"><code>3014.1</code> vs <code>2483.5</code> (<code>−17.6%</code>)</td>
+        <td class="num"><code>3752.3</code> vs <code>3674.2</code> (<em>2032 MHz cap</em>)</td>
+        <td class="num"><code>0.0328 ms</code> (<code>2.05 TB/s</code>)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>BF16 Bwd <code>dW_Down</code> (<code>NT</code>)</strong></td>
+        <td class="num"><code>1549.6</code> vs <strong><code>1696.1 (+9.45%)</code></strong></td>
+        <td class="num"><code>3505.7</code> vs <code>2850.4</code> (TE <code>TN</code>)</td>
+        <td class="num"><code>7072.3</code> vs <code>6178.1</code> (TE <code>TN</code>)</td>
+        <td class="num"><strong><code>0.000 ms</code> (AdamW!)</strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <ul>
+    <li><strong>Shape-Dependent <code>cuBLASLt</code> NVFP4 Polarity Flip:</strong> Whenever <code>M ≤ N</code> (<code>Sq8192</code>, <code>L8B Up</code>, <code>L70B Up</code>, <code>L70B Down</code>), <code>cuBLASLt 13.3</code> (<code>algoID=71</code>) internally swaps operands — stranding sparse <code>X</code> on <code>tcgen05</code>'s <strong>cold</strong> port under <code>F.linear</code>. Calling <code>Swap(X, W)</code> unlocks <code>+8.15–9.76%</code> even at plain <code>ReLU 50%Z</code> and <strong><code>+9.7–16.4%</code> (<code>7,357 TF</code> on <code>L70B Down</code>) at <code>ReLU² 90%Z</code></strong>. Yet when <code>M &gt; N</code> (<code>L8B Down</code>, <code>8192 &gt; 4096</code>), <code>cuBLASLt</code> flips polarity so <code>F.linear</code> wins (<code>7,323 vs 6,376 TF</code>). Never hardcode a dtype-only rule — probe <code>ConstX</code> once per <code>(dtype, M, N)</code> at engine init.</li>
+    <li><strong>The <code>L70B Down</code> FP8 Double-Cold Trap:</strong> On <code>4096×8192×28672</code> FP8, <code>cuBLASLt algoID=66</code> maps <code>W</code> to Port B (<code>ConstA=4,159 TF</code> vs <code>ConstB=2,719 TF</code>), while <code>Swap</code> switches to a complementary kernel that <em>also</em> puts <code>W</code> on Port B — stranding <code>X</code> cold in both orientations (<code>2,848 / 2,870 TF</code>) and leaving <code>~650 TF</code> unreachable without a custom CUTLASS/<code>tcgen05</code> kernel.</li>
+    <li><strong>Zero-Transpose-Cost BF16 Backward Bug (<code>dW_Down</code>):</strong> PyTorch's BF16 <code>dW_Down = dYᵀ @ X_act</code> (<code>NT</code>, <code>A_lt=X, B_lt=dY</code>) puts sparse <code>X_act</code> on the cold port. Swapping to <code>dWᵀ</code> gains <strong><code>+9.45%</code> (<code>Sq8192</code>) / <code>+8.20%</code> (<code>L8B Down</code>)</strong> with <code>0</code> bit diffs, and AdamW/SGD consumes <code>dWᵀ</code> transposed in-place with zero extra HBM traffic.</li>
+  </ul>
+
+  <div class="callout amber">
+    <div class="callout-title">Honest Real-Model Boundaries: <code>SwiGLU ≈ 0%</code> &amp; Standalone Transpose Overhead</div>
+    <p>
+      <strong>1. Unpruned <code>SwiGLU</code> sees near-zero orientation gain:</strong> Standard Llama / Qwen / DeepSeek FFN layers use unpruned <code>SwiGLU</code> (<code>silu(g)·u</code>), which has almost no exact zeros — across all 7 shapes, <code>SwiGLU_DenseW</code> moves by only <strong><code>+0.0%–+0.9%</code> in BF16</strong>, <strong><code>−0.1%–+2.6%</code> in FP8</strong>, and <strong><code>−0.4%–+0.5%</code> in NVFP4</strong>. Port-aware orientation pays off specifically on <strong><code>ReLU</code>/<code>ReLU²</code> architectures</strong> (e.g., Nemotron-H), pruned activations, or <strong>offline <code>W-ONLY BF12</code></strong> (<a href="b300-1100w-power-wall-nvint4-and-bf13.html">Note #012</a>, <code>+2.5–4.7%</code> via <code>Swap</code>).<br>
+      <strong>2. Standalone <code>Yᵀ→Y</code> transpose eats short NVFP4 GEMMs:</strong> Even at <code>5.46–6.24 TB/s</code> HBM3e, a standalone transpose kernel takes <code>0.025–0.075 ms</code> — already net-positive on high-<code>K</code> <code>L70B Down NVFP4</code> (<code>0.305 → 0.287 ms</code>, <strong><code>+6.4%</code> E2E</strong>) and <code>L70B Down BF12</code> (<code>+2.7%</code> E2E), but net-negative on shorter <code>Sq8192</code> (<code>−13.2%</code>) and <code>L70B Up</code> (<code>−10.9%</code>) unless transposed inside the GEMM epilogue or fused into the downstream RMSNorm/activation.<br>
+      <strong>3. Small batched NVFP4 MoE (<code>8×1k×2k</code>) is unthrottled:</strong> Short <code>64–79 µs</code> NVFP4 MoE launches run near <code>2,032 MHz</code> (<code>&lt;1,045 W</code>), giving <code>&lt;2%</code> orientation swing (whereas BF16/FP8 MoE stay capped at <code>1,215 MHz</code> and still swing <code>9.5–17.8%</code>).
+    </p>
+  </div>
+
+  <h2><span class="idx">04</span> Reverse-Engineering B300's Hardware A-Collector (<code>.collector::a</code>) State Machine</h2>
+  <p>
+    Blackwell's <code>tcgen05.mma</code> ISA adds <code>.collector::a::{fill, use, lastuse, discard}</code> modifiers — lowering in <code>sm_103a</code> SASS (<code>cuobjdump -sass</code>) to <code>UTCHMMA</code>/<code>UTCQMMA</code> flags <code>.A_KEEP</code> (<code>fill</code>), <code>.A_REUSE.A_KEEP</code> (<code>use</code>), and <code>.A_REUSE</code> (<code>lastuse</code>). Official docs leave buffer depth, tagging, and eviction rules completely unspecified.
+  </p>
+  <p>
+    Using a clean <code>elect.sync</code> SMEM-pointer divergence probe (<code>sA1 = 1.0</code>, <code>sA2 = 4.0</code>, <code>sA3 = 2.0</code>) where <code>fill</code> passes <code>desc(sA1)</code> and subsequent <code>use</code>/<code>lastuse</code> deliberately pass <strong><code>desc(sA2)</code></strong>, we mapped the exact hardware state machine across BF16, MXFP8, and NVFP4:
+  </p>
+  <ol>
+    <li><strong>100% Untagged 1-Slot Latch (<code>128×32B = 4 KB</code>):</strong> Back-to-back <code>fill(sA1) → use(sA2) → lastuse(sA2) → normal(sA2)</code> returns <code>16, 16, 16, 64</code> (BF16), <code>32, 32, 32, 128</code> (MXFP8), and <code>64, 64, 64, 256</code> (NVFP4) — hardware completely ignores the SMEM descriptor on <code>.use</code>/<code>.lastuse</code>. Issuing a second <code>fill(sA3=2.0)</code> immediately overwrites the single slot (returning <code>32 / 64 / 128</code>).</li>
+    <li><strong>Arbitrary Reuse Depth (<code>N_reuse = 2..256</code>):</strong> Issuing via <code>elect.sync</code> (avoiding <code>ptxas</code>'s <code>@P0 BRA.U.ANY</code> peel loop!) sustains <code>100%</code> cache hits across <strong>256 consecutive <code>.use</code> ops</strong> in BF16, MXFP8, and NVFP4. Changing N-tile width (<code>fill(N=128) → lastuse(N=64)</code>) also preserves the hit, confirming the collector caches only the <code>M × K</code> A-slice.</li>
+    <li><strong>Exact Invalidation &amp; Idle-Drain Law (<code>Δt_drain = T_MMA</code>):</strong> Issuing <code>tcgen05.commit</code> (even <em>without</em> waiting on the mbarrier) or <code>.lastuse</code> flushes the latch immediately. Sweeping a dependent <code>IMAD</code> delay chain between <code>fill</code> and <code>lastuse</code> (no <code>commit</code>, no <code>CS2R</code> inside) proves the collector hits for net issue gaps up to <code>26 cy</code> (<code>N=64</code>, <code>T_MMA=32</code>), <code>49 cy</code> (<code>N=128</code>, <code>64 cy</code>), and <code>95 cy</code> (<code>N=256</code>, <code>128 cy</code>), and flushes to SMEM at <code>49 / 95 / 187 cy</code> — i.e., <strong>it persists strictly while the <code>tcgen05</code> issue pipeline stays non-empty and drains the exact cycle the TC queue goes idle</strong>.</li>
+  </ol>
+
+  <figure class="fig">
+    <img src="../assets/figs/fig_b300_acollector_and_governor.png" alt="Left: Verified B300 1100 W A-Collector speedups across raw M128xN256 (+8.29% MXFP8, +5.44% NVFP4) and real verified TMA GEMM (+7.66% BF16, +1.48% dense MXFP8, +5.62% MXFP8 with concurrent LDS, +27-29% stacked with Port-B 75%Z). Right: Live 2 ms %clock64/%globaltimer power-governor oscilloscope comparing B300 50-60 ms smooth turbo window vs SM120 60 ms plateau and -51% 1,168 MHz PID undershoot.">
+    <figcaption><strong>Figure 2.</strong> (A) Verified B300 <code>1100 W</code> A-Collector gains (<code>0</code> bit diffs vs <code>cuBLASLt FP32</code>, <code>0</code> memcheck errors) — eliminating Operand-A SMEM reads recovers <code>+56.0%</code> concurrent <code>LDS.128</code> BW on <code>M128×N128</code> and stacks multiplicatively with Port-B sparsity. (B) Live <code>2 ms</code> in-kernel oscilloscope: B300 holds full boost for <code>50–60 ms</code> before smoothly clamping, while <code>400 W</code> SM120 suffers a <code>−51%</code> closed-loop PID undershoot to <code>1,168 MHz</code> across <code>t = 102–132 ms</code> — completely invisible to NVML's <code>100 ms</code> stepped telemetry.</figcaption>
+  </figure>
+
+  <table>
+    <thead>
+      <tr>
+        <th>B300 <code>1100 W</code> Verified A-Collector Benchmark (<code>0</code> Bit Diffs, <code>0</code> Memcheck Err)</th>
+        <th class="num">Baseline <code>SS</code></th>
+        <th class="num"><code>+ A-Collector</code></th>
+        <th class="num">Free Gain</th>
+        <th class="num">Stacked w/ Port-B Sparsity</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl">
+        <td><strong>Real TMA GEMM BF16</strong> (<code>8k×12k×8k</code>, <code>NT=3</code>, 1-CTA)</td>
+        <td class="num"><code>990.0 TF</code> (<code>1256 MHz</code>)</td>
+        <td class="num"><strong><code>1,065.9 TF</code></strong> (<code>1316 MHz</code>)</td>
+        <td class="num"><strong><code>+7.66%</code></strong></td>
+        <td class="num"><strong><code>1,278.0 TF (+29.09% @ 75%Z)</code></strong></td>
+      </tr>
+      <tr>
+        <td>Real TMA GEMM BF16 + 4w <code>LDS.128</code> Epilogue</td>
+        <td class="num"><code>901.4 TF</code> (<code>1166 MHz</code>)</td>
+        <td class="num"><code>952.2 TF</code> (<code>1192 MHz</code>)</td>
+        <td class="num"><code>+5.63%</code></td>
+        <td class="num"><code>LDS +2.8%</code></td>
+      </tr>
+      <tr>
+        <td>Real TMA GEMM MXFP8 (<code>8k×12k×8k</code>, <code>NT=3</code>, Dense)</td>
+        <td class="num"><code>1,847.8 TF</code> (<code>1368 MHz</code>)</td>
+        <td class="num"><code>1,875.1 TF</code> (<code>1402 MHz</code>)</td>
+        <td class="num"><code>+1.48%</code></td>
+        <td class="num"><strong><code>2,350.1 TF (+27.18% @ 75%Z)</code></strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>Real TMA GEMM MXFP8 + 4w <code>LDS.128</code> Epilogue</strong></td>
+        <td class="num"><code>1,656.2 TF</code> (<code>1248 MHz</code>)</td>
+        <td class="num"><strong><code>1,749.2 TF</code></strong> (<code>1316 MHz</code>)</td>
+        <td class="num"><strong><code>+5.62%</code></strong></td>
+        <td class="num"><code>+68 MHz · LDS +3.4%</code></td>
+      </tr>
+      <tr>
+        <td>Raw <code>M128×N256</code> <code>tcgen05</code> MXFP8 / NVFP4 (Ceiling)</td>
+        <td class="num"><code>3.425</code> / <code>8.624 PF</code></td>
+        <td class="num"><strong><code>3.709</code> / <code>9.093 PF</code></strong></td>
+        <td class="num"><strong><code>+8.29%</code> / <code>+5.44%</code></strong></td>
+        <td class="num"><strong><code>4.240 PF (+23.8%)</code> / <code>9.236 PF</code></strong></td>
+      </tr>
+      <tr>
+        <td>Raw <code>M128×N128</code> + 4w <code>LDS.128</code> (BF16 / FP8 / NVFP4)</td>
+        <td class="num"><code>67.50 cy</code> · <code>40.9 B/cy</code></td>
+        <td class="num"><strong><code>64.29 cy</code> · <code>63.8 B/cy</code></strong></td>
+        <td class="num"><strong><code>+56.0% LDS</code></strong></td>
+        <td class="num">Matches <code>TS</code> mode to 4 digits!</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <strong>Honest baseline context:</strong> Our custom 1-CTA TMA <code>tcgen05</code> GEMM (<code>990–1,066 TF</code> BF16, <code>1,848–1,875 TF</code> MXFP8) runs at <code>~72%</code> of stock 2-CTA <code>cuBLASLt</code>, and on dense MXFP8 without heavy SMEM epilogue pressure the A-Collector gain is modest (<code>+1.48%</code>; <code>+1.20–2.04%</code> on shallow <code>K=4096</code>). Where it shines is deep-<code>K</code> power-bound BF16 (<code>+7.66%</code>), SMEM-read-contended kernels (<code>+5.62%</code> MXFP8+LDS, <code>+56.0%</code> <code>M128×N128</code> <code>LDS.128</code>), and peak-density <code>tcgen05</code> pipelines (<code>+8.29%</code> raw MXFP8, stacking cleanly with Port-B sparsity because Operand-A SMEM power and Operand-B broadcast power are physically independent).
+  </p>
+
+  <h2><span class="idx">05</span> Sub-Millisecond Power-Governor Oscilloscope (<code>50 ms</code> B300 vs <code>1,168 MHz</code> SM120) &amp; Honest Scheduling Caveats</h2>
+  <p>
+    Running a single-kernel simultaneous oscilloscope (1 SM polling <code>%clock64 / %globaltimer</code> every <code>2.0 ms</code> while the other 147 B300 / 187 SM120 SMs hammer Tensor Cores from <code>2.5 s</code> cold idle) reveals sub-100 ms governor physics that <code>nvidia-smi</code> / NVML completely miss:
+  </p>
+  <ul>
+    <li><strong>B300 (<code>1100 W</code>) Smooth <code>50–60 ms</code> Leaky-Integrator Clamp:</strong> BF16 holds <code>1,880 → 1,750 MHz</code> through <code>t = 50–52 ms</code> before stepping cleanly to <code>1,600 → 1,530 MHz</code>; MXFP8 holds <code>1,817 → 1,787 MHz</code> through <code>54 ms</code> before settling at <code>1,444 MHz</code>; lower-power NVFP4 stretches full <code>1,892–1,902 MHz</code> turbo to <code>60 ms</code> before easing to <code>1,756 → 1,689 MHz</code>.</li>
+    <li><strong>SM120 (<code>400 W</code>) Catastrophic <code>−51%</code> PID Undershoot:</strong> On sustained <code>cuBLASLt</code> BF16 <code>8192³</code>, RTX PRO 6000 holds <code>2,370 → 2,343 MHz</code> through <code>58 ms</code>, breaks at <code>60 ms</code> (<code>2,214 MHz</code>), and then <strong>crashes to <code>1,168.1 MHz</code> (<code>−51%</code>!) across <code>t = 102–132 ms</code></strong> before rebounding to <code>1,705 MHz</code> by <code>202 ms</code> (raw <code>QMMA</code> FP8 shows the same pattern: <code>2,698 MHz → 1,689 MHz</code> dip at <code>92–128 ms</code> → rebound to <code>2,301 MHz</code>).</li>
+    <li><strong>NVML <code>100 ms</code> Telemetry Blindness:</strong> Across the first <code>600 ms</code> of full <code>1100 W</code> B300 load, <code>nvmlDeviceGetPowerUsage()</code> steps only once every <code>100 ms</code> (<code>240 → 295 → 386 → 476 → 566 → 650 → 733 W</code>), lagging silicon power by <code>&gt;1 s</code>.</li>
+    <li><strong>Hardware Integrator Recovery Constant (<code>τ_rec</code>):</strong> Inserting a <code>5..400 ms</code> pause between two full-power hammer phases proves that on <strong>B300 (<code>1100 W</code>)</strong>, <strong>active HBM3e reads recharge the turbo integrator just as fast as pure idle</strong> (<code>P3_avg50ms</code> recovers from <code>1,602 MHz</code> to <code>1,747 MHz</code> in <code>20 ms</code> and <strong><code>100%</code> <code>1,874.5 MHz</code> in <code>100 ms</code></strong>; <code>τ_rec ≈ 35–50 ms</code>). On <strong>SM120 (<code>400 W</code>)</strong>, pure idle (<code>~78 W</code>) resets in <code>40–60 ms</code> (<code>2,830 MHz</code>), whereas active GDDR7 streaming consumes <code>374 W / 400 W</code> (<code>93.5%</code> TDP) and <strong>cannot recharge the integrator</strong> (<code>2,264 MHz</code> even after <code>400 ms</code>).</li>
+  </ul>
+
+  <div class="callout red">
+    <div class="callout-title">Honest Audit &amp; Traps We Cut: Scheduling Strawmen &amp; NVML Energy Aliasing</div>
+    <p>
+      When evaluating power-governor pacing on real workloads, three subtle measurement traps are easy to misread as breakthroughs:<br>
+      <strong>1. Natural LLM inference already lives inside the <code>&lt;50 ms</code> turbo window:</strong> On B300, chopping a synthetic <code>218 ms</code> contiguous block of 384 Llama-70B GEMMs into <code>1–5 ms</code> bursts interleaved with HBM3e scans saves <code>−5.8%–−6.5%</code> wall time (<code>−11.0%</code> on <code>240× 8192³</code> + <code>8 GiB</code> HBM3e), and avoiding SM120's <code>60 ms</code> PID undershoot speeds up pure GEMM bursts by <code>+25.3%</code> (<code>340.5 → 426.8 TF</code>). However, a real Transformer already executes layer-by-layer (<code>~1–4 ms</code> GEMMs naturally separated by Attention/RMSNorm/AllReduce) — so pacing mainly helps offline batched GEMM queues or microbatch pipelines that otherwise hold Tensor Cores pinned for <code>&gt;50 ms</code>.<br>
+      <strong>2. Naive 2-stream overlap regressions on B300 are NOT purely power-cap driven:</strong> Dumping a full-chip 148-SM <code>cuBLASLt</code> stream concurrently onto a full-chip 592-CTA <code>1 GiB</code> HBM3e scan regressed B300 by <code>+23.9%</code> (<code>708.9 ms</code> vs <code>572.2 ms</code>) — yet average power dropped to only <strong><code>948.7 W</code> at <code>1,834 MHz</code></strong> (60 W <em>below</em> the sequential burst!), showing that <strong>unpartitioned L2/SM/HBM contention</strong> dominated the slowdown rather than the <code>1100 W</code> cap. Tellingly, on SM120 the exact same 2-stream test was <strong><code>−5.4%</code> (zero-idle) to <code>−31.9%</code> (with AllReduce) faster</strong> than both contiguous and interleaved schedules. Fair overlap comparisons require SM partitioning (<code>cuGreenCtxCreate</code>).<br>
+      <strong>3. Short-window NVML energy counters alias wildly:</strong> Reading <code>nvmlDeviceGetTotalEnergyConsumption()</code> across <code>~500 ms</code> windows exhibits <code>±45–70 J</code> (<code>±10–13%</code>) stepped zig-zag noise from NVML's <code>~50–100 ms</code> internal accumulation ticks — making any apparent single-point "energy sweet spot" on sub-second runs an instrumentation artifact unless averaged over <code>≥5–10 s</code> steady-state runs.
+    </p>
+  </div>
+
+  <div class="post-nav">
+    <a href="gb202-vs-gb300-l2-ts-mode-setmaxnreg-and-tma-p2p.html">← #014 gb202 vs gb300 l2, ts mode &amp; setmaxnreg</a>
+    <a href="b300-1100w-power-wall-nvint4-and-bf13.html">#012 b300 1100w power wall &amp; bf13/bf12 →</a>
+  </div>
+</article>
+
+<footer class="footer">
+  <div class="footer-inner">
+    <div>blackwellsmatter.com · #013 · 2026-12-08</div>
+    <div class="footer-links">
+      <a href="../index.html">notes</a>
+      <a href="../card.html?card=11">x-card</a>
+      <a href="https://github.com/kacper-daftcode/blackwell-isa">blackwell-isa</a>
+      <a href="https://github.com/kacper-daftcode/vLLM-Moet">vLLM-Moet</a>
+      <a href="mailto:kacper@daftcode.com">kacper@daftcode.com</a>
+    </div>
+  </div>
+</footer>
+<!--/email_off-->
+</body>
+</html>

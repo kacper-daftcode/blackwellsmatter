@@ -32,7 +32,7 @@ INDIGO  = "#818CF8"
 
 plt.rcParams.update({
     "font.family": "sans-serif",
-    "font.sans-serif": ["Noto Sans", "DejaVu Sans"],
+    "font.sans-serif": ["DejaVu Sans", "Noto Sans"],
     "axes.edgecolor": EDGE,
     "axes.linewidth": 0.9,
     "axes.titlesize": 11.0,
@@ -1558,6 +1558,543 @@ def fig21_bf13_bf12_e2e():
     plt.close(fig)
 
 
+def fig22_b300_port_b_and_entropy():
+    """Note #013 Figure 1: Raw tcgen05 Port-B Asymmetry + BF16 50%-Zero Exponent-Toggle Anomaly."""
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.6, 4.7), dpi=300)
+    fig.patch.set_facecolor(BG)
+
+    # Panel A: Raw Symmetric M128xN128 tcgen05.mma (Zero cuBLAS, Zero HBM)
+    fmts = ["BF16\n(K=16)", "MXFP8\n(K=32)", "NVFP4\n(K=64)", "NVINT4\n(K=64)"]
+    rand_pf  = [1.842, 3.393, 8.434, 8.737]
+    constA_p = [1.864, 3.534, 8.652, 8.887]
+    constB_p = [2.309, 4.617, 9.236, 9.234]
+    gainA = [(a / r - 1) * 100 for a, r in zip(constA_p, rand_pf)]
+    gainB = [(b / r - 1) * 100 for b, r in zip(constB_p, rand_pf)]
+
+    x = np.arange(len(fmts)); w = 0.32
+    bA = ax1.bar(x - w/2, gainA, w, color=S9_C,  edgecolor=BG, lw=0.8, label="Freeze Port A (M-stationary: 1×/64 cy)")
+    bB = ax1.bar(x + w/2, gainB, w, color=EM_C,  edgecolor=BG, lw=0.8, label="Freeze Port B (Streaming: 64× broadcast!)")
+
+    for b, g, pf in zip(bA, gainA, constA_p):
+        ax1.text(b.get_x() + b.get_width()/2, g + 0.8, f"+{g:.1f}%\n({pf:.2f} PF)",
+                 ha="center", va="bottom", fontsize=6.4, color="#93C5FD")
+    b_notes = ["+25.4%\n2.31 PF\n(2032 MHz)", "+36.1%\n4.62 PF\n(2032 MHz)", "+9.5%\n9.24 PF\n(980 W cap!)", "+5.7%\n9.23 PF\n(921 W cap!)"]
+    for b, g, lbl in zip(bB, gainB, b_notes):
+        ax1.text(b.get_x() + b.get_width()/2, g + 0.8, lbl,
+                 ha="center", va="bottom", fontsize=6.3, fontweight="bold", color=EM_HI)
+
+    ax1.annotate("50%-zero on Port B vs Port A:\n• BF16: +12.6% vs +6.9%\n• MXFP8: +16.6% vs +4.6% (3.6×!)\nZero cuBLAS · Zero HBM/L2",
+                 xy=(1.16, 36.1), xytext=(1.88, 25.5),
+                 fontsize=6.4, fontweight="bold", color="#FCD34D",
+                 bbox=dict(boxstyle="round,pad=0.30", facecolor="#1F1707", edgecolor=AMBER, lw=0.9),
+                 arrowprops=dict(arrowstyle="->", color=AMBER, lw=1.0, connectionstyle="arc3,rad=0.18"))
+
+    ax1.set_xticks(x); ax1.set_xticklabels(fmts, fontsize=7.6, fontweight="bold", color=INK)
+    ax1.set_ylim(0, 46.5)
+    ax1.set_ylabel("Throughput Gain vs (Rand A, Rand B) at 1100 W (%)")
+    ax1.set_title("A. Raw Symmetric M128×N128 tcgen05 Port Asymmetry", pad=36, fontsize=9.1)
+    ax1.grid(axis="y", linestyle="--", color=GRID); ax1.set_axisbelow(True)
+    ax1.spines["top"].set_visible(False); ax1.spines["right"].set_visible(False)
+    leg1 = ax1.legend(loc="upper center", bbox_to_anchor=(0.5, 1.115), ncol=1, fontsize=6.5)
+    for t in leg1.get_texts(): t.set_color("#D4D4DC")
+
+    # Panel B: BF16 8192^3 Bit-Transition Entropy Law (Swap / F.linear % Delta)
+    cases = [
+        "SwiGLU Pruned (~35%Z)",
+        "W-ONLY BF12 (Dense X)",
+        "Bernoulli 50%Z (rand)",
+        "Real SwiGLU (silu·u)",
+        "Real ReLU 50%Z (sgn=0)",
+        "Dense Gauss (ctrl)",
+        "ReLU² 75%Z (sgn=0)",
+        "Positive |N| (0%Z, sgn=0)",
+        "Struct Even-Odd 50%Z",
+        "Struct 2:4 50%Z",
+        "ReLU² 90%Z (sgn=0)",
+    ]
+    deltas = [4.71, 4.26, 4.24, 0.60, 0.30, -0.36, -3.80, -4.97, -5.39, -5.66, -10.18]
+    y = np.arange(len(cases))
+    cols = [AMBER if d > 1.5 else (EM_C if d < -1.5 else RC_C) for d in deltas]
+    ax2.barh(y, deltas, height=0.66, color=cols, edgecolor=BG, lw=0.7)
+    ax2.axvline(0.0, color=INK, lw=0.9)
+
+    for yi, d in zip(y, deltas):
+        if d >= 0:
+            ax2.text(d + 0.25, yi, f"+{d:.2f}%", va="center", ha="left", fontsize=6.7,
+                     fontweight="bold" if d > 1.5 else "normal", color="#FCD34D" if d > 1.5 else MUTED)
+        else:
+            ax2.text(d - 0.25, yi, f"{d:.2f}%", va="center", ha="right", fontsize=6.7,
+                     fontweight="bold" if d < -1.5 else "normal", color=EM_HI if d < -1.5 else MUTED)
+
+    ax2.text(9.3, 8.9, "← F.linear wins\n(X on Port B:\nstructured / high-Z\nor sign=0)",
+             fontsize=6.2, color=EM_HI, ha="right",
+             bbox=dict(boxstyle="round,pad=0.26", facecolor="#072219", edgecolor=EM_C, lw=0.8))
+    ax2.text(9.3, 4.4, "Swap wins →\n(X on Port A:\nunstructured 0↔nz\nexp toggles!)",
+             fontsize=6.2, color="#FCD34D", ha="right",
+             bbox=dict(boxstyle="round,pad=0.26", facecolor="#1F1707", edgecolor=AMBER, lw=0.8))
+
+    ax2.set_yticks(y); ax2.set_yticklabels(cases, fontsize=6.9, color=INK)
+    ax2.invert_yaxis()
+    ax2.set_xlim(-13.2, 9.7)
+    ax2.set_xlabel("Swap(X, W) / F.linear(W, X) Delta on B300 1100 W BF16 8192³ (%)")
+    ax2.set_title("B. BF16 Bit-Transition Entropy Law (0 Bit Diffs)", pad=26, fontsize=9.1)
+    ax2.grid(axis="x", linestyle="--", color=GRID); ax2.set_axisbelow(True)
+    ax2.spines["top"].set_visible(False); ax2.spines["right"].set_visible(False)
+
+    fig.tight_layout(w_pad=1.6)
+    fig.savefig(f"{OUT}/fig_b300_port_b_and_entropy.png", dpi=300, bbox_inches="tight", facecolor=BG)
+    plt.close(fig)
+
+
+def fig23_b300_acollector_and_governor():
+    """Note #013 Figure 2: Verified A-Collector 1100W Gains + Live 2ms Power-Governor Oscilloscope."""
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.6, 4.7), dpi=300)
+    fig.patch.set_facecolor(BG)
+
+    # Panel A: A-Collector Verified Gains (Raw M128xN256 + Real TMA GEMM 8kx12kx8k)
+    labels = [
+        "Real TMA BF16\n(8k×12k×8k, Dense)",
+        "Real TMA BF16\n(+4w LDS Epil.)",
+        "Real TMA MXFP8\n(8k×12k×8k, Dense)",
+        "Real TMA MXFP8\n(+4w LDS Epil.)",
+        "Raw M128×N256\nMXFP8 (1100 W)",
+        "Raw M128×N256\nNVFP4 (1100 W)",
+        "Real BF16 Stacked\n(+Port-B 75%Z)",
+        "Real MXFP8 Stacked\n(+Port-B 75%Z)",
+    ]
+    gains = [7.66, 5.63, 1.48, 5.62, 8.29, 5.44, 29.09, 27.18]
+    cols  = [S10_C, S10_C, S9_C, S9_C, INDIGO, INDIGO, EM_C, EM_C]
+    y = np.arange(len(labels))
+    ax1.barh(y, gains, height=0.66, color=cols, edgecolor=BG, lw=0.7)
+
+    notes = [
+        "+7.66% (990→1066 TF)",
+        "+5.63% (901→952 TF)",
+        "+1.48% (1848→1875 TF)",
+        "+5.62% (1656→1749 TF)",
+        "+8.29% (3.43→3.71 PF)",
+        "+5.44% (8.62→9.09 PF)",
+        "+29.09% (→1278 TF)",
+        "+27.18% (→2350 TF)",
+    ]
+    for yi, g, nt in zip(y, gains, notes):
+        ax1.text(g + 0.45, yi, nt, va="center", ha="left", fontsize=6.4,
+                 fontweight="bold" if g > 6 else "normal",
+                 color=EM_HI if g > 20 else ("#E2E8F0" if g > 5 else MUTED))
+
+    ax1.text(29.0, 2.2, "Exact A-Collector HW Rules:\n• 1-slot untagged 128×32B\n• N_reuse=256 (elect.sync)\n• commit / .lastuse clears\n• Drains iff Δt > T_MMA\n  (32 / 64 / 128 cy)\n• +56% M128×N128 LDS.128",
+             fontsize=6.2, color="#BAE6FD", ha="right", va="center",
+             bbox=dict(boxstyle="round,pad=0.30", facecolor="#0B192C", edgecolor=S10_C, lw=0.8))
+
+    ax1.set_yticks(y); ax1.set_yticklabels(labels, fontsize=6.6, color=INK)
+    ax1.invert_yaxis()
+    ax1.set_xlim(0, 41.0)
+    ax1.set_xlabel("Throughput Gain vs Baseline SS at B300 1100 W (%)")
+    ax1.set_title("A. Hardware A-Collector (0 Bit Diffs, 0 Memcheck Err)", pad=22, fontsize=9.1)
+    ax1.grid(axis="x", linestyle="--", color=GRID); ax1.set_axisbelow(True)
+    ax1.spines["top"].set_visible(False); ax1.spines["right"].set_visible(False)
+
+    # Panel B: Live 2ms %clock64/%globaltimer Oscilloscope (parsed directly from logs!)
+    def parse_osc(path, tag):
+        ts, mhz = [], []
+        if os.path.exists(path):
+            for ln in open(path):
+                if ln.strip().startswith(tag) and "t=" in ln and "MHz" in ln:
+                    parts = ln.split("t=")[1].split("ms")
+                    t = float(parts[0].strip())
+                    f = float(parts[1].split(":")[1].replace("SM_clk =", "").replace("MHz", "").strip())
+                    if t <= 260.0:
+                        ts.append(t); mhz.append(f)
+        return np.array(ts), np.array(mhz)
+
+    t_bf, f_bf = parse_osc("/workspace/tmp/rd4_paper1_power_wall/logs/exp3_b300_osc_all.log", "BF16 ")
+    t_fp, f_fp = parse_osc("/workspace/tmp/rd4_paper1_power_wall/logs/exp3_b300_osc_all.log", "MXFP8 ")
+    t_nv, f_nv = parse_osc("/workspace/tmp/rd4_paper1_power_wall/logs/exp3_b300_osc_all.log", "NVFP4 ")
+    # Parse SM120 cuBLAS 400W PID undershoot from sm120_wave1.log
+    t_sm, f_sm = [], []
+    w1_path = "/workspace/tmp/rd4_silicon_2026-12-08/logs/sm120_wave1.log"
+    if os.path.exists(w1_path):
+        in_osc = False
+        for ln in open(w1_path):
+            if "[PART 3A]" in ln: in_osc = True; continue
+            if "[PART 3B]" in ln: break
+            if in_osc and "t=" in ln and "SM_clk =" in ln:
+                t = float(ln.split("t=")[1].split("ms")[0].strip())
+                f = float(ln.split("SM_clk =")[1].split("MHz")[0].strip())
+                if t <= 210.0:
+                    t_sm.append(t); f_sm.append(f)
+    t_sm, f_sm = np.array(t_sm), np.array(f_sm)
+
+    ax2.plot(t_nv, f_nv, color=EM_C,  lw=1.7, label="B300 NVFP4 (60 ms turbo)")
+    ax2.plot(t_bf, f_bf, color=S10_C, lw=1.7, label="B300 BF16 (50 ms turbo)")
+    ax2.plot(t_fp, f_fp, color=INDIGO, lw=1.5, label="B300 MXFP8 (54 ms turbo)")
+    ax2.plot(t_sm, f_sm, color=CORAL, lw=1.8, linestyle="-", label="SM120 400W cuBLAS (60 ms → 1,168 MHz PID!)")
+
+    ax2.axvspan(0, 50, color=EM_C, alpha=0.07)
+    ax2.axvline(50, color=AMBER, linestyle="--", lw=1.0)
+    ax2.text(53, 2110, "50 ms B300\nturbo cliff", fontsize=6.4, fontweight="bold", color="#FCD34D", va="top")
+
+    ax2.annotate("SM120 −51% PID undershoot\n(1,168 MHz @ 102–132 ms)\nInvisible to 100 ms NVML!",
+                 xy=(112, 1168), xytext=(126, 1290),
+                 fontsize=6.3, fontweight="bold", color="#FCA5A5",
+                 bbox=dict(boxstyle="round,pad=0.28", facecolor="#220A0A", edgecolor=CORAL, lw=0.9),
+                 arrowprops=dict(arrowstyle="->", color=CORAL, lw=1.0, connectionstyle="arc3,rad=0.15"))
+
+    ax2.set_xlim(0, 220)
+    ax2.set_ylim(1050, 2550)
+    ax2.set_xlabel("Time from Cold-Idle Kernel Launch (ms, 2 ms %clock64 bins)")
+    ax2.set_ylabel("Instantaneous SM Clock (MHz)")
+    ax2.set_title("B. Sub-ms Power Governor Oscilloscope (B300 vs SM120)", pad=22, fontsize=9.1)
+    ax2.grid(True, linestyle="--", color=GRID); ax2.set_axisbelow(True)
+    ax2.spines["top"].set_visible(False); ax2.spines["right"].set_visible(False)
+    leg2 = ax2.legend(loc="upper right", fontsize=6.2)
+    for t in leg2.get_texts(): t.set_color("#D4D4DC")
+
+    fig.tight_layout(w_pad=1.6)
+    fig.savefig(f"{OUT}/fig_b300_acollector_and_governor.png", dpi=300, bbox_inches="tight", facecolor=BG)
+    plt.close(fig)
+
+
+def fig24_gb202_vs_gb300_l2_and_zp():
+    """Note #014 Figure 1: GB202 2.5x Compressed L2 vs GB300 Comptag + Real dflash BF16 GEMV."""
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.6, 4.7), dpi=300)
+    fig.patch.set_facecolor(BG)
+
+    # Panel A: COMP_GENERIC=1 Working-Set Sweep (GB202 vs GB300)
+    sz_sm = [64, 128, 160, 192, 224, 256, 320, 384, 512, 4096, 8192]
+    sm_raw = [8.78, 8.69, 6.19, 3.08, 1.98, 1.95, 1.95, 1.96, 1.95, 1.95, 1.95]
+    sm_t1  = [9.98, 9.99, 10.14, 10.06, 9.99, 10.13, 9.28, 7.35, 7.35, 7.35, 7.35]
+    sm_t2  = [10.05, 9.89, 9.96, 10.09, 9.96, 9.96, 8.06, 3.85, 3.87, 3.87, 3.87]
+    sm_t0  = [10.05, 9.87, 10.05, 10.07, 10.19, 10.21, 10.14, 10.17, 10.22, 10.49, 10.53]
+
+    sz_b3 = [64, 128, 160, 256, 320, 512, 4096]
+    b3_t1  = [18.11, 9.50, 9.53, 9.61, 9.33, 9.51, 9.51]
+    b3_t0  = [18.10, 17.55, 17.76, 15.94, 14.50, 14.68, 15.35]
+
+    ax1.plot(sz_b3, b3_t0, "o-", color=EM_HI,  lw=1.9, ms=4.5, label="B300 Tier-0 Comptag (15.35 TB/s @ 4 GiB)")
+    ax1.plot(sz_b3, b3_t1, "s--", color=AMBER, lw=1.6, ms=4.0, label="B300 Tier-1 4:1 (decompressed L2 → 1×)")
+    ax1.plot(sz_sm, sm_t0, "^-", color=S10_C,  lw=1.7, ms=4.2, label="SM120 Tier-0 Comptag (10.53 TB/s @ 8 GiB)")
+    ax1.plot(sz_sm, sm_t2, "D-", color=INDIGO, lw=1.7, ms=4.0, label="SM120 Tier-2 2:1 (compressed L2 → 2.5×!)")
+    ax1.plot(sz_sm, sm_raw, "x:", color=CORAL, lw=1.5, ms=4.5, label="SM120 RAW (uncompressed 128 MiB L2)")
+
+    ax1.axvline(128, color=MUTED, linestyle=":", lw=1.0)
+    ax1.text(134, 19.3, "128 MiB\nphys L2", fontsize=6.3, color=MUTED, va="top")
+    ax1.annotate("GB202 stores 2:1/4:1\ncompressed in L2 SRAM!\n9.96 TB/s @ 256 MiB (5.1×)",
+                 xy=(256, 9.96), xytext=(480, 12.2),
+                 fontsize=6.2, fontweight="bold", color="#C7D2FE",
+                 bbox=dict(boxstyle="round,pad=0.26", facecolor="#14142E", edgecolor=INDIGO, lw=0.8),
+                 arrowprops=dict(arrowstyle="->", color=INDIGO, lw=0.9))
+
+    ax1.set_xscale("log", base=2)
+    ax1.set_xticks([64, 128, 256, 512, 1024, 4096, 8192])
+    ax1.set_xticklabels(["64M", "128M", "256M", "512M", "1G", "4G", "8G"], fontsize=7.2)
+    ax1.set_ylim(0, 20.5)
+    ax1.set_xlabel("Working Set Size (MiB / GiB)")
+    ax1.set_ylabel("Effective Read Bandwidth (TB/s)")
+    ax1.set_title("A. GB202 (2.5× L2 SRAM) vs GB300 (1× L2 + Comptag)", pad=22, fontsize=9.1)
+    ax1.grid(True, linestyle="--", color=GRID); ax1.set_axisbelow(True)
+    ax1.spines["top"].set_visible(False); ax1.spines["right"].set_visible(False)
+    leg1 = ax1.legend(loc="lower left", fontsize=6.0)
+    for t in leg1.get_texts(): t.set_color("#D4D4DC")
+
+    # Panel B: Real dflash_qwen3_8b_block7 BF16 GEMV (B=1) across SM120 128 MiB L2 Boundary
+    wsz = ["96M", "128M", "144M", "160M", "160M\nfc.wt", "176M", "192M", "256M"]
+    raw_bw = [5.567, 6.457, 2.082, 1.923, 1.870, 1.919, 1.922, 1.936]
+    noc_bw = [6.025, 4.108, 1.914, 1.916, 0.000, 1.922, 1.868, 1.935]
+    zp_bw  = [6.191, 5.878, 4.243, 2.993, 2.964, 2.346, 2.275, 2.364]
+    x = np.arange(len(wsz)); w = 0.28
+
+    ax2.bar(x - w, raw_bw, w, color=RC_C,  edgecolor=BG, lw=0.7, label="RAW BF16")
+    # Plot ZP-NOCMP except standalone fc.wt where not measured
+    nx = [i for i, v in enumerate(noc_bw) if v > 0]
+    nv = [v for v in noc_bw if v > 0]
+    ax2.bar(np.array(nx), nv, w, color=S9_C, edgecolor=BG, lw=0.7, label="ZP-NOCMP (layout ctrl)")
+    b3 = ax2.bar(x + w, zp_bw, w, color=EM_C, edgecolor=BG, lw=0.7, label="ZP-COMP (COMP_GENERIC=1)")
+
+    ax2.axvspan(1.5, 4.5, color=EM_C, alpha=0.08)
+    for i in [1, 2, 3, 4, 7]:
+        ratio = zp_bw[i] / raw_bw[i]
+        col = EM_HI if ratio > 1.4 else (CORAL if ratio < 1.0 else "#BAE6FD")
+        ax2.text(x[i] + w, zp_bw[i] + 0.14, f"{ratio:.2f}×", ha="center", va="bottom",
+                 fontsize=6.6, fontweight="bold", color=col)
+
+    ax2.annotate("Sweet spot: 128–160 MiB\n(lo+mid ≤ 120 MiB fits L2!)\n• 144M: 4.24 TB/s (2.04×)\n• TMA S2G KV: 1.99×\n• Fix: ca.L2::256B (no LDG.E.EF)",
+                 xy=(2 + w, 4.45), xytext=(3.15, 5.15),
+                 fontsize=6.1, fontweight="bold", color=EM_HI,
+                 bbox=dict(boxstyle="round,pad=0.28", facecolor="#072219", edgecolor=EM_C, lw=0.85),
+                 arrowprops=dict(arrowstyle="->", color=EM_HI, lw=0.95, connectionstyle="arc3,rad=0.15"))
+
+    ax2.set_xticks(x); ax2.set_xticklabels(wsz, fontsize=7.0, fontweight="bold", color=INK)
+    ax2.set_ylim(0, 7.6)
+    ax2.set_ylabel("Effective BF16 Weight Bandwidth (TB/s, B=1)")
+    ax2.set_title("B. Real dflash BF16 GEMV Across SM120 L2 Cliff (0 Diffs)", pad=22, fontsize=9.1)
+    ax2.grid(axis="y", linestyle="--", color=GRID); ax2.set_axisbelow(True)
+    ax2.spines["top"].set_visible(False); ax2.spines["right"].set_visible(False)
+    leg2 = ax2.legend(loc="upper right", fontsize=6.1)
+    for t in leg2.get_texts(): t.set_color("#D4D4DC")
+
+    fig.tight_layout(w_pad=1.6)
+    fig.savefig(f"{OUT}/fig_gb202_vs_gb300_l2_and_zp.png", dpi=300, bbox_inches="tight", facecolor=BG)
+    plt.close(fig)
+
+
+def fig25_b300_ts_ldl_and_tma_p2p():
+    """Note #014 Figure 2: Exact LDL/STL L1 Spill Cliff + Alias-Free Stride Camping & TMA P2P."""
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.6, 4.7), dpi=300)
+    fig.patch.set_facecolor(BG)
+
+    # Panel A: LDL/STL Local-Memory Spill Latency Cliff (128 thr/SM)
+    spills = [32, 64, 128, 256, 512, 1024, 2048]
+    b3_0k   = [114.8, 78.2, 56.8, 47.0, 45.0, 42.3, 42.4]
+    b3_228k = [113.4, 78.2, 56.8, 47.4, 49.4, 47.8, 241.1]
+    sm_0k   = [124.8, 86.2, 61.5, 54.9, 52.8, 55.7, 51.7]
+    sm_64k  = [119.4, 84.3, 61.5, 54.6, 56.4, 58.2, 189.3]
+
+    ax1.plot(spills, b3_228k, "o-", color=CORAL, lw=2.0, ms=5.0, label="B300 SMEM=228 KB (28 KB L1 left → 5.04× cliff!)")
+    ax1.plot(spills, sm_64k,  "s-", color=AMBER, lw=1.9, ms=4.8, label="SM120 SMEM=64 KB (64 KB L1 left → 3.25× cliff!)")
+    ax1.plot(spills, b3_0k,   "^--", color=EM_C, lw=1.4, ms=4.0, label="B300 SMEM=0 KB (256 KB L1: flat 42 cy)")
+    ax1.plot(spills, sm_0k,   "d:", color=S10_C, lw=1.4, ms=4.0, label="SM120 SMEM=0 KB (128 KB L1: flat 52 cy)")
+
+    ax1.annotate("B300: 47.8 → 241.1 cy (5.04×!)\nSafety cap: ≤ 56 spill regs/thr\nUSETMAXREG swap: 122 cy (~60 ns)",
+                 xy=(2048, 241.1), xytext=(120, 210),
+                 fontsize=6.1, fontweight="bold", color="#FCA5A5",
+                 bbox=dict(boxstyle="round,pad=0.28", facecolor="#220A0A", edgecolor=CORAL, lw=0.9),
+                 arrowprops=dict(arrowstyle="->", color=CORAL, lw=1.0, connectionstyle="arc3,rad=-0.10"))
+
+    ax1.annotate("ptxas 13.3 trap:\n__syncthreads() join takes\nmin(208,40)=40 → 1,774 spills!\nFix: disjoint CFG + bar.sync → 0",
+                 xy=(2048, 189.3), xytext=(110, 128),
+                 fontsize=6.0, fontweight="bold", color="#FCD34D",
+                 bbox=dict(boxstyle="round,pad=0.26", facecolor="#1F1707", edgecolor=AMBER, lw=0.85),
+                 arrowprops=dict(arrowstyle="->", color=AMBER, lw=0.95, connectionstyle="arc3,rad=0.10"))
+
+    ax1.set_xscale("log", base=2)
+    ax1.set_xticks(spills)
+    ax1.set_xticklabels(["32B", "64B", "128B", "256B", "512B", "1KB", "2KB"], fontsize=7.2)
+    ax1.set_ylim(20, 285)
+    ax1.set_xlabel("Spill Allocation per Thread (128 threads/SM, 4B warp-interleaved)")
+    ax1.set_ylabel("LDL/STL Latency per 32 B Sector (cycles)")
+    ax1.set_title("A. Unified L1/SMEM Register-Spill Cliff (B300 & SM120)", pad=52, fontsize=9.1)
+    ax1.grid(True, linestyle="--", color=GRID); ax1.set_axisbelow(True)
+    ax1.spines["top"].set_visible(False); ax1.spines["right"].set_visible(False)
+    leg1 = ax1.legend(loc="upper center", bbox_to_anchor=(0.5, 1.19), ncol=1, fontsize=5.9)
+    for t in leg1.get_texts(): t.set_color("#D4D4DC")
+
+    # Panel B: Alias-Free SM120 GDDR7 Stride Camping (Mode B, 512 MiB unique cold-L2) + Inset P2P bars
+    strides = ["4K", "8K", "16K", "32K", "64K", "128K", "256K", "512K"]
+    unpad = [1910.2, 1910.2, 1916.2, 1902.0, 1879.8, 1840.1, 1625.4, 1408.9]
+    pad128 = [1882.8, 1880.0, 1874.6, 1888.0, 1852.9, 1696.7, 1710.3, 1747.0]
+    x = np.arange(len(strides)); w = 0.34
+    ax2.bar(x - w/2, unpad,  w, color=S9_C, edgecolor=BG, lw=0.7, label="Unpadded (+0 B, 512 MiB cold-L2)")
+    ax2.bar(x + w/2, pad128, w, color=EM_C, edgecolor=BG, lw=0.7, label="+128 B Row Pad (+24.0% @ 512 KB!)")
+
+    ax2.text(2.0, 1965, "4–64 KB FLAT (1.88–1.92 TB/s)\nPagedAttn KV blocks SAFE!",
+             ha="center", va="bottom", fontsize=6.3, fontweight="bold", color="#BAE6FD")
+    ax2.annotate("−26.5% camp\n+128 B pad →\n+24.0% cure!",
+                 xy=(7 - w/2, 1408.9), xytext=(4.85, 1140),
+                 fontsize=6.2, fontweight="bold", color=EM_HI,
+                 bbox=dict(boxstyle="round,pad=0.26", facecolor="#072219", edgecolor=EM_C, lw=0.85),
+                 arrowprops=dict(arrowstyle="->", color=EM_HI, lw=0.95))
+
+    ax2.text(0.03, 0.06,
+             "SM120 PCIe Gen5 NODE Two-Shot BF16 AllReduce (64 MiB, 0 diffs):\n"
+             "• TMA Store Push (1 thr/CTA): 100.6 GB/s (+18.4% vs Pull)\n"
+             "• STG.128 Push (256 thr):      100.6 GB/s (exact wire parity)\n"
+             "• TMA Load Pull (double-buf):   85.0 GB/s (non-posted MRd)\n"
+             "• 3-GPU 6-way Root-Complex Ring: 60.0 GB/s (−40% collapse!)",
+             transform=ax2.transAxes, fontsize=6.0, family="monospace", color="#E2E8F0",
+             bbox=dict(boxstyle="round,pad=0.30", facecolor=PANEL, edgecolor=EDGE, lw=0.9))
+
+    ax2.set_xticks(x); ax2.set_xticklabels(strides, fontsize=7.2, fontweight="bold", color=INK)
+    ax2.set_ylim(0, 2240)
+    ax2.set_xlabel("Row Stride (Alias-Free 4 GiB Pool; 4 MB TLB cliff → 601 GB/s)")
+    ax2.set_ylabel("Cold-L2 GDDR7 Bandwidth (GB/s)")
+    ax2.set_title("B. Alias-Free SM120 Stride Camping & TMA P2P Push", pad=36, fontsize=9.1)
+    ax2.grid(axis="y", linestyle="--", color=GRID); ax2.set_axisbelow(True)
+    ax2.spines["top"].set_visible(False); ax2.spines["right"].set_visible(False)
+    leg2 = ax2.legend(loc="upper center", bbox_to_anchor=(0.5, 1.13), ncol=1, fontsize=6.1)
+    for t in leg2.get_texts(): t.set_color("#D4D4DC")
+
+    fig.tight_layout(w_pad=1.6)
+    fig.savefig(f"{OUT}/fig_b300_ts_ldl_and_tma_p2p.png", dpi=300, bbox_inches="tight", facecolor=BG)
+    plt.close(fig)
+
+
+def fig26_b300_sm120_determinism_k96():
+    """Note #015 Figure 1: Cross-Arch Bit-Identity Matrix (B300 x SM120 + K=96 Trap) & cuBLASLt Split-K Sweep."""
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.6, 4.7), dpi=300)
+    fig.patch.set_facecolor(BG)
+
+    # Panel A: Heatmap of B300 vs SM120 Equivalence Matrix (0=exact, 1=diverge, -1=N/A)
+    rows = ["BF16 (K16)", "MXFP8 (b32)", "MX-E3M4 (b32)", "W4A8 (b32)", "NVFP4 (b16)", "MXFP4 UNIF", "MXFP4 VARY", "SFU (ex2/rsq)"]
+    cols = ["B300\n1-CTA TS", "B300\n2-CTA SS", "B300\n.WS", "B300\nA_COLL", "SM120\nMMA", "B300\nK=96"]
+    mat = np.array([
+        [ 0,  0,  0,  0,  0, -1],
+        [ 0,  0,  0,  0,  0, -1],
+        [ 0,  0, -1,  0,  0, -1],
+        [ 0,  0, -1,  0,  0, -1],
+        [ 0,  0, -1,  0,  0, -1],
+        [ 0,  0, -1,  0,  0,  0],
+        [ 0,  0, -1,  0,  0,  1],  # 204/1024 DIVERGE!
+        [-1, -1, -1, -1,  0, -1],
+    ])
+    cmap_vals = {0: "#064E3B", 1: "#7F1D1D", -1: "#1A1A22"}
+    for r in range(len(rows)):
+        for c in range(len(cols)):
+            v = mat[r, c]
+            rect = plt.Rectangle((c - 0.46, r - 0.43), 0.92, 0.86, facecolor=cmap_vals[v],
+                                 edgecolor=EM_C if v == 0 else (CORAL if v == 1 else GRID), lw=1.0)
+            ax1.add_patch(rect)
+            if v == 0:
+                txt = "0/768" if r == 7 else "0/1024"
+                ax1.text(c, r, f"{txt}\n0 ULP", ha="center", va="center", fontsize=6.0, fontweight="bold", color=EM_HI)
+            elif v == 1:
+                ax1.text(c, r, "204/1024\nULP=16!", ha="center", va="center", fontsize=6.0, fontweight="bold", color="#FCA5A5")
+            else:
+                ax1.text(c, r, "—", ha="center", va="center", fontsize=7.0, color=DIM)
+
+    ax1.set_xlim(-0.55, len(cols) - 0.45)
+    ax1.set_ylim(len(rows) - 0.45, -0.55)
+    ax1.set_xticks(range(len(cols))); ax1.set_xticklabels(cols, fontsize=6.8, fontweight="bold", color=INK)
+    ax1.set_yticks(range(len(rows))); ax1.set_yticklabels(rows, fontsize=6.8, fontweight="bold", color=INK)
+    ax1.set_title("A. B300 × SM120 Adversarial K=192 Bit-Identity Matrix", pad=16, fontsize=9.1)
+    for sp in ax1.spines.values(): sp.set_visible(False)
+    ax1.tick_params(length=0)
+
+    # Panel B: Stock cuBLASLt Qwen3-8B Sweep (M=1..2048) + Fixed-K DET Zero
+    ms = ["1", "8", "16", "32", "64", "128", "512", "2048"]
+    x = np.arange(len(ms))
+    bf16_kl = [1.115e-5, 1.159e-5, 1.176e-5, 1.172e-5, 1.192e-5, 1.179e-5, 8.486e-6, 0.0]
+    bf16_med_ulp = [55.6, 56.2, 57.0, 56.6, 57.6, 57.3, 48.2, 0.0]  # thousands of ULPs
+
+    b = ax2.bar(x, [v * 1e5 for v in bf16_kl], width=0.58,
+                color=[CORAL if v > 0 else EM_C for v in bf16_kl], edgecolor=BG, lw=0.8,
+                label="Stock cuBLASLt BF16: B300(2048) vs SM120(M)")
+    for xi, kl, ulp in zip(x, bf16_kl, bf16_med_ulp):
+        if kl > 0:
+            ax2.text(xi, kl * 1e5 + 0.04, f"{kl*1e5:.2f}e-5\n({ulp:.0f}k ULP)",
+                     ha="center", va="bottom", fontsize=5.9, color="#FCA5A5")
+        else:
+            ax2.text(xi, 0.06, "0.000000\n0 ULP\n(EXACT!)", ha="center", va="bottom",
+                     fontsize=6.3, fontweight="bold", color=EM_HI)
+
+    ax2.text(0.03, 0.96,
+             "• SM120 (188 SM) picks 8/8 distinct Split-K hashes across M=1..2048\n"
+             "• At M=2048 (Split-K off): B300 == SM120 snaps to 0/65,536 bit diffs!\n"
+             "• Stock cuBLASLt FP8 & NVFP4 (FP32 out): ALREADY 0/524,288 diffs!\n"
+             "• Fixed-K DET (BF16/MXFP8/NVFP4): 0/524,288 across B=1..16 (0 err)",
+             transform=ax2.transAxes, va="top", fontsize=6.1, color="#D4D4DC",
+             bbox=dict(boxstyle="round,pad=0.30", facecolor=PANEL, edgecolor=EDGE, lw=0.9))
+
+    ax2.set_xticks(x); ax2.set_xticklabels([f"M={m}" for m in ms], fontsize=7.2, fontweight="bold", color=INK)
+    ax2.set_ylim(0, 1.88)
+    ax2.set_xlabel("Decode / Prefill Batch Size M (6-Layer Qwen3-8B Geometry)")
+    ax2.set_ylabel("Cross-Arch Logit KL Divergence (× 10⁻⁵)")
+    ax2.set_title("B. Stock cuBLASLt Split-K Drift vs Fixed-K Identity", pad=16, fontsize=9.1)
+    ax2.grid(axis="y", linestyle="--", color=GRID); ax2.set_axisbelow(True)
+    ax2.spines["top"].set_visible(False); ax2.spines["right"].set_visible(False)
+
+    fig.tight_layout(w_pad=1.6)
+    fig.savefig(f"{OUT}/fig_b300_sm120_determinism_k96.png", dpi=300, bbox_inches="tight", facecolor=BG)
+    plt.close(fig)
+
+
+def fig27_w4a8_tma16u4_and_clean_pareto():
+    """Note #015 Figure 2: Zero-ALU TMA 16U4 + W4A8 Silicon Throughput & Clean 16,352-Token Pareto."""
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.6, 4.7), dpi=300)
+    fig.patch.set_facecolor(BG)
+
+    # Panel A: TMA 16U4_ALIGN16B Hardware Unpack & B300 1100W W4A8 Raw Ceiling
+    cats = ["SM120 TMA\nUINT8 vs 16U4", "B300 TMA\nUINT8 vs 16U4", "B300 Decode\n512M B=32", "B300 1100W\nRaw M128×N256"]
+    base_norm = [1.0, 1.0, 1.0, 1.0]
+    w6_norm   = [2228.0/1954.1, 6441.9/6700.2, 4946/4369, 3.500/3.425]
+    w4_norm   = [3632.4/1954.1, 9560.3/6700.2, 5699/4369, 3.763/3.425]  # raw W4A8+A_COLL
+
+    x = np.arange(len(cats)); w = 0.25
+    ax1.bar(x - w, base_norm, w, color=RC_C,  edgecolor=BG, lw=0.7, label="8-bit MXFP8 / UINT8 (1.00×)")
+    b6 = ax1.bar(x,     w6_norm,   w, color=S10_C, edgecolor=BG, lw=0.7, label="6-bit W6A8 / 16U6 (−25% VRAM)")
+    b4 = ax1.bar(x + w, w4_norm,   w, color=EM_C,  edgecolor=BG, lw=0.7, label="4-bit W4A8 / 16U4 (−50% VRAM, 0 ALU)")
+
+    w4_lbls = ["1.86×\n3.63 Te/s", "1.43×\n9.56 Te/s", "1.30×\n5.70 TB/s*", "1.10×\n3.76 PF"]
+    for bar, v, lb in zip(b4, w4_norm, w4_lbls):
+        ax1.text(bar.get_x() + bar.get_width()/2, v + 0.03, lb, ha="center", va="bottom",
+                 fontsize=6.3, fontweight="bold", color=EM_HI)
+    for bar, v in zip(b6, w6_norm):
+        ax1.text(bar.get_x() + bar.get_width()/2, v + 0.03, f"{v:.2f}×", ha="center", va="bottom",
+                 fontsize=6.1, color="#BAE6FD")
+
+    ax1.text(0.98, 0.96,
+             "*Honest occupancy note:\n"
+             "Small non-Split-K shapes (4k×4k,\n"
+             "12k×4k) under-fill 148 SMs →\n"
+             "1.00–1.09× decode; saturating\n"
+             "≥256 MiB unlocks 1.30–1.34×.\n"
+             "E2E prefill: 2.46 PF (+13.4%\n"
+             "vs our MXFP8; < cuBLASLt FP8).",
+             transform=ax1.transAxes, ha="right", va="top", fontsize=5.9, color="#FCD34D",
+             bbox=dict(boxstyle="round,pad=0.28", facecolor="#1F1707", edgecolor=AMBER, lw=0.8))
+
+    ax1.set_xticks(x); ax1.set_xticklabels(cats, fontsize=6.9, fontweight="bold", color=INK)
+    ax1.set_ylim(0, 2.28)
+    ax1.set_ylabel("Relative Speedup vs 8-bit Baseline (×)")
+    ax1.set_title("A. Zero-ALU W4A8 Hardware Plumbing (B300 & SM120)", pad=38, fontsize=9.1)
+    ax1.grid(axis="y", linestyle="--", color=GRID); ax1.set_axisbelow(True)
+    ax1.spines["top"].set_visible(False); ax1.spines["right"].set_visible(False)
+    leg1 = ax1.legend(loc="upper center", bbox_to_anchor=(0.5, 1.135), ncol=2, fontsize=5.9)
+    for t in leg1.get_texts(): t.set_color("#D4D4DC")
+
+    # Panel B: CLEAN 16,352-Token (Wiki+C4+Code+Tech, ZERO Repetition!) Qwen3.5-0.8B 186L Pareto
+    pts = [
+        ("MX-E3M4",   8.25, 0.004708, EM_HI,  (-1.35, -0.003), "o"),
+        ("MXFP8",     8.25, 0.016244, RC_C,   (-1.22,  0.014), "s"),
+        ("W6A8",      6.25, 0.012893, S10_C,  ( 0.08,  0.014), "*"),
+        ("Hyb 5.54b", 5.54, 0.054454, EM_C,   ( 0.10,  0.005), "o"),
+        ("Hyb 5.15b", 5.15, 0.074031, EM_C,   ( 0.10,  0.005), "o"),
+        ("Hyb 4.81b", 4.81, 0.092747, EM_C,   ( 0.10,  0.005), "o"),
+        ("W4A8-MSE",  4.25, 0.177029, EM_HI,  ( 0.11, -0.019), "*"),
+        ("W4A8 RTN",  4.25, 0.204979, INDIGO, ( 0.11, -0.004), "o"),
+        ("NVINT4+H16",4.50, 0.180965, AMBER,  ( 0.10,  0.001), "^"),
+        ("NVFP4",     4.50, 0.218068, CORAL,  ( 0.10,  0.003), "D"),
+        ("NVFP4+H16", 4.50, 0.266886, CORAL,  ( 0.10, -0.009), "x"),
+        ("NVINT4",    4.50, 0.272745, MUTED,  ( 0.10,  0.007), "v"),
+    ]
+    # Native W4A8-MSE -> Hybrids -> W6A8 -> MX-E3M4 Pareto curve
+    px = [4.25, 4.81, 5.15, 5.54, 6.25, 8.25]
+    py = [0.177029, 0.092747, 0.074031, 0.054454, 0.012559, 0.004708]
+    ax2.plot(px, py, "--", color=EM_C, lw=1.4, alpha=0.8, label="Zero-ALU E3M4-act Pareto (W4A8↔W6A8)")
+
+    for name, bpw, kl, col, (dx, dy), mk in pts:
+        sz = 105 if mk == "*" else 56
+        ax2.scatter([bpw], [kl], s=sz, marker=mk, color=col,
+                    edgecolor="#FFFFFF" if mk != "x" else None, linewidth=0.7, zorder=5)
+        ax2.text(bpw + dx, kl + dy, f"{name} ({kl:.3f})", fontsize=5.9,
+                 fontweight="bold" if mk == "*" else "normal",
+                 color=col if col != RC_C else MUTED)
+
+    ax2.text(0.98, 0.96,
+             "Clean 16,352-tok (Wiki+C4+Code+Tech)\n"
+             "Qwen3.5-0.8B (186L, BF16 PPL=11.45):\n"
+             "• W4A8-MSE (4.25b) beats NVFP4 & NVINT4+H16\n"
+             "  on KL/Top-1 (NVINT4+H16 edges PPL 13.6 vs 13.9)\n"
+             "• RHT hurts log-grid E2M1, helps uniform E0M3\n"
+             "• Pure 4b PTQ on 0.8B still +21% ΔPPL → use Hybrid!",
+             transform=ax2.transAxes, ha="right", va="top", fontsize=5.7, color="#D4D4DC",
+             bbox=dict(boxstyle="round,pad=0.28", facecolor=PANEL, edgecolor=EDGE, lw=0.85))
+
+    ax2.set_xlim(3.95, 8.65)
+    ax2.set_ylim(-0.015, 0.305)
+    ax2.set_xlabel("Effective Weight Bits per Parameter (bpw, incl. block scales)")
+    ax2.set_ylabel("KL Divergence vs BF16 (16,352 tokens · lower = better)")
+    ax2.set_title("B. Clean 16k-Token 186L Qwen3.5-0.8B Pareto Frontier", pad=38, fontsize=9.1)
+    ax2.grid(True, linestyle="--", color=GRID); ax2.set_axisbelow(True)
+    ax2.spines["top"].set_visible(False); ax2.spines["right"].set_visible(False)
+    leg2 = ax2.legend(loc="upper center", bbox_to_anchor=(0.5, 1.115), ncol=1, fontsize=6.0)
+    for t in leg2.get_texts(): t.set_color("#D4D4DC")
+
+    fig.tight_layout(w_pad=1.6)
+    fig.savefig(f"{OUT}/fig_w4a8_tma16u4_and_clean_pareto.png", dpi=300, bbox_inches="tight", facecolor=BG)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     art = make_dot_matrix_art()
     print("=== HERO DOT-MATRIX ART PREVIEW ===")
@@ -1571,4 +2108,7 @@ if __name__ == "__main__":
     fig16_sm120_mxint8_qwen(); fig17_sm120_e5m2_dcc_p2p()
     fig18_b300_rf_tmem_smem(); fig19_b300_dualdie_host_tma()
     fig20_b300_power_wall_formats(); fig21_bf13_bf12_e2e()
-    print("Generated all 21 dark-mode obsidian figures in", OUT)
+    fig22_b300_port_b_and_entropy(); fig23_b300_acollector_and_governor()
+    fig24_gb202_vs_gb300_l2_and_zp(); fig25_b300_ts_ldl_and_tma_p2p()
+    fig26_b300_sm120_determinism_k96(); fig27_w4a8_tma16u4_and_clean_pareto()
+    print("Generated all 27 dark-mode obsidian figures in", OUT)

@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>#014 GB202 vs GB300 Hidden Cache &amp; Memory Physics: 2.5× Compressed L2, 8 GiB Comptags, B300 TS Mode, 5.04× LDL Cliff &amp; 100.6 GB/s TMA P2P — blackwellsmatter.com</title>
+<meta name="description" content="Silicon-verified cache, TMEM, register-spill, and PCIe P2P laws across GB202 (SM120) and GB300 (B300): GB202 physically compresses 2:1/4:1 lines in L2 SRAM (256-320 MiB @ 8-10 TB/s; 2.04x real dflash BF16 GEMV) while GB300 stores decompressed L2 + 4+ GiB Comptag Cache (15.35 TB/s) with inverted HtoD/UBLKRED rules and a ptxas 13.3 LDG.E.EF .ENL2 trap; B300 zero-SMEM TS mode & symmetric 2-CTA 2.13x LDS cliff; 122 cy USETMAXREG & 5.04x LDL/STL L1 cliff with ptxas CFG-merge trap; alias-free GDDR7 stride camping cure (+24% @ 512 KB) and 100.6 GB/s 1-thread/CTA TMA Store Push AllReduce.">
+<link rel="stylesheet" href="../assets/style.css?v=3">
+<script src="../assets/site.js?v=3" defer></script>
+</head>
+<body>
+<!--email_off-->
+
+<header class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="../index.html">blackwellsmatter<span>.com</span></a>
+    <div class="nav-right">
+      <nav class="nav-links">
+        <a href="../index.html#posts" class="active">notes</a>
+        <a href="../index.html#tools">tools</a>
+        <a href="../card.html">cards</a>
+      </nav>
+      <div class="measured-pill"><span class="dot-live"></span>MEASURED</div>
+    </div>
+  </div>
+</header>
+
+<article class="article">
+  <div class="article-crumb"><a href="../index.html">← blackwellsmatter.com</a> / #014 · 2026-12-08</div>
+
+  <header class="article-head">
+    <div class="article-kicker">
+      <span>note #014 · gb202 vs gb300 · comp_generic=1 l2 · ts mode · ldl/setmaxnreg · tma p2p</span>
+      <span>hgx b300 sm_103a · 2× rtx pro 6000 sm_120a (pcie gen5 node) · cuda 13.3</span>
+    </div>
+    <h1 class="article-title">GB202 vs GB300 Hidden Cache &amp; Memory Physics: <code>2.5×</code> Compressed L2 SRAM, <code>8 GiB</code> Comptags, B300 <code>TS</code> Mode, <code>5.04×</code> <code>LDL</code> Cliff &amp; <code>100.6 GB/s</code> <code>TMA</code> P2P</h1>
+    <p class="article-sub">SM120 compresses lines inside L2 (2.04× real dflash GEMV &amp; ptxas LDG.E.EF bug) vs B300 1× L2 + inverted HtoD/UBLKRED · symmetric 2-CTA 2.13× LDS.128 cliff &amp; TS Fused MLP · 5.04× LDL/STL cliff &amp; ptxas setmaxnreg CFG trap · alias-free 512 KB stride cure &amp; 1-thread/CTA TMA Store Push AllReduce</p>
+    <div class="telemetry-grid">
+      <div><div class="t-val em">2.5× L2 / 2.04×</div><div class="t-lbl">GB202 COMPRESSED L2 SRAM</div><div class="t-sub">320M @ 8–10 TB/s · real dflash 144M 4.24 TB/s · 8 GiB comptag</div></div>
+      <div><div class="t-val">2.13× / +18.2%</div><div class="t-lbl">B300 2-CTA CLIFF &amp; TS MODE</div><div class="t-sub">Both Leader &amp; Follower LDS.128 · −64 KB SMEM unlocks 2-stg TMA</div></div>
+      <div><div class="t-val">5.04× / 122 cy</div><div class="t-lbl">LDL/STL CLIFF &amp; USETMAXREG</div><div class="t-sub">47.8→241.1 cy @ 228K SMEM · disjoint CFG kills 1,774 spills</div></div>
+      <div><div class="t-val">100.6 GB/s</div><div class="t-lbl">1-THR/CTA TMA P2P ALLREDUCE</div><div class="t-sub">GPU 5↔6 BF16 (+18–23% vs Pull) · 6-way Ring −40% (60 GB/s)</div></div>
+    </div>
+  </header>
+
+  <h2><span class="idx">01</span> Architectural Divergence: <code>GB202</code> Compresses L2 SRAM (<code>2.5×</code>), While <code>GB300</code> Decompresses L2 &amp; Inverts Write-Engine Rules</h2>
+  <p>
+    In <a href="zero-plane-bf16-hardware-compression.html">Note #006</a> we reverse-engineered Blackwell's 4-tier L2-ROP hardware compressor (<code>CU_MEM_ALLOCATION_COMP_GENERIC = 1</code>) for off-chip DRAM bandwidth (<code>1.33×</code> GDDR7 ceiling for bit-exact BF16 <code>Zero-Plane 12+4</code>). Sweeping working sets across the physical <code>128 MiB</code> L2 boundary up to <code>8 GiB</code> reveals that <strong><code>GB202</code> (SM120) and <code>GB300</code> (B300) implement fundamentally different L2 data paths</strong>:
+  </p>
+
+  <figure class="fig">
+    <img src="../assets/figs/fig_gb202_vs_gb300_l2_and_zp.png" alt="Left: COMP_GENERIC=1 working-set sweep from 64 MiB to 8 GiB showing GB202 physically storing 2:1/4:1 compressed lines in L2 SRAM up to 256-320 MiB at 8-10 TB/s while GB300 decompresses Tier-1/2 at 128 MiB but serves Tier-0 comptags at 15.35 TB/s up to 4 GiB. Right: Real dflash_qwen3_8b_block7 BF16 GEMV across SM120 128 MiB L2 cliff peaking at 4.24 TB/s (2.04x) at 144 MiB and 2.96 TB/s (1.59x) on standalone 160 MiB fc.weight.">
+    <figcaption><strong>Figure 1.</strong> (A) Physical L2 storage split: <code>GB202</code> (SM120) stores compressed <code>2:1</code>/<code>4:1</code> lines directly in L2 SRAM, holding <code>9.96–10.15 TB/s</code> all the way to <code>256 MiB</code> (<code>5.14×</code> raw GDDR7) and <code>8.06–9.28 TB/s</code> at <code>320 MiB</code>; <code>GB300</code> (B300) decompresses Tier-1/2 into L2 (<code>1×</code> capacity) while both dies serve Tier-0 Zero-Clear from an on-chip Comptag Cache up to <code>4–8+ GiB</code>. (B) Real trained <code>dflash_qwen3_8b_block7</code> BF16 GEMV (<code>B=1</code>, <code>0</code> bit diffs) crossing SM120's L2 wall: <code>Zero-Plane 12+4</code> hits <code>2.04×</code> at <code>144 MiB</code> and <code>1.59×</code> on <code>160 MiB fc.weight</code>, with the honest <code>≤128 MiB</code> (<code>0.91×</code>) and <code>≥176 MiB</code> (<code>1.22×</code>) boundaries shown.</figcaption>
+  </figure>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Working Set (<code>COMP_GENERIC=1</code>)</th>
+        <th class="num">SM120 RAW</th>
+        <th class="num">SM120 Tier-2 <code>2:1</code></th>
+        <th class="num">SM120 Tier-1 <code>4:1</code></th>
+        <th class="num">SM120 Tier-0</th>
+        <th class="num">B300 RAW</th>
+        <th class="num">B300 Tier-1 <code>4:1</code></th>
+        <th class="num">B300 Tier-0</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>64 MiB</code></td>
+        <td class="num"><code>8.78 TB/s</code></td>
+        <td class="num"><code>10.05 TB/s</code></td>
+        <td class="num"><code>9.98 TB/s</code></td>
+        <td class="num"><code>10.05 TB/s</code></td>
+        <td class="num"><code>18.12 TB/s</code></td>
+        <td class="num"><code>18.11 TB/s</code></td>
+        <td class="num"><code>18.10 TB/s</code></td>
+      </tr>
+      <tr>
+        <td><code>128 MiB</code></td>
+        <td class="num"><code>8.69 TB/s</code></td>
+        <td class="num"><code>9.89 TB/s</code></td>
+        <td class="num"><code>9.99 TB/s</code></td>
+        <td class="num"><code>9.87 TB/s</code></td>
+        <td class="num"><code>7.60 TB/s</code></td>
+        <td class="num"><code>9.50 TB/s</code> (<em>1× L2!</em>)</td>
+        <td class="num"><code>17.55 TB/s</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>256 MiB</code></strong></td>
+        <td class="num"><code>1.95 TB/s</code></td>
+        <td class="num"><strong><code>9.96 TB/s (5.10×)</code></strong></td>
+        <td class="num"><strong><code>10.13 TB/s (5.19×)</code></strong></td>
+        <td class="num"><code>10.21 TB/s</code></td>
+        <td class="num"><code>6.61 TB/s</code></td>
+        <td class="num"><code>9.61 TB/s</code></td>
+        <td class="num"><code>15.94 TB/s</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>320 MiB</code></strong></td>
+        <td class="num"><code>1.95 TB/s</code></td>
+        <td class="num"><strong><code>8.06 TB/s (4.12×)</code></strong></td>
+        <td class="num"><strong><code>9.28 TB/s (4.75×)</code></strong></td>
+        <td class="num"><code>10.14 TB/s</code></td>
+        <td class="num"><code>6.42 TB/s</code></td>
+        <td class="num"><code>9.33 TB/s</code></td>
+        <td class="num"><code>14.50 TB/s</code></td>
+      </tr>
+      <tr>
+        <td><code>512 MiB</code></td>
+        <td class="num"><code>1.95 TB/s</code></td>
+        <td class="num"><code>3.87 TB/s</code></td>
+        <td class="num"><code>7.35 TB/s</code></td>
+        <td class="num"><code>10.22 TB/s</code></td>
+        <td class="num"><code>6.60 TB/s</code></td>
+        <td class="num"><code>9.51 TB/s</code></td>
+        <td class="num"><code>14.68 TB/s</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>4 GiB</code> / <code>8 GiB</code></strong></td>
+        <td class="num"><code>1.95 TB/s</code></td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td class="num"><strong><code>10.49 / 10.53 TB/s</code></strong></td>
+        <td class="num"><code>6.68 TB/s</code></td>
+        <td class="num">—</td>
+        <td class="num"><strong><code>15.35 TB/s</code></strong> (4G)</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    Dependent <code>ld.global.cg</code> pointer-chase latency confirms the Tier-0 Comptag Cache bypass directly: across <code>64–256 MiB</code>, Tier-0 slashes latency by <strong><code>−30.2%</code> on B300 (<code>588.7 → 410.7 cy</code>)</strong> and <strong><code>−39.7%</code> on SM120 (<code>620.0 → 373.9 cy</code>)</strong>, whereas Tier-1/2 add <code>~10 cy</code> of decompression overhead. Equally surprising, probing <code>512 MiB</code> readback after populating <code>COMP_GENERIC=1</code> via every hardware write engine exposes <strong>two exact inversions between dies</strong>:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Write Engine Populating <code>512 MiB</code> <code>COMP_GENERIC=1</code></th>
+        <th class="num">B300 Readback (vs <code>6.60 TB/s</code>)</th>
+        <th class="num">SM120 Readback (vs <code>1.95 TB/s</code>)</th>
+        <th>Silicon Rule</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>SM Coalesced <code>STG.128</code> (zero) / <code>cudaMemset(0)</code></td>
+        <td class="num"><code>14.45</code> / <code>14.67 TB/s</code> (<code>2.2×</code>)</td>
+        <td class="num"><code>9.45</code> / <code>9.73 TB/s</code> (<code>4.9×</code>)</td>
+        <td>Full Tier-0 on <strong>both</strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>TMA S2G</code> <code>cp.async.bulk</code> (zero / <code>0x77</code>)</strong></td>
+        <td class="num"><strong><code>14.73</code> / <code>9.53 TB/s</code></strong></td>
+        <td class="num"><strong><code>10.19</code> / <code>7.34 TB/s</code></strong></td>
+        <td><strong>Full HW compression on both!</strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>cudaMemcpyHtoD</code> (pinned host zeros)</strong></td>
+        <td class="num"><strong><code>14.54 TB/s (2.20× — OK!)</code></strong></td>
+        <td class="num"><strong><code>2.11 TB/s (1.08× — FAILS!)</code></strong></td>
+        <td><strong>INVERTED!</strong> SM120 CE bypasses L2-ROP</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>UBLKRED</code> (<code>+0.0 BF16</code> on Tier-0)</strong></td>
+        <td class="num"><strong><code>6.59 TB/s (1.00× — WIPES!)</code></strong></td>
+        <td class="num"><strong><code>10.28 TB/s (5.26× — KEEPS!)</code></strong></td>
+        <td><strong>INVERTED!</strong> B300 <code>UBLKRED</code> clears comptags</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <strong>Silent <code>ptxas 13.3</code> SASS bug on real <code>dflash_qwen3_8b_block7</code> weights:</strong> When running bit-exact BF16 <code>Zero-Plane 12+4</code> GEMV on trained weights (<code>97.44%</code> 128B-zero in <code>hi4</code>), reusing <code>ld.global.L1::evict_first.L2::256B</code> stalled at only <code>1.04×</code> (<code>2,224 GB/s</code>) at <code>144 MiB</code>. Disassembling with <code>cuobjdump --dump-sass</code> caught the culprit: <code>ptxas 13.3</code> lowers 256-bit <code>.v8.b32</code> loads to <code>LDG.E.EF.ENL2.LTC256B.256</code> (keeping <code>.ENL2</code> = Evict-Normal in L2), but <strong>silently drops <code>.ENL2</code> on 128-bit <code>.v4</code> and 64-bit <code>.v2</code> loads</strong> (<code>LDG.E.EF.LTC256B.128</code>), evicting <code>lo8+mid4</code> from L2! Switching to <code>ld.global.ca.L2::256B</code> doubled warm-L2 GEMV throughput (<code>0</code> bit diffs, <code>0</code> memcheck errors):
+  </p>
+  <ul>
+    <li><strong><code>144 MiB</code> Real <code>lm_head</code> GEMV:</strong> <code>4,243 GB/s</code> (<strong><code>2.037×</code> vs RAW</strong>, <code>2.217×</code> vs <code>ZP-NOCMP</code>) at <code>B=1</code>; <code>3,648 GB/s</code> (<strong><code>1.802×</code></strong>) at <code>B=4</code>.</li>
+    <li><strong><code>160.00 MiB</code> Standalone <code>fc.weight</code> (<code>4096×20480</code>):</strong> <code>2,964 GB/s</code> (<strong><code>1.585×</code></strong> <code>B=1</code>) / <code>2,842 GB/s</code> (<strong><code>1.514×</code></strong> <code>B=4</code>).</li>
+    <li><strong>Zero-CPU-Copy <code>TMA S2G</code> KV-Cache Append:</strong> Write <code>1,038 GB/s</code> (<code>1.04–1.05×</code>), Warm-L2 Readback <strong><code>3,922 GB/s (1.985×)</code></strong> at <code>144 MiB</code> and <strong><code>2,890 GB/s (1.541×)</code></strong> at <code>160 MiB</code> (<code>0 / 83.9M</code> bit diffs).</li>
+    <li><strong>Honest window boundary:</strong> Because <code>lo8 + mid4</code> (<code>75%</code> of BF16) is incompressible, the L2-spill jump applies specifically in the <strong><code>128–160 MiB</code></strong> working-set window (<code>0.75 × W ≤ 120 MiB</code> fits inside SM120's 128 MiB L2). Below <code>128 MiB</code> where RAW already fits in L2, <code>ZP-COMP</code> pays unpacking overhead (<code>0.91×</code> <code>B=1</code> / <code>0.82×</code> <code>B=4</code>); at <code>≥176 MiB</code> it settles cleanly back to Note #006's <code>1.22×</code> GDDR7 compression.</li>
+  </ul>
+
+  <h2><span class="idx">02</span> B300 <code>tcgen05</code> Engine Anatomy: Zero-SMEM <code>TS</code> Mode &amp; the Symmetric <code>2-CTA</code> <code>2.13×</code> <code>LDS.128</code> Cliff</h2>
+  <p>
+    Isolated <code>sm_103a</code> microprobes map four previously undocumented execution laws inside B300's asynchronous Tensor Core and TMEM subsystem:
+  </p>
+  <ol>
+    <li><strong>Zero-SMEM <code>TS</code> Mode (<code>A</code> Directly in TMEM):</strong> Sourcing Operand <code>A</code> from TMEM matches <code>SS</code> at <strong>100% throughput</strong> (<code>128.91 cy/op</code> vs <code>129.06 cy/op</code> on <code>M128×N256</code>) with <strong>100% bit-exact identity (<code>SS == TS</code>)</strong> across all five formats (<code>BF16</code>, <code>E4M3</code>, <code>E3M4</code>, <code>NVFP4</code>, <code>NVINT4</code>). Running 3-way TMEM concurrency (<code>TS</code> MMA + concurrent 4-warp <code>LDTM.32x32b.x32</code> at <code>1,201.5 B/cy/SM</code> + <code>STTM.32x32b.x32</code> at <code>142.3 B/cy/SM</code> on disjoint TMEM columns) adds <strong><code>+0.00%</code> MMA slowdown</strong> (<code>128.92 cy/op</code>) while recovering <strong><code>+56.0%</code> concurrent <code>LDS.128</code> SMEM bandwidth</strong> (<code>40.9 → 63.8 B/cy/SM</code> on <code>M128×N128</code>).</li>
+    <li><strong>Symmetric <code>2-CTA</code> (<code>cta_group::2</code>) <code>2.13×</code> <code>LDS.128</code> Cliff on BOTH SMs:</strong> Non-DCE cluster probes show that <strong>both Leader (<code>rank=0</code>: <code>138.2 → 294.1 cy</code>, <code>2.128×</code>) and Follower (<code>rank=1</code>: <code>138.2 → 295.5 cy</code>, <code>2.138×</code>)</strong> suffer an identical <code>2.13×</code> <code>LDS.128</code> penalty during <code>2-CTA</code> MMA because the cluster fabric pulls half of <code>A</code> and <code>B</code> from both SMs' SMEM read ports every cycle. Meanwhile <strong><code>STS.128</code> (<code>0.969× / 0.989×</code>)</strong>, <strong><code>LDTM.x32</code> (<code>1.054× / 1.045×</code>)</strong>, and <strong><code>MUFU.EX2</code> (<code>1.016×</code>)</strong> remain completely uncontended on both SMs.</li>
+    <li><strong>Deprecated <code>tcgen05.mma.ws</code> Is Still 100% Live:</strong> <code>UTCHMMA.WS</code> and <code>UTCQMMA.WS</code> execute natively on B300 silicon at <code>138.61 cy/op</code> (<code>M128×N256</code> BF16, <code>−7.2%</code> vs standard <code>UTCHMMA</code> <code>128.63 cy</code>).</li>
+    <li><strong>Auxiliary TMEM Engines:</strong> <code>tcgen05.shift.down</code> (<code>UTCSHIFT.DOWN</code>) costs <strong><code>46.08 cy/op</code></strong>; <code>tcgen05.cp.128x256b</code> (<code>4 KB</code>) costs <strong><code>64.37 cy/op</code></strong> (<code>63.6 B/cy/SM</code>); and hardware sub-byte SMEM→TMEM unpack <code>UTCCP.b8x16.b4x16_p64</code> / <code>.b6x16_p32</code> runs in <strong><code>51.50 cy</code> (<code>39.8 B_out/cy</code>)</strong> / <strong><code>46.00 cy</code> (<code>44.5 B_out/cy</code>)</strong>.</li>
+  </ol>
+
+  <table>
+    <thead>
+      <tr>
+        <th>148-SM B300 Fused 2-Layer MLP PoC (<code>GEMM1 → SiLU → GEMM2</code>, <code>0</code> Bit Diffs)</th>
+        <th class="num">SMEM (<code>SS → TS</code>)</th>
+        <th class="num">Arm A (<code>SS</code>)</th>
+        <th class="num">Arm B (<code>TS</code> iso)</th>
+        <th class="num">Arm B+ (<code>TS</code> deep)</th>
+        <th class="num">Best vs <code>SS</code></th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl">
+        <td><strong>BF16 Cold-HBM3e</strong> (<code>480M</code> W, <code>N2=4×256</code>, <code>K_ch=128</code>)</td>
+        <td class="num"><code>160K</code> (1-stg) → <code>192K</code> (2-stg)</td>
+        <td class="num"><code>1.317 ms</code> (<code>271 TF</code>)</td>
+        <td class="num"><code>1.340 ms</code> (<code>−1.7%</code>)</td>
+        <td class="num"><strong><code>1.115 ms</code> (<code>321 TF</code>)</strong></td>
+        <td class="num"><strong><code>+18.19%</code></strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>BF16 Warm-L2 Multi-Slice</strong> (<code>N2=8×128</code>, <code>K_ch=64</code>)</td>
+        <td class="num"><code>208K → 144K</code> (<code>−64K</code>)</td>
+        <td class="num"><code>1.528 ms</code> (<code>260 TF</code>)</td>
+        <td class="num"><strong><code>1.399 ms</code> (<code>284 TF</code>)</strong></td>
+        <td class="num"><code>1.410 ms</code></td>
+        <td class="num"><strong><code>+9.22%</code></strong> (<code>+11.4%</code> w/ LDS)</td>
+      </tr>
+      <tr>
+        <td>BF16 Cold-HBM3e (<code>480M</code> W, <code>N2=8×128</code>, <code>K_ch=64</code>)</td>
+        <td class="num"><code>208K</code> (3-stg) → <code>192K</code> (4-stg)</td>
+        <td class="num"><code>1.985 ms</code> (<code>180 TF</code>)</td>
+        <td class="num"><code>1.931 ms</code> (<code>+2.8%</code>)</td>
+        <td class="num"><code>2.026 ms</code> (<em>−2.0%!</em>)</td>
+        <td class="num"><code>+2.76%</code> (4-stg regressed)</td>
+      </tr>
+      <tr>
+        <td>FP8 Cold-HBM3e (<code>480M</code> W, <code>N2=8×256</code>, <code>K_ch=256</code>)</td>
+        <td class="num"><code>128K</code> (1-stg) → <code>192K</code> (2-stg)</td>
+        <td class="num"><code>3.068 ms</code> (<code>233 TF</code>)</td>
+        <td class="num"><code>3.068 ms</code> (<code>0.0%</code>)</td>
+        <td class="num"><strong><code>2.948 ms</code> (<code>243 TF</code>)</strong></td>
+        <td class="num"><strong><code>+4.08%</code></strong> (<code>0/2.1M</code> diffs)</td>
+      </tr>
+      <tr>
+        <td><em>Honest limit:</em> Single-slice BF16 (<code>N2=128</code>, L2-warm)</td>
+        <td class="num"><code>128K → 96K</code> (<code>−32K</code>)</td>
+        <td class="num"><code>0.685 ms</code> (<code>174 TF</code>)</td>
+        <td class="num"><code>0.693 ms</code></td>
+        <td class="num"><code>0.705 ms</code></td>
+        <td class="num"><code>0.989× (−1.15%)</code></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <strong>Honest <code>TS</code> takeaway:</strong> Every variant above is certified <code>0</code> bit diffs (<code>SS == TS</code>) and <code>0</code> <code>compute-sanitizer</code> errors, though this 6-warp PoC runs in a low-utilization <code>174–321 TF</code> regime. Because <code>STTM</code> (<code>142.3 B/cy/SM</code>) is <code>8.4×</code> slower than <code>LDTM</code> and close to <code>STS.128</code>, <code>TS</code> mode is <strong>not</strong> an automatic iso-stage win (single-slice is <code>0.989×</code>, and 3→4 stages at <code>K_ch=64</code> regressed <code>−2.02%</code>). Use <code>TS</code> mode specifically when freeing <code>32–64 KB</code> of SMEM crosses a real TMA staging cliff (<code>1→2</code> stages, <code>+18.2%</code>) or relieves multi-slice <code>M128×N128</code> SMEM read contention (<code>+9.2–11.4%</code>).
+  </p>
+
+  <h2><span class="idx">03</span> <code>5.04×</code> <code>LDL</code>/<code>STL</code> Unified-L1 Spill Cliff, <code>122 cy</code> <code>USETMAXREG</code> &amp; the <code>ptxas 13.3</code> CFG-Merge Trap</h2>
+  <p>
+    Extending <a href="b300-rf-ports-tmem-dualdie-and-pcie-tma.html">Note #011</a>'s single-op <code>USETMAXREG</code> measurement (<code>50–70 cy</code>), timing <code>1,000</code> consecutive full <code>WG0 ↔ WG1</code> <code>232 ↔ 40</code> register-pool handoffs across all SMs (subtracting the <code>84.8–84.9 cy</code> bare <code>2× bar.sync</code> baseline) gives a net round-trip handoff cost of <strong><code>122.3 cy</code> (<code>~60 ns</code>) on B300</strong> and <strong><code>124.3 cy</code> (<code>~43 ns</code>) on SM120</strong> (<code>0</code> deadlocks) — confirming <code>~61 cy</code> per <code>dec</code>/<code>inc</code> pair.
+  </p>
+  <p>
+    Meanwhile, thread-local spills (<code>LDL</code>/<code>STL</code>, 4B warp-interleaved = <code>512 B</code> per spilled 32-bit reg across 128 threads) compete directly with dynamic SMEM inside Blackwell's unified L1/SMEM SRAM (<code>256 KB</code> B300 / <code>128 KB</code> SM120). Sweeping spill allocation against SMEM size pinpoints a razor-sharp latency cliff (Figure 2A):
+  </p>
+  <ul>
+    <li><strong>B300 (<code>SMEM = 228 KB</code>, <code>28 KB</code> L1 left):</strong> Latency stays at <code>47.4–49.4 cy/sector</code> up to <code>1,024 B/thr</code>, then explodes <strong><code>5.04×</code> (<code>47.8 → 241.1 cy</code>)</strong> at <code>2,048 B/thr</code> — establishing a hard <strong><code>≤ 56</code> spilled 32-bit regs/thread</strong> safety cap for 4-warp consumer groups at <code>224–228 KB</code> SMEM.</li>
+    <li><strong>SM120 (<code>SMEM = 64–96 KB</code>, <code>32–64 KB</code> L1 left):</strong> Jumps <strong><code>3.25×</code> (<code>58.2 → 189.3 cy</code>)</strong> crossing L1 into L2.</li>
+    <li><strong>The <code>ptxas 13.3</code> <code>setmaxnreg</code> CFG-Reconvergence Trap:</strong> Two silent compiler rules govern dynamic register pools: (1) omitting <code>__launch_bounds__(512, 1)</code> triggers <code>(C7508) 'setmaxnreg' ignored</code> and crashes at launch; (2) writing <code>if (pair==0) setmaxnreg.inc 208; else setmaxnreg.dec 40; __syncthreads();</code> before your loop causes <code>ptxas</code> to take <code>min(208, 40) = 40</code> regs at the reconvergence join — exploding to <strong><code>1,248 B</code> stack and <code>1,774</code> <code>LDL</code>/<code>STL</code> ops</strong> (worse than static <code>128/128</code>!). Keeping each warpgroup pair inside <strong>strictly disjoint non-reconverging CFGs</strong> synchronized via named <code>bar.sync 0..3, 512</code> compiles both 208/216-reg paths to <strong><code>0 B</code> stack, <code>0</code> <code>LDL</code>, <code>0</code> <code>STL</code>, and <code>5</code> live <code>USETMAXREG</code> ops</strong> (verified on both B300 and SM120, <code>0</code> memcheck errors).</li>
+  </ul>
+
+  <div class="callout amber">
+    <div class="callout-title">Honest Architectural Note: When Does <code>setmaxnreg</code> Actually Beat Static Allocation?</div>
+    <p>
+      Dynamic <code>setmaxnreg</code> is only a genuine win when <strong>two or more warp groups with asymmetric register budgets execute concurrently</strong> (e.g., 1 low-reg TMA producer warpgroup at <code>40</code> regs overlapping 2 high-reg consumer warpgroups at <code>232</code> regs in FA3/FA4/CUTLASS) or when a persistent scheduler morphs roles mid-kernel without relaunching. By contrast, a purely <em>sequential</em> 2-phase ping-pong (where 256 threads compute Phase 1 while the other 256 sleep, then vice versa) can simply launch a <strong>256-thread CTA</strong> to get <code>255</code> static registers per thread with zero spills and zero <code>setmaxnreg</code>!
+    </p>
+  </div>
+
+  <figure class="fig">
+    <img src="../assets/figs/fig_b300_ts_ldl_and_tma_p2p.png" alt="Left: Exact LDL/STL local-memory spill cliff vs dynamic SMEM showing 5.04x jump on B300 (47.8 to 241.1 cy at 228 KB SMEM) and 3.25x on SM120 (58.2 to 189.3 cy at 64 KB SMEM). Right: Alias-free SM120 GDDR7 stride sweep (4 KB to 512 KB, 512 MiB unique cold-L2) proving 4-64 KB is flat at 1.88-1.92 TB/s while 512 KB camps -26.5% (cured +24.0% by +128 B pad), plus GPU 5<->6 PCIe Gen5 TMA Store Push AllReduce at 100.6 GB/s.">
+    <figcaption><strong>Figure 2.</strong> (A) Unified L1/SMEM spill cliff on B300 and SM120 (128 threads/SM): heavy SMEM shrinks residual L1 to <code>28–32 KB</code>, triggering a <code>5.04×</code> / <code>3.25×</code> jump into L2 past <code>~56</code> spilled regs/thread. (B) Alias-free SM120 GDDR7 stride camping audit (<code>512 MiB</code> unique lines, cold L2): <code>4–64 KB</code> is rock-flat (PagedAttention KV pages are safe), <code>512 KB</code> drops <code>−26.5%</code> (cured <code>+24.0%</code> via <code>+128 B</code> padding), and PCIe Gen5 <code>TMA Store</code> Push saturates <code>100.6 GB/s</code> full-duplex using 1 thread/CTA.</figcaption>
+  </figure>
+
+  <h2><span class="idx">04</span> Zero-128B-RFO Sub-Sector Writes, Alias-Free Stride Camping &amp; <code>100.6 GB/s</code> <code>TMA</code> P2P AllReduce</h2>
+  <ol>
+    <li><strong>Sub-Sector Write RFO Bypass:</strong> Writing <code>32 B</code> (1 sector) or <code>64 B</code> (2 sectors) per <code>128 B</code> cache line across <code>512 MiB</code> proves both dies perform true sector-masked writes without 128B Read-For-Ownership: on B300 HBM3e, <code>32 B</code> hits <code>3,294 GB/s</code> logical (<code>13.18 TB/s</code> line-equiv) and <strong><code>64 B</code> <code>STG.CS</code> hits <code>5,936 GB/s</code> (<code>92.8%</code> of full 128B <code>6,394 GB/s</code>!)</strong>. On SM120 GDDR7, <code>32 B</code> <strong><code>st.global.L1::no_allocate</code> (<code>1,085.2 GB/s</code>) beats <code>STG.WB</code> (<code>936.3</code>) by <code>+15.9%</code> and <code>STG.WT</code> (<code>872.9</code>) by <code>+24.3%</code></strong>.</li>
+    <li><strong>Forensic Self-Correction on SM120 Stride Camping:</strong> Naive stride probes using <code>(warp_id * stride) &amp; (512M - 1)</code> create a severe false <code>−63%</code> dip at <code>16–64 KB</code> solely from modular L2 aliasing. Re-engineering with a strict <strong>alias-free <code>4 GiB</code> pool</strong> (<code>≥512 MiB = 4× L2</code> unique lines touched once, 100% active warps, cold-L2 flush) proves SM120 GDDR7 is <strong>rock-flat at <code>1,880–1,916 GB/s</code> across <code>4–64 KB</code></strong> (PagedAttention KV blocks are completely safe!). Real GDDR7 partition camping appears only at <strong><code>256 KB</code> (<code>1,625 GB/s</code>, <code>−15.2%</code>; <code>+512 B</code> pad → <code>+7.3%</code>)</strong> and <strong><code>512 KB</code> (<code>1,409 GB/s</code>, <code>−26.5%</code>; <code>+128 B</code> pad restores <code>1,747 GB/s</code>, <code>+24.0%</code>!)</strong>. Pushing to <code>4 MB</code> strides across a <code>16 GiB</code> pool hits a second <code>2×</code> drop (<code>1,206 → 601 GB/s</code>, immune to sub-KB padding) as every concurrent 188-SM strided gather crosses SM120's <code>2 MiB</code> PTE / L1 uTLB boundary (<a href="b300-rf-ports-tmem-dualdie-and-pcie-tma.html">Note #011</a>).</li>
+    <li><strong>Single-Kernel <code>TMA Store</code> Push Two-Shot BF16 AllReduce (<code>GPU 5 ↔ GPU 6</code> PCIe Gen5 <code>NODE</code>):</strong> Across <code>1–64 MiB</code> (<code>0 / 33.6M</code> bit diffs on both GPUs, <code>0</code> memcheck errors, <code>0</code> Copy Engines), symmetric posted <strong><code>TMA Store</code> Push reaches <code>100.6 GB/s</code> full-duplex wire BW (<code>50.3 GB/s</code> algbw) using only <code>1</code> thread/CTA</strong> — matching 256-thread <code>STG.128</code> Push (<code>100.6 GB/s</code>) and beating double-buffered non-posted <code>TMA Load</code> Pull (<code>85.0 GB/s</code>) by <strong><code>+18.4%..+23.1%</code></strong> (classic PCIe posted <code>MWr</code> vs non-posted <code>MRd+CplD</code>). Because <code>TMA Store</code> frees <code>255/256</code> threads per CTA, it leaves almost the entire SM open for fused compute overlap. On CPU root-complex PCIe (<code>NODE</code>, no switch), expanding to a 3-GPU ring caps at <code>75.5 GB/s</code> (<code>25.2 GB/s/link</code>) and collapses <strong><code>−40%</code> to <code>60.0 GB/s</code> (<code>10.0 GB/s/link</code>)</strong> for 6-way full-duplex — always schedule pairwise posted push stages.</li>
+  </ol>
+
+  <div class="post-nav">
+    <a href="b300-sm120-bit-exact-determinism-and-native-w4a8.html">← #015 b300 × sm120 determinism &amp; native w4a8</a>
+    <a href="b300-tcgen05-port-b-acollector-and-governor.html">#013 b300 tcgen05 port-b, a-collector &amp; governor →</a>
+  </div>
+</article>
+
+<footer class="footer">
+  <div class="footer-inner">
+    <div>blackwellsmatter.com · #014 · 2026-12-08</div>
+    <div class="footer-links">
+      <a href="../index.html">notes</a>
+      <a href="../card.html?card=12">x-card</a>
+      <a href="https://github.com/kacper-daftcode/blackwell-isa">blackwell-isa</a>
+      <a href="https://github.com/kacper-daftcode/vLLM-Moet">vLLM-Moet</a>
+      <a href="mailto:kacper@daftcode.com">kacper@daftcode.com</a>
+    </div>
+  </div>
+</footer>
+<!--/email_off-->
+</body>
+</html>

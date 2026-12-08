@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>#015 Bit-Exact B300 × SM120 Determinism (UTCOMMA K=96 Trap) &amp; Native Zero-ALU Hardware W4A8 (TMA 16U4 + E3M4) — blackwellsmatter.com</title>
+<meta name="description" content="Silicon-verified cross-architecture numerical equivalence between B300 (sm_103a tcgen05) and RTX PRO 6000 (sm_120a HMMA/QMMA/OMMA): 0/7,168 adversarial K=192 diffs + 0/768 SFU diffs, exposing B300's UTCOMMA K=96 (k_size=1) 19.9% divergence trap and stock cuBLASLt BF16 Split-K drift; plus exhaustive B300 UTCQMMA/UTCOMMA 8x8 format census, zero-ALU TMA 16U4_ALIGN16B + W4A8 (9,560 Gelem/s B300, 3,632 Gelem/s SM120), SM120's shared E2M3 byte decoder, and a clean 16,352-token Wiki+C4+Code+Tech Pareto on 186-layer Qwen3.5-0.8B.">
+<link rel="stylesheet" href="../assets/style.css?v=3">
+<script src="../assets/site.js?v=3" defer></script>
+</head>
+<body>
+<!--email_off-->
+
+<header class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="../index.html">blackwellsmatter<span>.com</span></a>
+    <div class="nav-right">
+      <nav class="nav-links">
+        <a href="../index.html#posts" class="active">notes</a>
+        <a href="../index.html#tools">tools</a>
+        <a href="../card.html">cards</a>
+      </nav>
+      <div class="measured-pill"><span class="dot-live"></span>MEASURED</div>
+    </div>
+  </div>
+</header>
+
+<article class="article">
+  <div class="article-crumb"><a href="../index.html">← blackwellsmatter.com</a> / #015 · 2026-12-08</div>
+
+  <header class="article-head">
+    <div class="article-kicker">
+      <span>note #015 · b300 × sm120 determinism · utcomma k=96 trap · native w4a8 · tma 16u4</span>
+      <span>hgx b300 sm_103a · rtx pro 6000 sm_120a · cuda 13.3 · clean 16,352-tok pareto</span>
+    </div>
+    <h1 class="article-title">Bit-Exact <code>B300 × SM120</code> Determinism (<code>0/7,936</code> Adversarial Diffs &amp; the <code>UTCOMMA K=96</code> Trap) &amp; Native Zero-ALU Hardware <code>W4A8</code> (<code>TMA 16U4</code> + <code>E3M4</code>)</h1>
+    <p class="article-sub">B300 1-CTA SS == TS == 2-CTA == WS == A_COLLECTOR == SM120 · UTCOMMA k_size=1 (K=96) diverges 19.9% on varying scales · cuBLASLt Split-K audit (BF16 vs FP8/NVFP4) · TMA 16U4_ALIGN16B 9.56 / 3.63 Te/s + SM120 E2M3 decoder quirk · clean 16,352-token Wiki+C4+Code+Tech Qwen3.5 Pareto</p>
+    <div class="telemetry-grid">
+      <div><div class="t-val em">0 / 7,936</div><div class="t-lbl">B300 == SM120 BIT DIFFS</div><div class="t-sub">7,168 K=192 adv. MMA + 768 SFU · all tcgen05 modes 0 ULP</div></div>
+      <div><div class="t-val">204 / 1,024</div><div class="t-lbl">UTCOMMA K=96 (k_size=1) TRAP</div><div class="t-sub">19.9% MXFP4_VARY drift (ULP=16) · pin k_size=0 for parity!</div></div>
+      <div><div class="t-val">9.56 / 3.63 Te/s</div><div class="t-lbl">ZERO-ALU TMA 16U4 UNPACK</div><div class="t-sub">1.43× B300 · 1.86× SM120 · 3.76 PF raw W4A8 (+9.9% @ −50% VRAM)</div></div>
+      <div><div class="t-val">KL 0.177 / 0.013</div><div class="t-lbl">CLEAN 16K-TOK PARETO</div><div class="t-sub">W4A8-MSE beats NVFP4 &amp; NVINT4+H16 KL · W6A8 &lt; MXFP8 KL</div></div>
+    </div>
+  </header>
+
+  <h2><span class="idx">01</span> Universal Blackwell Datapath Identity: <code>B300 (sm_103a) == SM120 (sm_120a)</code> Across <code>7,936 / 7,936</code> Adversarial Probes</h2>
+  <p>
+    Building directly on prior Blackwell floating-point forensics (Microsoft <code>MMA-Sim</code>, <code>SF-Tensor</code>) and Thinking Machines Lab's batch-invariance analysis for RLVR/GRPO, a high-stakes deployment question for heterogeneous clusters remained untested on live silicon: <strong>do datacenter B300's asynchronous TMEM Tensor Cores (<code>sm_103a tcgen05</code>) and workstation RTX PRO 6000's warp-synchronous register-file Tensor Cores (<code>sm_120a HMMA/QMMA.SF/OMMA.SF</code>) share the exact same hardware inner-reduction tree?</strong>
+  </p>
+  <p>
+    We constructed an adversarial <code>K = 192</code> (<code>= 12×16 = 6×32 = 3×64 = 2×96</code>) extreme-cancellation oracle with <code>1,024</code> vectors per format (<code>+1024 − 1024 + sub-ULP</code> anchors and varying block scales spanning <code>2¹⁶</code>) and compared raw IEEE-754 hex outputs bit-for-bit across every internal B300 execution path vs SM120, plus <code>768</code> Special Function Unit probes (<code>ex2.approx.ftz</code>, <code>rsqrt.approx.ftz</code>, <code>expf</code>):
+  </p>
+
+  <figure class="fig">
+    <img src="../assets/figs/fig_b300_sm120_determinism_k96.png" alt="Left: B300 vs SM120 cross-architecture bit-identity matrix showing 0/1024 diffs (0 ULP) across 7 numerical formats, all B300 tcgen05 modes (1-CTA SS/TS, 2-CTA, .WS, A_COLLECTOR), SM120 MMA, and 0/768 SFU ops, with the single red failure cell for B300 UTCOMMA K=96 (k_size=1) on MXFP4_VARY (204/1024 diffs, ULP=16). Right: Stock cuBLASLt Qwen3-8B BF16 Split-K sweep across M=1..2048 showing 100% mismatch for M<=512 snapping to 0.000000 KL (0 ULP) at M=2048.">
+    <figcaption><strong>Figure 1.</strong> (A) Complete <code>B300 × SM120</code> adversarial <code>K=192</code> equivalence matrix: every internal B300 delivery path (<code>1-CTA SS</code>, <code>TS</code>, <code>2-CTA</code>, <code>.WS</code>, <code>A_COLLECTOR</code>) is <code>100.000%</code> bit-identical to SM120 (<code>0 / 7,168</code> MMA + <code>0 / 768</code> SFU diffs) — <em>except</em> B300's exclusive <code>UTCOMMA K=96</code> (<code>k_size=1</code>) on varying-scale <code>MXFP4</code> (<code>204 / 1,024</code>, <code>19.9%</code>, <code>ULP=16</code>). (B) Stock <code>cuBLASLt 13.3</code> BF16 Split-K drift across <code>M = 1..512</code> vs exact <code>0</code>-ULP snap at <code>M = 2048</code> (while stock FP8 and NVFP4 already match <code>0 / 524,288</code> out of the box).</figcaption>
+  </figure>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Adversarial <code>K=192</code> Format (<code>1,024</code> Vectors)</th>
+        <th>B300 <code>1-CTA SS</code> (FNV-1a)</th>
+        <th class="num">B300 <code>TS / 2-CTA / .WS / A_COLL</code></th>
+        <th class="num"><strong>vs SM120 (<code>sm_120a</code>)</strong></th>
+        <th class="num"><strong>B300 <code>K=96</code> (<code>k_size=1</code>)</strong></th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>BF16</code> (<code>12 × K16</code>)</td>
+        <td><code>0x7debf6b3a65aafc3</code></td>
+        <td class="num"><code>0 / 1,024</code> (incl. <code>.WS</code> SS/TS)</td>
+        <td class="num"><strong><code>0 / 1,024</code> (0 ULP)</strong></td>
+        <td class="num">N/A</td>
+      </tr>
+      <tr>
+        <td><code>MXFP8</code> (<code>E4M3×E4M3</code> b32 vary)</td>
+        <td><code>0x0658449251a77728</code></td>
+        <td class="num"><code>0 / 1,024</code> (incl. <code>.WS</code> U1)</td>
+        <td class="num"><strong><code>0 / 1,024</code> (0 ULP)</strong></td>
+        <td class="num">N/A</td>
+      </tr>
+      <tr>
+        <td><code>MX-E3M4</code> (<code>E3M4×E3M4</code> b32 vary)</td>
+        <td><code>0x2a2647395e3a4d41</code></td>
+        <td class="num"><code>0 / 1,024</code></td>
+        <td class="num"><strong><code>0 / 1,024</code> (0 ULP)</strong></td>
+        <td class="num">N/A</td>
+      </tr>
+      <tr>
+        <td><code>W4A8</code> (<code>E2M1×E3M4</code> b32 vary)</td>
+        <td><code>0x1b5091b0936a9dbd</code></td>
+        <td class="num"><code>0 / 1,024</code></td>
+        <td class="num"><strong><code>0 / 1,024</code> (0 ULP)</strong></td>
+        <td class="num">N/A</td>
+      </tr>
+      <tr>
+        <td><code>NVFP4</code> (<code>E2M1×E2M1</code> b16 vary)</td>
+        <td><code>0x830efdb26b08ba16</code></td>
+        <td class="num"><code>0 / 1,024</code></td>
+        <td class="num"><strong><code>0 / 1,024</code> (0 ULP)</strong></td>
+        <td class="num">N/A</td>
+      </tr>
+      <tr>
+        <td><code>MXFP4_UNIF</code> (b32 scales = 1.0)</td>
+        <td><code>0xf6689109c7c6b325</code></td>
+        <td class="num"><code>0 / 1,024</code></td>
+        <td class="num"><strong><code>0 / 1,024</code> (0 ULP)</strong></td>
+        <td class="num"><code>0 / 1,024</code> (0 ULP)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>MXFP4_VARY</code> (b32 varying scales)</strong></td>
+        <td><code>0x065c8670b7d9c792</code></td>
+        <td class="num"><code>0 / 1,024</code></td>
+        <td class="num"><strong><code>0 / 1,024</code> (0 ULP)</strong></td>
+        <td class="num"><strong><code>204 / 1,024</code> (19.9%, ULP=16!)</strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong>SFU</strong> (<code>ex2</code> / <code>rsqrt</code> / <code>expf</code>, 256 ea.)</td>
+        <td><code>0xe2dd…</code> / <code>0x7b15…</code> / <code>0x7552…</code></td>
+        <td class="num">—</td>
+        <td class="num"><strong><code>0 / 768</code> (0 ULP)</strong></td>
+        <td class="num">—</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2><span class="idx">02</span> The Two Cross-Arch Divergence Breakers: <code>UTCOMMA K=96</code> &amp; Stock <code>cuBLASLt</code> Split-K</h2>
+  <ol>
+    <li><strong>B300 <code>UTCOMMA K=96</code> (<code>idesc[31] = k_size = 1</code>) Breaks Parity by <code>19.9%</code>:</strong> Under uniform scales (<code>MXFP4_UNIF</code>), <code>K=96</code> matches <code>K=64</code> and SM120. Under realistic varying <code>UE8M0</code> block-32 scales (<code>MXFP4_VARY</code>), widening B300's atom from <code>K=64 → 96</code> fuses 3 blocks instead of 2 before FP32 <code>RTZ</code> rounding (rounding at <code>k = 96, 192</code> instead of <code>64, 128, 192</code>), diverging on <strong><code>204 / 1,024</code> vectors (<code>max_ulp = 16</code>, <code>max_abs = 4,096</code>)</strong> while <code>1-CTA K=96</code> and <code>2-CTA K=96</code> still agree <code>0 / 1,024</code> with each other. <strong>Rule:</strong> Pin <code>k_size = 0</code> (<code>K = 64</code>); you keep B300 <code>2-CTA</code>, <code>TS</code>, and <code>A_COLLECTOR</code> at zero bit drift.</li>
+    <li><strong>Stock <code>cuBLASLt 13.3</code> Split-K Audit (BF16 vs FP8/NVFP4):</strong> On a 6-layer Qwen3-8B geometry sweep (<code>D=4096, FFN=12288, V=4096</code>), SM120 (<code>188</code> SMs) selects <strong><code>8 / 8</code> distinct Split-K hashes</strong> across <code>M = 1, 8, 16, 32, 64, 128, 512, 2048</code>, producing <code>100.00%</code> BF16 logit bit-mismatch vs B300 at every decode batch <code>M ≤ 512</code> (<code>KL = 0.85–1.19 × 10⁻⁵</code>, <strong><code>med_ulp = 48k–58k</code></strong>, <code>max |ΔL| = 0.0271</code>; note that IEEE-754 zero-crossings between <code>+ε</code> and <code>−ε</code> span <code>~2×10⁹</code> representable floats through subnormals). The instant <code>M = 2048</code> turns off Split-K, both GPUs snap to <strong>exact <code>0 / 65,536</code> bit-identity (<code>0x8d7c2900b36b599c</code>)</strong>. Tellingly, on our 6-layer GQA+SwiGLU verification harness (43 GEMMs, <code>524,288</code> FP32 logits), stock <code>cuBLASLt</code> <strong>FP8 and NVFP4 (FP32 output) already produced <code>0 / 524,288</code> cross-arch bit diffs out of the box</strong> across <code>B = 1, 4, 16</code> because <code>cuBLASLt</code> did not engage Split-K — whereas replacing BF16/MXFP8/NVFP4 GEMMs with fixed-<code>K</code> batch-invariant kernels locks all three formats to <strong><code>0 / 524,288</code> diffs, <code>0</code> ULP, <code>KL = 0.000000</code></strong> across <code>B300 (B=16) ↔ SM120 (B=1)</code> (<code>0</code> memcheck errors).</li>
+  </ol>
+
+  <div class="callout amber">
+    <div class="callout-title">Honest Scope Note: Synthetic-Weight Verification vs Real Trained RLVR</div>
+    <p>
+      Our 6-layer GQA+SwiGLU testbed proves end-to-end operator-level cross-arch determinism (<code>0 / 524,288</code> diffs) across 43 GEMMs, RMSNorm, SwiGLU, and causal GQA, using deterministic PRNG-seeded Gaussian weights — it is <strong>not</strong> a full multi-thousand-step GRPO training run on a pretrained checkpoint. (On randomly initialized Gaussian weights, near-tied logits inflate Top-1 flip percentages for tiny <code>10⁻⁵</code> KL; real production RLVR still benefits from exact forward logprob matching, plus deterministic backward <code>dW</code> reductions without non-deterministic FP32 atomics.)
+    </p>
+  </div>
+
+  <h2><span class="idx">03</span> Exhaustive B300 <code>8×8</code> Format Census &amp; Zero-ALU Native <code>W4A8</code> (<code>TMA 16U4_ALIGN16B</code> + <code>UTCQMMA</code>)</h2>
+  <p>
+    Sweeping every <code>af = 0..7</code> in isolated B300 processes completes the exact hardware legality table for Blackwell's block-scaled Tensor Core instructions (extending <a href="b300-mxe3m4-and-e0m3-fullstack.html">Note #008</a> &amp; <a href="b300-qfma4-w6a8-and-cluster-fabric.html">Note #009</a>):
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Instruction</th>
+        <th><code>af=0</code></th>
+        <th><code>af=1</code></th>
+        <th><code>af=2</code></th>
+        <th><code>af=3</code></th>
+        <th><code>af=4</code></th>
+        <th><code>af=5</code></th>
+        <th><code>af=6..7</code></th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl">
+        <td><strong>B300 <code>UTCQMMA</code> (b32)</strong></td>
+        <td><code>E4M3</code></td>
+        <td><code>E5M2</code></td>
+        <td><strong><code>E3M4</code></strong> (<code>±30</code>)</td>
+        <td><strong><code>E2M3</code></strong> (<code>W6A8</code>)</td>
+        <td><code>E3M2</code></td>
+        <td><strong><code>E2M1</code> (<code>W4A8</code>!)</strong></td>
+        <td><code>TRAP 715</code></td>
+      </tr>
+      <tr>
+        <td>B300 <code>UTCOMMA.block16</code></td>
+        <td><strong><code>E0M3</code></strong> (<code>NVINT4</code>)</td>
+        <td><code>E2M1</code></td>
+        <td><code>E2M1</code> <em>(alias)</em></td>
+        <td><code>E2M1</code> <em>(alias)</em></td>
+        <td><code>E2M1</code> <em>(alias)</em></td>
+        <td><code>E2M1</code> <em>(alias)</em></td>
+        <td><code>E2M1</code> <em>(alias)</em></td>
+      </tr>
+      <tr>
+        <td>B300 <code>UTCOMMA.block32</code></td>
+        <td><code>TRAP 715</code></td>
+        <td><code>E2M1</code></td>
+        <td><code>TRAP 715</code></td>
+        <td><code>TRAP 715</code></td>
+        <td><code>TRAP 715</code></td>
+        <td><code>TRAP 715</code></td>
+        <td><code>TRAP 715</code></td>
+      </tr>
+      <tr>
+        <td>SM120 <code>QMMA.SF</code> (<code>0x47a</code>)</td>
+        <td><code>E4M3</code></td>
+        <td><code>E5M2</code></td>
+        <td><strong><code>E3M4</code></strong></td>
+        <td><code>E3M2</code> <em>(swapped!)</em></td>
+        <td><code>E2M3</code> <em>(swapped!)</em></td>
+        <td><strong><code>E2M1</code> (<code>E2M3</code> dec!)</strong></td>
+        <td>—</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <strong>Exact zero-ALU hardware <code>W4A8</code> plumbing:</strong>
+  </p>
+  <ul>
+    <li><strong>B300 <code>TMA 16U4_ALIGN16B → UTCQMMA (af=5, bf=2)</code>:</strong> Packing 4-bit <code>E2M1</code> weights tightly in HBM3e (<code>−50%</code> weight VRAM) and issuing <code>CU_TENSOR_MAP_DATA_TYPE_16U4_ALIGN16B</code> + <code>SWIZZLE_128B</code> expands each <code>8 B</code> (16 nibbles) into <code>8 B packed nibbles + 8 B padding</code> per <code>16 B</code> SMEM slot. Per-<code>k</code> silicon probes prove <code>UTCQMMA af=5</code> consumes bytes <code>[0..7]</code> directly as 16 packed nibbles and ignores <code>[8..15]</code> — <strong>zero SM dequantization ALU</strong>. Pure TMA unpack reaches <strong><code>9,560.3 Gelem/s</code> (<code>1.427×</code> vs <code>UINT8</code> <code>6,700.2</code>)</strong> on B300 HBM3e and <strong><code>3,632.4 Gelem/s</code> (<code>1.859×</code> vs <code>1,954.1</code>, <code>92.9%</code> peak GDDR7!)</strong> on SM120.</li>
+    <li><strong>SM120 <code>QMMA.SF.E2M1</code> Shared-Decoder Quirk:</strong> Exhaustive 256-byte probes prove SM120's <code>0x47a</code> <code>af=5</code> (<code>E2M1</code>) reuses the exact 6-bit <code>E2M3</code> byte decoder (<code>0 / 256</code> diffs vs <code>E2M3</code>, expecting <code>nibble &lt;&lt; 2</code> — identical to B300's <code>UTCCP.b8x16.b4x16_p64</code> TMEM unpack), matching B300 <code>UTCQMMA W4A8</code> <code>0 / 1,024</code> bit-for-bit! (On B300, <code>af=5, bf=2</code> needs zero cubin patching via PTX <code>idesc</code>; on SM120, <code>ptxas 13.3</code> omits <code>.e3m4</code> syntax so <code>bf=2</code> currently requires cubin patching or using native <code>bf=0 E4M3</code>.)</li>
+    <li><strong>Live B300 <code>W4A8</code> Speed &amp; Honest Roofline Bounds:</strong> At B300's raw <code>1100 W</code> <code>M128×N256</code> ceiling, <code>W4A8 SS</code> reaches <code>3.515 PF</code> (<code>+2.6%</code> vs <code>MXFP8</code> <code>3.425 PF</code>) and <strong><code>W4A8 + A_COLLECTOR</code> hits <code>3.763 PF</code> (<code>+9.87%</code>, <code>+143 MHz</code>)</strong> at <code>−50%</code> weight VRAM. In our verified 4-stage TMA GEMM (<code>0 / 65,536</code> FP32 and <code>0 / 196,608</code> BF16 diffs vs CPU FP64, <code>0</code> memcheck errors): cold-L2 decode hits <strong><code>1.30–1.34×</code> over <code>MXFP8</code></strong> (<code>5,958 GB/s</code> eff @ <code>B=16</code>, <code>5,699 GB/s</code> @ <code>B=32</code>) on large <code>256–512 MiB</code> tables saturating all 148 SMs, but drops to <strong><code>1.00–1.09×</code> on smaller standalone projections</strong> (<code>4k×4k</code>, <code>12k×4k</code>, <code>7k×7k</code>) without Split-K. Similarly, our custom 1-CTA prefill reaches <code>2.463 PF</code> (<code>+13.4%</code> over our own <code>MXFP8</code> <code>2.172 PF</code>, <code>+195 MHz</code>), which remains below stock 2-CTA <code>cuBLASLt FP8</code> (<code>2.85–3.56 PF</code>) — integrating <code>TMA 16U4 + af=5,bf=2</code> into a full 2-CTA CUTLASS/DeepGEMM pipeline is the next engineering step.</li>
+  </ul>
+
+  <figure class="fig">
+    <img src="../assets/figs/fig_w4a8_tma16u4_and_clean_pareto.png" alt="Left: Zero-ALU W4A8 hardware plumbing showing 1.86x SM120 TMA 16U4 unpack, 1.43x B300 TMA 16U4 unpack, 1.30x large-table B300 decode, and 1.10x raw 1100 W ceiling with honest small-shape occupancy and cuBLASLt caveats. Right: Clean non-repeating 16,352-token Wiki+C4+Code+Tech Qwen3.5-0.8B 186-layer Pareto curve showing W4A8-MSE (4.25 bpw, KL 0.177) beating NVFP4 (0.218) and NVINT4+H16 (0.181), smooth zero-ALU W4A8+W6A8 hybrids (4.81-5.54 bpw), and W6A8 (0.013) beating MXFP8 (0.016).">
+    <figcaption><strong>Figure 2.</strong> (A) Zero-ALU <code>W4A8</code> silicon plumbing across SM120 &amp; B300 with honest occupancy and baseline caveats. (B) Clean, non-repeating <strong>16,352-token</strong> (<code>8× Wiki + 8× C4 + 8× Code + 8× Tech</code>) Pareto across all 186 linear layers of <code>Qwen3.5-0.8B</code> (<code>BF16 PPL = 11.4528</code>): offline MSE-optimal <code>UE8M0</code> scales (<code>W4A8-MSE</code>, <code>4.25 bpw</code>) beat <code>NVFP4</code> on every metric and beat <code>NVINT4 + H_16</code> on KL/Top-1 with zero online Hadamard, while zero-ALU <code>W4A8 + W6A8</code> hybrids span <code>4.81–6.25 bpw</code> smoothly.</figcaption>
+  </figure>
+
+  <h2><span class="idx">04</span> Clean <code>16,352</code>-Token (<code>Wiki + C4 + Code + Tech</code>) 186-Layer <code>Qwen3.5-0.8B</code> Pareto</h2>
+  <p>
+    Evaluating all 186 transformer <code>nn.Linear</code> layers (<code>497.61M</code> params) of <code>Qwen3.5-0.8B</code> on <strong><code>16,352</code> non-repeating predicted tokens</strong> (32 × 512 across Wikipedia, C4, Code, and Technical prose — zero repeated boilerplate!) using exact silicon LUTs yields an honest sub-8-bit Blackwell Pareto table:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Native Blackwell Hardware Recipe (<code>0</code> Dequant ALU)</th>
+        <th class="num">Eff. bpw</th>
+        <th class="num">PPL ↓</th>
+        <th class="num">ΔPPL (%)</th>
+        <th class="num">KL vs BF16 ↓</th>
+        <th class="num">Top-1 Match ↑</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>BF16</code> (Reference)</td>
+        <td class="num"><code>16.00</code></td>
+        <td class="num"><code>11.4528</code></td>
+        <td class="num"><code>+0.00%</code></td>
+        <td class="num"><code>0.000000</code></td>
+        <td class="num"><code>100.00%</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>MX-E3M4</code></strong> (<code>E3M4×E3M4</code> b32, <a href="b300-mxe3m4-and-e0m3-fullstack.html">#008</a>)</td>
+        <td class="num"><code>8.25</code></td>
+        <td class="num"><strong><code>11.5100</code></strong></td>
+        <td class="num"><strong><code>+0.50%</code></strong></td>
+        <td class="num"><strong><code>0.004708</code></strong></td>
+        <td class="num"><strong><code>96.48%</code></strong></td>
+      </tr>
+      <tr>
+        <td><code>MXFP8</code> (<code>E4M3×E4M3</code> b32, official)</td>
+        <td class="num"><code>8.25</code></td>
+        <td class="num"><code>11.5753</code></td>
+        <td class="num"><code>+1.07%</code></td>
+        <td class="num"><code>0.016244</code></td>
+        <td class="num"><code>93.93%</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>W6A8</code> / <code>W6A8-MSE</code></strong> (<code>E2M3×E3M4</code> b32, <a href="b300-qfma4-w6a8-and-cluster-fabric.html">#009</a>)</td>
+        <td class="num"><strong><code>6.25</code></strong></td>
+        <td class="num"><code>11.6182</code></td>
+        <td class="num"><code>+1.44%</code></td>
+        <td class="num"><strong><code>0.012559</code></strong></td>
+        <td class="num"><strong><code>94.55%</code></strong></td>
+      </tr>
+      <tr>
+        <td><code>Hybrid-MSE</code> (<code>UpGate=W4A8 / Rest=W6A8</code>)</td>
+        <td class="num"><code>5.54</code></td>
+        <td class="num"><code>12.1711</code></td>
+        <td class="num"><code>+6.27%</code></td>
+        <td class="num"><code>0.054454</code></td>
+        <td class="num"><code>89.72%</code></td>
+      </tr>
+      <tr>
+        <td><code>Hybrid-MSE</code> (<code>Top45% MSE=W6A8 / 55%=W4A8</code>)</td>
+        <td class="num"><code>5.15</code></td>
+        <td class="num"><code>12.4234</code></td>
+        <td class="num"><code>+8.47%</code></td>
+        <td class="num"><code>0.074031</code></td>
+        <td class="num"><code>88.41%</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>Hybrid-MSE</code> (<code>Top28% MSE=W6A8 / 72%=W4A8</code>)</strong></td>
+        <td class="num"><strong><code>4.81</code></strong></td>
+        <td class="num"><strong><code>12.7433</code></strong></td>
+        <td class="num"><strong><code>+11.27%</code></strong></td>
+        <td class="num"><strong><code>0.092747</code></strong></td>
+        <td class="num"><strong><code>86.97%</code></strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>W4A8-MSE</code></strong> (<code>E2M1×E3M4</code> b32, offline MSE scale!)</td>
+        <td class="num"><strong><code>4.25</code></strong></td>
+        <td class="num"><code>13.8858</code></td>
+        <td class="num"><code>+21.24%</code></td>
+        <td class="num"><strong><code>0.177029</code></strong></td>
+        <td class="num"><strong><code>81.87%</code></strong></td>
+      </tr>
+      <tr>
+        <td><code>NVINT4 + H_16</code> (<code>E0M3×E0M3</code> b16 + RHT-16)</td>
+        <td class="num"><code>4.50</code></td>
+        <td class="num"><strong><code>13.6147</code></strong></td>
+        <td class="num"><strong><code>+18.88%</code></strong></td>
+        <td class="num"><code>0.180965</code></td>
+        <td class="num"><code>80.91%</code></td>
+      </tr>
+      <tr>
+        <td><code>W4A8-MSE + H_32</code> (RHT hurts <code>E2M1</code>!)</td>
+        <td class="num"><code>4.25</code></td>
+        <td class="num"><code>13.9949</code></td>
+        <td class="num"><code>+22.20%</code></td>
+        <td class="num"><code>0.196606</code></td>
+        <td class="num"><code>81.32%</code></td>
+      </tr>
+      <tr>
+        <td><code>W4A8 RTN</code> (<code>E2M1×E3M4</code>) / <code>W4A8-E4M3</code> (ctrl)</td>
+        <td class="num"><code>4.25</code></td>
+        <td class="num"><code>14.43</code> / <code>14.55</code></td>
+        <td class="num"><code>+26.0%</code> / <code>+27.0%</code></td>
+        <td class="num"><code>0.2050</code> / <code>0.2113</code></td>
+        <td class="num"><code>80.80%</code> / <code>80.48%</code></td>
+      </tr>
+      <tr>
+        <td><code>NVFP4</code> (<code>E2M1×E2M1</code> b16) / <code>NVFP4 + H_16</code></td>
+        <td class="num"><code>4.50</code></td>
+        <td class="num"><code>14.54</code> / <code>15.40</code></td>
+        <td class="num"><code>+26.9%</code> / <code>+34.4%</code></td>
+        <td class="num"><code>0.2181</code> / <code>0.2669</code></td>
+        <td class="num"><code>79.67%</code> / <code>77.07%</code></td>
+      </tr>
+      <tr>
+        <td><code>NVINT4</code> (<code>E0M3×E0M3</code> b16, no <code>H_16</code>)</td>
+        <td class="num"><code>4.50</code></td>
+        <td class="num"><code>15.0703</code></td>
+        <td class="num"><code>+31.59%</code></td>
+        <td class="num"><code>0.272745</code></td>
+        <td class="num"><code>77.48%</code></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <ul>
+    <li><strong>Offline MSE-Optimal <code>UE8M0</code> Scale Selection Is Free:</strong> Picking <code>e* ∈ {e_ceil, e_ceil−1, e_ceil−2}</code> per 32-weight block offline costs <code>0 bpw</code> and <code>0</code> runtime ops yet cuts <code>W4A8</code> KL from <code>0.2050 → 0.1770</code> (<code>PPL 14.43 → 13.89</code>) — decisively beating <code>4.50 bpw NVFP4</code> on every metric and edging <code>4.50 bpw NVINT4 + H_16</code> on KL (<code>0.177 vs 0.181</code>) and Top-1 (<code>81.87% vs 80.91%</code>) with zero online Hadamard (while <code>NVINT4 + H_16</code> slightly edges raw PPL at <code>13.61 vs 13.89</code>).</li>
+    <li><strong>Grid Geometry vs Hadamard Rotation:</strong> Block RHT helps uniform-grid <code>E0M3</code> (<code>NVINT4: 15.07 → 13.61</code>, <code>KL 0.273 → 0.181</code>) by taming heavy-tail clipping, but <strong>degrades logarithmic <code>E2M1</code></strong> (<code>NVFP4: 14.54 → 15.40</code>; <code>W4A8-MSE: KL 0.177 → 0.197</code>) by spreading energy out of <code>E2M1</code>'s dense near-zero zone into its coarse <code>2–6</code> tail.</li>
+    <li><strong>Zero-ALU Mixed-Width Routing &amp; 0.8B PTQ Reality:</strong> Even <code>W4A8-MSE</code> incurs <code>+21.2%</code> ΔPPL on tiny, capacity-saturated <code>0.8B</code> PTQ (larger 8B–70B models or GPTQ/QAT tolerate 4-bit weights far better). Because <code>W4A8</code> (<code>af=5, bf=2</code>) and <code>W6A8</code> (<code>af=3, bf=2</code>) share the <strong>exact same <code>E3M4</code> activation stream and <code>UTCQMMA</code> op</strong>, routing the top <code>28%</code> MSE-sensitive layers to <code>W6A8</code> (<code>4.81 bpw</code>) halves ΔPPL (<code>+21.2% → +11.3%</code>, <code>KL 0.093</code>) with zero activation re-quantization, while pure <code>W6A8</code> (<code>6.25 bpw</code>) already beats official <code>8.25 bpw MXFP8</code> on both KL (<code>0.0126 &lt; 0.0162</code>) and Top-1 (<code>94.55% &gt; 93.93%</code>).</li>
+  </ul>
+
+  <div class="post-nav">
+    <a href="../index.html">← all notes</a>
+    <a href="gb202-vs-gb300-l2-ts-mode-setmaxnreg-and-tma-p2p.html">#014 gb202 vs gb300 l2, ts mode &amp; setmaxnreg →</a>
+  </div>
+</article>
+
+<footer class="footer">
+  <div class="footer-inner">
+    <div>blackwellsmatter.com · #015 · 2026-12-08</div>
+    <div class="footer-links">
+      <a href="../index.html">notes</a>
+      <a href="../card.html?card=13">x-card</a>
+      <a href="https://github.com/kacper-daftcode/blackwell-isa">blackwell-isa</a>
+      <a href="https://github.com/kacper-daftcode/vLLM-Moet">vLLM-Moet</a>
+      <a href="mailto:kacper@daftcode.com">kacper@daftcode.com</a>
+    </div>
+  </div>
+</footer>
+<!--/email_off-->
+</body>
+</html>

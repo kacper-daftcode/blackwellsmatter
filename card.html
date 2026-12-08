@@ -59,6 +59,9 @@
     <button class="tab-btn" data-card="8" onclick="setCard(8, this)">#010 · SM120 MXINT8 &amp; P2P</button>
     <button class="tab-btn" data-card="9" onclick="setCard(9, this)">#011 · B300 RF, TMEM &amp; Dual-Die</button>
     <button class="tab-btn" data-card="10" onclick="setCard(10, this)">#012 · B300 1100W Power Wall</button>
+    <button class="tab-btn" data-card="11" onclick="setCard(11, this)">#013 · tcgen05 Port-B &amp; A-Coll</button>
+    <button class="tab-btn" data-card="12" onclick="setCard(12, this)">#014 · GB202 2.5× L2 &amp; TS Mode</button>
+    <button class="tab-btn" data-card="13" onclick="setCard(13, this)">#015 · B300==SM120 &amp; HW W4A8</button>
   </div>
   <div style="color: var(--dim);">Tip: append <code>?clean=1</code> for chrome-free 16:9 X screenshot</div>
 </div>
@@ -231,6 +234,42 @@ const CARDS = [
       ["+9.85% / +4.47%", "OFFLINE W-ONLY BF12", "B300 cuBLAS · 8B E2E 5/5 · 0 edits", false],
     ],
     foot: "HGX B300 (1100 W) · RTX PRO 6000 (400 W) · 458,752/458,752 RNE exact · 17,374-tok eval · 2026-12-08"
+  },
+  {
+    credit: "note #013 · b300 tcgen05 port-b · bit-transition entropy · a-collector · 2 ms governor",
+    title: "B300 tcgen05 Port-B (+36%), A-Collector & 2 ms Governor",
+    sub: "M-stationary A vs streaming B · BF16 50%-zero exp-toggle law · Δt ≤ T_MMA drain · 50 ms B300 vs 1,168 MHz SM120 PID",
+    cols: [
+      ["+36.1%", "RAW tcgen05 PORT-B", "MXFP8 3.39→4.62 PF · BF16 +25.4%", true],
+      ["+16.4% / +9.5%", "ZERO-LOSS TRANSPOSE", "L70B NVFP4 ReLU² · BF16 dW_Down", false],
+      ["+7.66% / +56%", "A-COLLECTOR BYPASS", "Verified TMA BF16 · M128 LDS.128", false],
+      ["50 ms / 1168", "2 MS OSCILLOSCOPE", "B300 clamp vs SM120 −51% PID dip", false],
+    ],
+    foot: "HGX B300 (1100 W) · RTX PRO 6000 (400 W) · 0 bit diffs · 0 memcheck err · SwiGLU ~0% honest bound · 2026-12-08"
+  },
+  {
+    credit: "note #014 · gb202 vs gb300 l2 dcc · ts mode · ldl cliff · tma p2p allreduce",
+    title: "GB202 2.5× Compressed L2, TS Mode, 5.04× LDL & TMA P2P",
+    sub: "SM120 compresses L2 (2.04× dflash, ptxas LDG.E.EF fix) vs B300 8 GiB comptag · 2-CTA 2.13× LDS · 100.6 GB/s 1-thr Push",
+    cols: [
+      ["2.5× L2 / 2.04×", "GB202 COMPRESSED L2", "320M @ 8–10 TB/s · dflash 4.24 TB/s", true],
+      ["2.13× / +18.2%", "2-CTA CLIFF & TS MLP", "Both SMs LDS · −64 KB unlocks 2-stg", false],
+      ["5.04× / 122 cy", "LDL CLIFF & USETMAXREG", "≤56 regs @ 228K · disjoint CFG 0 spill", false],
+      ["100.6 GB/s", "1-THR TMA PUSH P2P", "+18–23% vs Pull · 6-way Ring −40%", false],
+    ],
+    foot: "HGX B300 sm_103a · 2× RTX PRO 6000 PCIe Gen5 NODE · 0 bit diffs · 0 memcheck err · 2026-12-08"
+  },
+  {
+    credit: "note #015 · b300 × sm120 determinism · utcomma k=96 trap · native zero-alu w4a8",
+    title: "Bit-Exact B300 == SM120 (K=96 Trap) & Zero-ALU HW W4A8",
+    sub: "0/7,936 adversarial MMA+SFU diffs · UTCOMMA K=96 diverges 19.9% · TMA 16U4 9.56/3.63 Te/s · clean 16k-tok Qwen3.5 Pareto",
+    cols: [
+      ["0 / 7,936", "B300 == SM120 DIFFS", "7,168 K=192 MMA + 768 SFU (0 ULP)", true],
+      ["204 / 1,024", "UTCOMMA K=96 TRAP", "19.9% MXFP4_VARY drift (ULP=16)", false],
+      ["9.56 / 3.63", "TE/S TMA 16U4 UNPACK", "1.43× B300 · 1.86× SM120 · 0 ALU", false],
+      ["KL 0.177", "W4A8-MSE (4.25 BPW)", "Clean 16k Wiki+C4+Code (<NVFP4)", false],
+    ],
+    foot: "HGX B300 sm_103a · RTX PRO 6000 sm_120a · 0 memcheck err · clean 16,352-tok 186L eval · 2026-12-08"
   }
 ];
 
