@@ -33,8 +33,8 @@
       <span>note #015 · b300 × sm120 determinism · utcomma k=96 trap · native w4a8 · tma 16u4</span>
       <span>hgx b300 sm_103a · rtx pro 6000 sm_120a · cuda 13.3 · clean 16,352-tok pareto</span>
     </div>
-    <h1 class="article-title">Bit-Exact <code>B300 × SM120</code> Determinism (<code>0/7,936</code> Adversarial Diffs &amp; the <code>UTCOMMA K=96</code> Trap) &amp; Native Zero-ALU Hardware <code>W4A8</code> (<code>TMA 16U4</code> + <code>E3M4</code>)</h1>
-    <p class="article-sub">B300 1-CTA SS == TS == 2-CTA == WS == A_COLLECTOR == SM120 · UTCOMMA k_size=1 (K=96) diverges 19.9% on varying scales · cuBLASLt Split-K audit (BF16 vs FP8/NVFP4) · TMA 16U4_ALIGN16B 9.56 / 3.63 Te/s + SM120 E2M3 decoder quirk · clean 16,352-token Wiki+C4+Code+Tech Qwen3.5 Pareto</p>
+    <h1 class="article-title">Bit-Exact <code>B300 × SM120</code> Determinism (<code>0/7,936</code> Adversarial Diffs, Real Qwen3-8B 64-Step Rollout &amp; <code>K=96</code> Trap) &amp; Native Zero-ALU Hardware <code>W4A8</code></h1>
+    <p class="article-sub">B300 1-CTA SS == TS == 2-CTA == WS == A_COLLECTOR == SM120 · UTCOMMA k_size=1 (K=96) diverges 19.9% · real pretrained 5L Qwen3-8B rollout (stock BF16 forks @ step 9, −10.60% GRPO Π r_t vs 0/2.1M DET diffs) · TMA 16U4 9.56 / 3.63 Te/s + clean 16,352-tok Pareto</p>
     <div class="telemetry-grid">
       <div><div class="t-val em">0 / 7,936</div><div class="t-lbl">B300 == SM120 BIT DIFFS</div><div class="t-sub">7,168 K=192 adv. MMA + 768 SFU · all tcgen05 modes 0 ULP</div></div>
       <div><div class="t-val">204 / 1,024</div><div class="t-lbl">UTCOMMA K=96 (k_size=1) TRAP</div><div class="t-sub">19.9% MXFP4_VARY drift (ULP=16) · pin k_size=0 for parity!</div></div>
@@ -52,8 +52,8 @@
   </p>
 
   <figure class="fig">
-    <img src="../assets/figs/fig_b300_sm120_determinism_k96.png" alt="Left: B300 vs SM120 cross-architecture bit-identity matrix showing 0/1024 diffs (0 ULP) across 7 numerical formats, all B300 tcgen05 modes (1-CTA SS/TS, 2-CTA, .WS, A_COLLECTOR), SM120 MMA, and 0/768 SFU ops, with the single red failure cell for B300 UTCOMMA K=96 (k_size=1) on MXFP4_VARY (204/1024 diffs, ULP=16). Right: Stock cuBLASLt Qwen3-8B BF16 Split-K sweep across M=1..2048 showing 100% mismatch for M<=512 snapping to 0.000000 KL (0 ULP) at M=2048.">
-    <figcaption><strong>Figure 1.</strong> (A) Complete <code>B300 × SM120</code> adversarial <code>K=192</code> equivalence matrix: every internal B300 delivery path (<code>1-CTA SS</code>, <code>TS</code>, <code>2-CTA</code>, <code>.WS</code>, <code>A_COLLECTOR</code>) is <code>100.000%</code> bit-identical to SM120 (<code>0 / 7,168</code> MMA + <code>0 / 768</code> SFU diffs) — <em>except</em> B300's exclusive <code>UTCOMMA K=96</code> (<code>k_size=1</code>) on varying-scale <code>MXFP4</code> (<code>204 / 1,024</code>, <code>19.9%</code>, <code>ULP=16</code>). (B) Stock <code>cuBLASLt 13.3</code> BF16 Split-K drift across <code>M = 1..512</code> vs exact <code>0</code>-ULP snap at <code>M = 2048</code> (while stock FP8 and NVFP4 already match <code>0 / 524,288</code> out of the box).</figcaption>
+    <img src="../assets/figs/fig_b300_sm120_determinism_k96.png" alt="Left: B300 vs SM120 cross-architecture bit-identity matrix showing 0/1024 diffs (0 ULP) across 7 numerical formats, all B300 tcgen05 modes, SM120 MMA, and 0/768 SFU ops, with the single red failure cell for B300 UTCOMMA K=96 on MXFP4_VARY (204/1024, ULP=16). Right: Real pretrained 5-layer Qwen3-8B 64-step autoregressive greedy rollout vs B300 M=2048 trainer showing stock BF16 forking at step 9 (52/64 tokens diverging) and accumulating -10.60% GRPO sequence IS bias (prod r_t = 0.8940) vs exact 1.000000 (0/2,097,152 diffs) for Fixed-K DET BF16, MXFP8, and NVFP4.">
+    <figcaption><strong>Figure 1.</strong> (A) Complete <code>B300 × SM120</code> adversarial <code>K=192</code> equivalence matrix: every internal B300 delivery path (<code>1-CTA SS</code>, <code>TS</code>, <code>2-CTA</code>, <code>.WS</code>, <code>A_COLLECTOR</code>) is <code>100.000%</code> bit-identical to SM120 (<code>0 / 7,168</code> MMA + <code>0 / 768</code> SFU diffs) — <em>except</em> B300's exclusive <code>UTCOMMA K=96</code> (<code>k_size=1</code>) on varying-scale <code>MXFP4</code> (<code>204 / 1,024</code>, <code>19.9%</code>, <code>ULP=16</code>). (B) Real pretrained 5-layer Qwen3-8B (<code>V=32,768</code>, real WikiText prompt) 64-step autoregressive rollout vs B300 <code>M=2048</code> trainer: stock <code>cuBLASLt</code> BF16 forks greedy decoding at <strong>Step 9 (52/64 tokens diverging!)</strong> and accumulates <strong><code>−10.60%</code> GRPO sequence IS bias (<code>Π r_t = 0.8940</code>)</strong>, while fixed-<code>K</code> deterministic <code>BF16</code>, <code>MXFP8</code>, and <code>NVFP4</code> hold exact <code>1.000000</code> (<code>0 / 2,097,152</code> bit diffs).</figcaption>
   </figure>
 
   <table>
@@ -126,16 +126,69 @@
     </tbody>
   </table>
 
-  <h2><span class="idx">02</span> The Two Cross-Arch Divergence Breakers: <code>UTCOMMA K=96</code> &amp; Stock <code>cuBLASLt</code> Split-K</h2>
+  <h2><span class="idx">02</span> The Two Cross-Arch Divergence Breakers: <code>UTCOMMA K=96</code> &amp; Real Pretrained Qwen3-8B Rollout Audit</h2>
   <ol>
     <li><strong>B300 <code>UTCOMMA K=96</code> (<code>idesc[31] = k_size = 1</code>) Breaks Parity by <code>19.9%</code>:</strong> Under uniform scales (<code>MXFP4_UNIF</code>), <code>K=96</code> matches <code>K=64</code> and SM120. Under realistic varying <code>UE8M0</code> block-32 scales (<code>MXFP4_VARY</code>), widening B300's atom from <code>K=64 → 96</code> fuses 3 blocks instead of 2 before FP32 <code>RTZ</code> rounding (rounding at <code>k = 96, 192</code> instead of <code>64, 128, 192</code>), diverging on <strong><code>204 / 1,024</code> vectors (<code>max_ulp = 16</code>, <code>max_abs = 4,096</code>)</strong> while <code>1-CTA K=96</code> and <code>2-CTA K=96</code> still agree <code>0 / 1,024</code> with each other. <strong>Rule:</strong> Pin <code>k_size = 0</code> (<code>K = 64</code>); you keep B300 <code>2-CTA</code>, <code>TS</code>, and <code>A_COLLECTOR</code> at zero bit drift.</li>
-    <li><strong>Stock <code>cuBLASLt 13.3</code> Split-K Audit (BF16 vs FP8/NVFP4):</strong> On a 6-layer Qwen3-8B geometry sweep (<code>D=4096, FFN=12288, V=4096</code>), SM120 (<code>188</code> SMs) selects <strong><code>8 / 8</code> distinct Split-K hashes</strong> across <code>M = 1, 8, 16, 32, 64, 128, 512, 2048</code>, producing <code>100.00%</code> BF16 logit bit-mismatch vs B300 at every decode batch <code>M ≤ 512</code> (<code>KL = 0.85–1.19 × 10⁻⁵</code>, <strong><code>med_ulp = 48k–58k</code></strong>, <code>max |ΔL| = 0.0271</code>; note that IEEE-754 zero-crossings between <code>+ε</code> and <code>−ε</code> span <code>~2×10⁹</code> representable floats through subnormals). The instant <code>M = 2048</code> turns off Split-K, both GPUs snap to <strong>exact <code>0 / 65,536</code> bit-identity (<code>0x8d7c2900b36b599c</code>)</strong>. Tellingly, on our 6-layer GQA+SwiGLU verification harness (43 GEMMs, <code>524,288</code> FP32 logits), stock <code>cuBLASLt</code> <strong>FP8 and NVFP4 (FP32 output) already produced <code>0 / 524,288</code> cross-arch bit diffs out of the box</strong> across <code>B = 1, 4, 16</code> because <code>cuBLASLt</code> did not engage Split-K — whereas replacing BF16/MXFP8/NVFP4 GEMMs with fixed-<code>K</code> batch-invariant kernels locks all three formats to <strong><code>0 / 524,288</code> diffs, <code>0</code> ULP, <code>KL = 0.000000</code></strong> across <code>B300 (B=16) ↔ SM120 (B=1)</code> (<code>0</code> memcheck errors).</li>
+    <li><strong>Real Pretrained 5-Layer Qwen3-8B Rollout &amp; GRPO IS-Ratio Proof:</strong> Loading five full pretrained Qwen3-8B Transformer layers (<code>dflash_qwen3_8b_block7</code>: <code>D=4096, KV=1024, FFN=12288, Hq=32, Hkv=8, V=32,768</code>, real <code>embed_tokens</code>, <code>lm_head</code>, <code>q_norm</code>/<code>k_norm</code>, RoPE <code>θ=10⁶</code>, identical MD5 checkpoint on both GPUs) on real WikiText prompts exposes real-world Split-K damage:
+      <ul>
+        <li><strong>Batch sweep (<code>M = 1..2048</code>):</strong> SM120 (<code>188</code> SMs) picks <strong><code>8 / 8</code> distinct Split-K hashes</strong> under stock <code>cuBLASLt 13.3</code> BF16, causing <code>100.00%</code> logit bit mismatch (<code>32,768 / 32,768</code>) for every decode batch <code>M ≤ 512</code> (<code>KL = 4.46–7.66 × 10⁻⁵</code>, <code>med_ulp = 46k–53k</code>, <code>max |ΔL| = 0.0557</code>) before snapping to exact <strong><code>0 / 32,768</code> (<code>0xb4ab8bed07dfc385</code>)</strong> at <code>M = 2048</code> when Split-K turns off.</li>
+        <li><strong>64-step autoregressive greedy rollout (<code>L_prompt=64 → 64 gen</code> at <code>M=1</code>) vs B300 <code>M=2048</code> trainer prefill:</strong> Stock <code>cuBLASLt</code> BF16 <code>M=1</code> Split-K <strong>forks greedy decoding at Step 9 (<code>52 / 64 = 81.3%</code> generated tokens diverge from canonical BF16!)</strong> and accumulates <strong><code>2,097,141 / 2,097,152</code> logit diffs, <code>mean KL = 1.08 × 10⁻⁴</code>, <code>max |r_t − 1| = 2.466%</code>, and <code>−10.60%</code> cumulative sequence GRPO IS bias (<code>Π r_t = 0.894016</code>)</strong> after just 5 layers and 64 tokens!</li>
+        <li><strong>Zero-KL Fixed-<code>K</code> Deterministic Rollouts:</strong> Across <code>BF16</code> (<code>0xc022feadc62b1209</code>), <code>MXFP8</code> (<code>0x8e018ee64c5a3822</code>), and <code>NVFP4</code> (<code>0xb2aa4bc6cf22efad</code>), our arbitrary-<code>M</code> batch-invariant fixed-<code>K</code> kernels match <strong><code>0 / 2,097,152</code> bit diffs, <code>0 / 64</code> token forks, <code>KL = 0.000000</code>, and <code>Π r_t = 1.000000</code></strong> simultaneously across <code>SM120 (M=1)</code>, <code>B300 (M=1)</code>, <code>SM120 (M=128)</code>, and <code>B300 (M=128)</code>. (On our companion 6-layer GQA suite, stock <code>cuBLASLt 13.3</code> FP8 and NVFP4 with FP32 output also matched <code>0 / 524,288</code> out of the box because Split-K was not triggered.)</li>
+      </ul>
+    </li>
   </ol>
 
+  <table>
+    <thead>
+      <tr>
+        <th>Real 5L Qwen3-8B 64-Step Rollout (<code>M=1</code>) vs B300 Trainer (<code>2,097,152</code> Logits)</th>
+        <th class="num">Bit Diffs</th>
+        <th class="num">Greedy Fork</th>
+        <th class="num">Mean KL</th>
+        <th class="num">Max <code>|r_t−1|</code></th>
+        <th class="num"><strong><code>Π r_t</code> (64 tok)</strong></th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Stock <code>cuBLASLt 13.3</code> BF16 (<code>M=1</code> vs <code>M=2048</code>)</td>
+        <td class="num"><code>2,097,141</code></td>
+        <td class="num"><strong>Step 9</strong> (<code>52/64</code>)</td>
+        <td class="num"><code>1.08 × 10⁻⁴</code></td>
+        <td class="num"><code>2.466%</code></td>
+        <td class="num"><strong><code>0.8940 (−10.6%)</code></strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong>DET Fixed-<code>K</code> <code>BF16</code></strong> (<code>SM120 M=1</code> ↔ <code>B300 M=128</code>)</td>
+        <td class="num"><strong><code>0</code></strong></td>
+        <td class="num"><strong><code>0 / 64</code></strong></td>
+        <td class="num"><strong><code>0.000000</code></strong></td>
+        <td class="num"><strong><code>0.000%</code></strong></td>
+        <td class="num"><strong><code>1.000000</code></strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong>DET Fixed-<code>K</code> <code>MXFP8</code></strong> (<code>SM120 M=1</code> ↔ <code>B300 M=128</code>)</td>
+        <td class="num"><strong><code>0</code></strong></td>
+        <td class="num"><strong><code>0 / 64</code></strong></td>
+        <td class="num"><strong><code>0.000000</code></strong></td>
+        <td class="num"><strong><code>0.000%</code></strong></td>
+        <td class="num"><strong><code>1.000000</code></strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong>DET Fixed-<code>K</code> <code>NVFP4</code></strong> (<code>SM120 M=1</code> ↔ <code>B300 M=128</code>)</td>
+        <td class="num"><strong><code>0</code></strong></td>
+        <td class="num"><strong><code>0 / 64</code></strong></td>
+        <td class="num"><strong><code>0.000000</code></strong></td>
+        <td class="num"><strong><code>0.000%</code></strong></td>
+        <td class="num"><strong><code>1.000000</code></strong></td>
+      </tr>
+    </tbody>
+  </table>
+
   <div class="callout amber">
-    <div class="callout-title">Honest Scope Note: Synthetic-Weight Verification vs Real Trained RLVR</div>
+    <div class="callout-title">Scope Boundary: Forward Policy Parity vs Backward Gradients</div>
     <p>
-      Our 6-layer GQA+SwiGLU testbed proves end-to-end operator-level cross-arch determinism (<code>0 / 524,288</code> diffs) across 43 GEMMs, RMSNorm, SwiGLU, and causal GQA, using deterministic PRNG-seeded Gaussian weights — it is <strong>not</strong> a full multi-thousand-step GRPO training run on a pretrained checkpoint. (On randomly initialized Gaussian weights, near-tied logits inflate Top-1 flip percentages for tiny <code>10⁻⁵</code> KL; real production RLVR still benefits from exact forward logprob matching, plus deterministic backward <code>dW</code> reductions without non-deterministic FP32 atomics.)
+      The real pretrained Qwen3-8B proof above closes the forward train–inference loop (<code>π_rollout ≡ π_θ_old</code>, eliminating GRPO importance-sampling bias and greedy trajectory forks). Bit-exact <em>backward</em> updates across heterogeneous training clusters additionally require deterministic fixed-order <code>dW</code> reductions without nondeterministic FP32 <code>atomicAdd</code>.
     </p>
   </div>
 

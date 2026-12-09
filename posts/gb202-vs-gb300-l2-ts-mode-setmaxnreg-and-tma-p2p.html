@@ -265,15 +265,67 @@
   </ul>
 
   <div class="callout amber">
-    <div class="callout-title">Honest Architectural Note: When Does <code>setmaxnreg</code> Actually Beat Static Allocation?</div>
+    <div class="callout-title">Fair Non-Strawman Proof: Concurrent Warp-Specialized Producer <code>||</code> Consumer <code>setmaxnreg</code></div>
     <p>
-      Dynamic <code>setmaxnreg</code> is only a genuine win when <strong>two or more warp groups with asymmetric register budgets execute concurrently</strong> (e.g., 1 low-reg TMA producer warpgroup at <code>40</code> regs overlapping 2 high-reg consumer warpgroups at <code>232</code> regs in FA3/FA4/CUTLASS) or when a persistent scheduler morphs roles mid-kernel without relaunching. By contrast, a purely <em>sequential</em> 2-phase ping-pong (where 256 threads compute Phase 1 while the other 256 sleep, then vice versa) can simply launch a <strong>256-thread CTA</strong> to get <code>255</code> static registers per thread with zero spills and zero <code>setmaxnreg</code>!
+      A purely <em>sequential</em> 2-phase ping-pong never needs <code>setmaxnreg</code> (launching 256 threads already gives <code>255</code> static regs/thread with zero spills). Dynamic <code>setmaxnreg</code> wins genuinely when <strong>asymmetric warp groups execute concurrently</strong>. We therefore built a fair 3-arm benchmark (<code>512 MiB</code> cold DRAM pool, <code>128 KB</code> tiles streamed over a non-blocking <code>mbarrier</code> ring, <code>0 / 1.54M</code> SM120 and <code>0 / 1.21M</code> B300 bit diffs, <code>0</code> memcheck errors) pitting <strong><code>WS-Morph 384</code></strong> (<code>WG0</code> 128-thr Producer @ <code>40</code> regs <code>||</code> <code>WG1+WG2</code> 256-thr 184-state Online-Softmax+V Consumers @ <code>232</code> regs, <code>0</code> spills) against <em>both</em> <strong><code>Static 384</code></strong> (<code>168</code> regs → spills <code>400–432 B</code> stack past the L1 cliff) and <strong><code>Static 256</code></strong> (<code>255</code> regs → <code>0</code> spills, no concurrent Producer WG):
     </p>
   </div>
 
   <figure class="fig">
+    <img src="../assets/figs/fig_concurrent_ws_setmaxnreg.png" alt="Left: Fair 3-arm concurrent Producer||Consumer setmaxnreg proof across SM120 and B300 at passes=3 showing WS-Morph 384 strictly beating both spilling Static 384 (1.90x B300, 2.76x SM120) and zero-spill Static 256 (1.10x B300, 1.26x SM120). Right: Honest DRAM-vs-compute crossover across passes=1..3 showing Static 256 wins at pure DRAM-bound passes=1 on B300 (0.83x) before WS-Morph 384 dominates once compute overlaps DRAM.">
+    <figcaption><strong>Figure 2.</strong> (A) Fair 3-arm concurrent warp-specialized <code>setmaxnreg</code> proof (<code>passes=3</code>, <code>0</code> bit diffs, <code>0</code> memcheck errors): <code>WS-Morph 384</code> strictly beats <em>both</em> spilling <code>Static 384</code> (<code>1.901×</code> B300 @ <code>224 KB</code>, <code>2.761×</code> SM120 @ <code>64 KB</code>) and zero-spill non-WS <code>Static 256</code> (<code>1.104×</code> B300, <code>1.208–1.262×</code> SM120). (B) Honest overlap crossover: when purely DRAM-bound on B300 (<code>passes=1</code>), 256 synchronous threads hold <code>2×</code> MLP over a 128-thread producer (<code>0.827×</code>); once compute overlaps DRAM, <code>WS-Morph 384</code> wins cleanly across both architectures.</figcaption>
+  </figure>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Concurrent Producer <code>||</code> Consumer (<code>passes=3</code>, <code>512 MiB</code> Cold DRAM)</th>
+        <th class="num"><code>Static 384</code> (168r, spills)</th>
+        <th class="num"><code>Static 256</code> (255r, no WS)</th>
+        <th class="num"><strong><code>WS-Morph 384</code> (40/232)</strong></th>
+        <th class="num">vs <code>Stat384</code></th>
+        <th class="num">vs <code>Stat256</code></th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>SM120 <code>24 KB</code> SMEM (<code>104 KB</code> L1)</td>
+        <td class="num"><code>0.795 ms</code></td>
+        <td class="num"><code>0.414 ms</code></td>
+        <td class="num"><strong><code>0.328 ms</code></strong></td>
+        <td class="num"><code>2.425×</code></td>
+        <td class="num"><strong><code>1.262×</code></strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong>SM120 <code>64 KB</code> / <code>96 KB</code> SMEM</strong></td>
+        <td class="num"><code>0.922 / 0.958 ms</code></td>
+        <td class="num"><code>0.420 / 0.428 ms</code></td>
+        <td class="num"><strong><code>0.334 / 0.354 ms</code></strong></td>
+        <td class="num"><strong><code>2.761× / 2.705×</code></strong></td>
+        <td class="num"><strong><code>1.258× / 1.208×</code></strong></td>
+      </tr>
+      <tr>
+        <td>B300 <code>24 KB</code> / <code>192 KB</code> SMEM</td>
+        <td class="num"><code>0.471 / 0.680 ms</code></td>
+        <td class="num"><code>0.436 / 0.436 ms</code></td>
+        <td class="num"><strong><code>0.395 / 0.397 ms</code></strong></td>
+        <td class="num"><code>1.192× / 1.711×</code></td>
+        <td class="num"><code>1.104× / 1.098×</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong>B300 <code>224 KB</code> SMEM (<code>32 KB</code> L1)</strong></td>
+        <td class="num"><code>0.752 ms</code></td>
+        <td class="num"><code>0.436 ms</code></td>
+        <td class="num"><strong><code>0.395 ms</code></strong></td>
+        <td class="num"><strong><code>1.901×</code></strong></td>
+        <td class="num"><strong><code>1.104×</code></strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <figure class="fig">
     <img src="../assets/figs/fig_b300_ts_ldl_and_tma_p2p.png" alt="Left: Exact LDL/STL local-memory spill cliff vs dynamic SMEM showing 5.04x jump on B300 (47.8 to 241.1 cy at 228 KB SMEM) and 3.25x on SM120 (58.2 to 189.3 cy at 64 KB SMEM). Right: Alias-free SM120 GDDR7 stride sweep (4 KB to 512 KB, 512 MiB unique cold-L2) proving 4-64 KB is flat at 1.88-1.92 TB/s while 512 KB camps -26.5% (cured +24.0% by +128 B pad), plus GPU 5<->6 PCIe Gen5 TMA Store Push AllReduce at 100.6 GB/s.">
-    <figcaption><strong>Figure 2.</strong> (A) Unified L1/SMEM spill cliff on B300 and SM120 (128 threads/SM): heavy SMEM shrinks residual L1 to <code>28–32 KB</code>, triggering a <code>5.04×</code> / <code>3.25×</code> jump into L2 past <code>~56</code> spilled regs/thread. (B) Alias-free SM120 GDDR7 stride camping audit (<code>512 MiB</code> unique lines, cold L2): <code>4–64 KB</code> is rock-flat (PagedAttention KV pages are safe), <code>512 KB</code> drops <code>−26.5%</code> (cured <code>+24.0%</code> via <code>+128 B</code> padding), and PCIe Gen5 <code>TMA Store</code> Push saturates <code>100.6 GB/s</code> full-duplex using 1 thread/CTA.</figcaption>
+    <figcaption><strong>Figure 3.</strong> (A) Unified L1/SMEM spill cliff on B300 and SM120 (128 threads/SM): heavy SMEM shrinks residual L1 to <code>28–32 KB</code>, triggering a <code>5.04×</code> / <code>3.25×</code> jump into L2 past <code>~56</code> spilled regs/thread. (B) Alias-free SM120 GDDR7 stride camping audit (<code>512 MiB</code> unique lines, cold L2): <code>4–64 KB</code> is rock-flat (PagedAttention KV pages are safe), <code>512 KB</code> drops <code>−26.5%</code> (cured <code>+24.0%</code> via <code>+128 B</code> padding), and PCIe Gen5 <code>TMA Store</code> Push saturates <code>100.6 GB/s</code> full-duplex using 1 thread/CTA.</figcaption>
   </figure>
 
   <h2><span class="idx">04</span> Zero-128B-RFO Sub-Sector Writes, Alias-Free Stride Camping &amp; <code>100.6 GB/s</code> <code>TMA</code> P2P AllReduce</h2>

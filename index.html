@@ -102,11 +102,11 @@
           </div>
           <span class="post-metric">0/7,936 Diffs · K=96 19.9% · 9.56 Te/s</span>
         </div>
-        <h2 class="post-title">Bit-Exact B300 × SM120 Determinism (0/7,936 Adversarial Diffs &amp; the UTCOMMA K=96 Trap) &amp; Native Zero-ALU Hardware W4A8 (TMA 16U4 + E3M4)</h2>
+        <h2 class="post-title">Bit-Exact B300 × SM120 Determinism (0/7,936 Diffs, Real Qwen3-8B Rollout &amp; K=96 Trap) &amp; Native Zero-ALU Hardware W4A8</h2>
         <p class="post-excerpt">
-          <code>B300 tcgen05</code> (<code>1-CTA SS == TS == 2-CTA == WS == A_COLLECTOR</code>) and <code>SM120 HMMA/QMMA/OMMA</code> match <strong><code>0/7,168</code> adversarial <code>K=192</code> MMA + <code>0/768</code> SFU probes</strong> — exposing the two real divergence breakers (<code>UTCOMMA K=96</code> <code>19.9%</code> drift on varying scales &amp; <code>cuBLASLt</code> BF16 Split-K); plus zero-ALU <code>TMA 16U4_ALIGN16B → UTCQMMA W4A8</code> (<code>9,560</code> / <code>3,632 Gelem/s</code>), SM120's shared <code>E2M3</code> decoder quirk, and a clean <code>16,352</code>-token <code>Wiki+C4+Code+Tech</code> <code>Qwen3.5-0.8B</code> Pareto.
+          <code>B300 tcgen05</code> (<code>1-CTA SS == TS == 2-CTA == WS == A_COLLECTOR</code>) and <code>SM120 HMMA/QMMA/OMMA</code> match <strong><code>0/7,168</code> adversarial <code>K=192</code> MMA + <code>0/768</code> SFU probes</strong>; on real pretrained 5-layer <code>Qwen3-8B</code> weights (<code>V=32,768</code>, WikiText), stock BF16 Split-K forks greedy rollout at <strong>Step 9 (52/64 tok)</strong> with <strong><code>−10.60%</code> GRPO IS bias (<code>Π r_t = 0.8940</code>)</strong> vs fixed-<code>K</code> <strong><code>0/2,097,152</code> diffs (<code>Π r_t = 1.000000</code>)</strong>; plus <code>UTCOMMA K=96</code> <code>19.9%</code> drift, zero-ALU <code>TMA 16U4 → W4A8</code>, and clean <code>16,352</code>-token Pareto.
         </p>
-        <pre class="ascii-strip"><span class="dm">B300 == SM120:</span> <span class="em">0/7,168 MMA + 0/768 SFU</span> (0 ULP) · <span class="rd">UTCOMMA K=96 204/1024</span> (ULP=16) · <span class="hi">FP8/NVFP4 cuBLASLt 0 diffs</span>
+        <pre class="ascii-strip"><span class="dm">Real Qwen3-8B:</span> <span class="em">0/2.1M DET diffs (Π r_t=1.000)</span> vs <span class="rd">Stock fork @ step 9 (−10.6% IS)</span> · <span class="rd">K=96 204/1024</span>
 <span class="dm">HW W4A8 &amp; 16k:</span> <span class="em">TMA 16U4 9.56 / 3.63 Te/s</span> (1.43×/1.86×) · <span class="em">W4A8-MSE KL 0.177</span> (&lt;NVFP4 0.218) · <span class="hi">W6A8 KL 0.013</span></pre>
       </a>
 
@@ -121,10 +121,10 @@
         </div>
         <h2 class="post-title">GB202 vs GB300 Hidden Cache &amp; Memory Physics: 2.5× Compressed L2 SRAM, 8 GiB Comptags, B300 TS Mode, 5.04× LDL Cliff &amp; 100.6 GB/s TMA P2P</h2>
         <p class="post-excerpt">
-          <code>GB202</code> physically stores compressed <code>2:1/4:1</code> lines in L2 SRAM (<code>256–320 MiB</code> @ <code>8–10 TB/s</code>; <code>2.04×</code> real <code>dflash</code> BF16 GEMV after fixing <code>ptxas 13.3</code>'s missing-<code>.ENL2</code> <code>LDG.E.EF</code> trap), while <code>GB300</code> decompresses L2 + exposes <code>4+ GiB</code> Comptag Cache (<code>15.35 TB/s</code>) with inverted <code>HtoD</code>/<code>UBLKRED</code> rules; plus B300 <code>TS</code> mode &amp; symmetric <code>2-CTA</code> <code>2.13×</code> <code>LDS.128</code> cliff, <code>5.04×</code> <code>LDL/STL</code> L1 cliff &amp; <code>setmaxnreg</code> CFG trap, alias-free <code>512 KB</code> stride cure (<code>+24%</code>), and 1-thread/CTA <code>100.6 GB/s</code> <code>TMA Store</code> Push AllReduce.
+          <code>GB202</code> physically stores compressed <code>2:1/4:1</code> lines in L2 SRAM (<code>256–320 MiB</code> @ <code>8–10 TB/s</code>; <code>2.04×</code> real <code>dflash</code> BF16 GEMV after fixing <code>ptxas 13.3</code>'s missing-<code>.ENL2</code> <code>LDG.E.EF</code> trap), while <code>GB300</code> decompresses L2 + exposes <code>4+ GiB</code> Comptag Cache (<code>15.35 TB/s</code>) with inverted <code>HtoD</code>/<code>UBLKRED</code> rules; plus B300 <code>TS</code> mode &amp; symmetric <code>2-CTA</code> <code>2.13×</code> <code>LDS.128</code> cliff, <code>5.04×</code> <code>LDL/STL</code> cliff &amp; fair concurrent <code>setmaxnreg</code> (beating <code>Static384</code> <code>1.90×/2.76×</code> &amp; <code>Static256</code> <code>1.10×/1.26×</code>), alias-free <code>512 KB</code> stride cure (<code>+24%</code>), and 1-thread/CTA <code>100.6 GB/s</code> <code>TMA Store</code> Push AllReduce.
         </p>
         <pre class="ascii-strip"><span class="dm">GB202 vs GB300:</span> <span class="em">256–320M L2 @ 8–10 TB/s</span> (2.04× dflash) · <span class="hi">4–8G Comptag 15.35 TB/s</span> · <span class="rd">HtoD / UBLKRED inverted</span>
-<span class="dm">TS, RF &amp; P2P:</span>   <span class="rd">2-CTA LDS 2.13×</span> (both SMs) · <span class="rd">LDL 5.04×</span> (&le;56 regs) · <span class="em">512K pad +24%</span> · <span class="em">TMA Push 100.6 GB/s</span></pre>
+<span class="dm">TS, RF &amp; P2P:</span>   <span class="rd">2-CTA LDS 2.13×</span> · <span class="em">WS setmaxnreg 1.90×/2.76×</span> (1.10–1.26× vs S256) · <span class="em">TMA Push 100.6 GB/s</span></pre>
       </a>
 
       <a class="post-item" href="posts/b300-tcgen05-port-b-acollector-and-governor.html">
@@ -138,10 +138,10 @@
         </div>
         <h2 class="post-title">Cracking B300's Asymmetric Power Wall: tcgen05 Port-B Switching (+36.1%), Bit-Transition Entropy, A-Collector State Machine &amp; 2 ms Governor Oscilloscope</h2>
         <p class="post-excerpt">
-          Zero-<code>cuBLAS</code> symmetric <code>M128×N128</code> <code>tcgen05</code> proves Port B dominates switching power (<code>+25.4%</code> BF16, <code>+36.1%</code> MXFP8 vs <code>+1.2–4.2%</code> Port A), exposing the BF16 <code>50%</code>-zero exponent-toggle anomaly, <code>cuBLASLt</code> NVFP4 shape polarity flip (<code>+9.9–16.4%</code> on <code>ReLU²</code>; honest <code>~0%</code> on <code>SwiGLU</code>) &amp; free <code>+9.45%</code> BF16 <code>dW_Down</code>; exact <code>.collector::a</code> drain law (<code>Δt ≤ T_MMA</code>, <code>+7.66%</code> BF16 / <code>+56%</code> <code>LDS.128</code>); and live <code>2 ms</code> governor traces (<code>50 ms</code> B300 vs <code>1,168 MHz</code> SM120 PID undershoot).
+          Zero-<code>cuBLAS</code> symmetric <code>M128×N128</code> <code>tcgen05</code> proves Port B dominates switching power (<code>+25.4%</code> BF16, <code>+36.1%</code> MXFP8 vs <code>+1.2–4.2%</code> Port A), exposing the BF16 <code>50%</code>-zero exponent-toggle anomaly, <code>cuBLASLt</code> NVFP4 shape polarity flip (<code>+9.9–16.4%</code> <code>ReLU²</code>; real Qwen3-8B weights <code>+3.33%</code>/<code>+9.54%</code> <code>BF12</code>, honest <code>~0%</code> <code>SwiGLU</code>) &amp; free <code>+9.45%</code> BF16 <code>dW_Down</code>; exact <code>.collector::a</code> drain law (<code>Δt ≤ T_MMA</code>, <code>+7.66%</code> BF16 / <code>80.1%</code> LT scaling); live <code>2 ms</code> governor traces + clean <code>6 s</code> steady-state energy &amp; <code>cuGreenCtxCreate</code> HBM3e starvation audit.
         </p>
-        <pre class="ascii-strip"><span class="dm">tcgen05 Port-B:</span> <span class="em">+36.1% MXFP8 / +25.4% BF16</span> · <span class="hi">50%Z exp-toggle → Port A +4.2%</span> · <span class="em">NVFP4 Swap +16.4% / dW +9.5%</span>
-<span class="dm">A-Coll &amp; Gov:</span>   <span class="em">Δt ≤ T_MMA · +7.66% BF16 / +56% LDS</span> · <span class="hi">50 ms B300 turbo</span> vs <span class="rd">SM120 1,168 MHz (−51% PID)</span></pre>
+        <pre class="ascii-strip"><span class="dm">tcgen05 Port-B:</span> <span class="em">+36.1% MXFP8 / +25.4% BF16</span> · <span class="hi">50%Z → Port A +4.2%</span> · <span class="em">Real Qwen3 BF12 +9.5% / dW +9.5%</span>
+<span class="dm">A-Coll &amp; 6s:</span>    <span class="em">Δt ≤ T_MMA · +7.66% BF16 / +56% LDS</span> · <span class="hi">27 ms iso-J (−4.6%)</span> · <span class="rd">GreenCtx 2.1–3.5× slower</span></pre>
       </a>
 
       <a class="post-item" href="posts/b300-1100w-power-wall-nvint4-and-bf13.html">

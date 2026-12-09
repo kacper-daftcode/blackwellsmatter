@@ -1960,38 +1960,41 @@ def fig26_b300_sm120_determinism_k96():
     for sp in ax1.spines.values(): sp.set_visible(False)
     ax1.tick_params(length=0)
 
-    # Panel B: Stock cuBLASLt Qwen3-8B Sweep (M=1..2048) + Fixed-K DET Zero
-    ms = ["1", "8", "16", "32", "64", "128", "512", "2048"]
-    x = np.arange(len(ms))
-    bf16_kl = [1.115e-5, 1.159e-5, 1.176e-5, 1.172e-5, 1.192e-5, 1.179e-5, 8.486e-6, 0.0]
-    bf16_med_ulp = [55.6, 56.2, 57.0, 56.6, 57.6, 57.3, 48.2, 0.0]  # thousands of ULPs
+    # Panel B: REAL Pretrained 5L Qwen3-8B 64-Step Autoregressive Rollout GRPO IS-Ratio Trajectory!
+    D_p1 = "/workspace/tmp/arxiv_2026_blackwell/paper1_determinism/logs"
+    V = 32768
+    def lsm(a):
+        m = a.max(axis=-1, keepdims=True)
+        e = np.exp(a - m)
+        return (a - m) - np.log(e.sum(axis=-1, keepdims=True))
+    m1_sm = np.fromfile(f"{D_p1}/rollout_sm120_stock_BF16_m1.bin", dtype=np.float32).reshape(64, V)
+    tr_b3 = np.fromfile(f"{D_p1}/rollout_sm120_stock_BF16_tr2048.bin", dtype=np.float32).reshape(64, V)
+    lp_r = lsm(m1_sm.astype(np.float64))
+    lp_t = lsm(tr_b3.astype(np.float64))
+    yt = m1_sm.argmax(axis=-1)
+    d_lp = np.array([lp_t[t, yt[t]] - lp_r[t, yt[t]] for t in range(64)])
+    r_step = np.exp(d_lp)
+    cum_r = np.exp(np.cumsum(d_lp))
+    steps = np.arange(1, 65)
 
-    b = ax2.bar(x, [v * 1e5 for v in bf16_kl], width=0.58,
-                color=[CORAL if v > 0 else EM_C for v in bf16_kl], edgecolor=BG, lw=0.8,
-                label="Stock cuBLASLt BF16: B300(2048) vs SM120(M)")
-    for xi, kl, ulp in zip(x, bf16_kl, bf16_med_ulp):
-        if kl > 0:
-            ax2.text(xi, kl * 1e5 + 0.04, f"{kl*1e5:.2f}e-5\n({ulp:.0f}k ULP)",
-                     ha="center", va="bottom", fontsize=5.9, color="#FCA5A5")
-        else:
-            ax2.text(xi, 0.06, "0.000000\n0 ULP\n(EXACT!)", ha="center", va="bottom",
-                     fontsize=6.3, fontweight="bold", color=EM_HI)
+    ax2.plot(steps, cum_r, color=CORAL, lw=2.0, label="Stock cuBLASLt BF16: Π r_t (→ 0.8940, −10.60%!)")
+    ax2.plot(steps, r_step, color=AMBER, lw=1.0, alpha=0.85, linestyle=":", label="Stock cuBLASLt BF16: per-token r_t (max ±2.47%)")
+    ax2.axhline(1.0, color=EM_C, lw=1.9, linestyle="--", label="Fixed-K DET (BF16/MXFP8/NVFP4): exact 1.000000")
+    ax2.axvline(10, color=S10_C, linestyle="-.", lw=1.1)
+    ax2.text(11.8, 1.015,
+             "Step 9: Greedy fork vs.\ncanonical BF16 (52/64 tok!)\n• M≤512 KL: 4.5–7.7e-5\n• M=2048: 0/32,768 exact!",
+             fontsize=6.0, fontweight="bold", color="#BAE6FD",
+             bbox=dict(boxstyle="round,pad=0.26", facecolor="#0B192C", edgecolor=S10_C, lw=0.85))
 
-    ax2.text(0.03, 0.96,
-             "• SM120 (188 SM) picks 8/8 distinct Split-K hashes across M=1..2048\n"
-             "• At M=2048 (Split-K off): B300 == SM120 snaps to 0/65,536 bit diffs!\n"
-             "• Stock cuBLASLt FP8 & NVFP4 (FP32 out): ALREADY 0/524,288 diffs!\n"
-             "• Fixed-K DET (BF16/MXFP8/NVFP4): 0/524,288 across B=1..16 (0 err)",
-             transform=ax2.transAxes, va="top", fontsize=6.1, color="#D4D4DC",
-             bbox=dict(boxstyle="round,pad=0.30", facecolor=PANEL, edgecolor=EDGE, lw=0.9))
-
-    ax2.set_xticks(x); ax2.set_xticklabels([f"M={m}" for m in ms], fontsize=7.2, fontweight="bold", color=INK)
-    ax2.set_ylim(0, 1.88)
-    ax2.set_xlabel("Decode / Prefill Batch Size M (6-Layer Qwen3-8B Geometry)")
-    ax2.set_ylabel("Cross-Arch Logit KL Divergence (× 10⁻⁵)")
-    ax2.set_title("B. Stock cuBLASLt Split-K Drift vs Fixed-K Identity", pad=16, fontsize=9.1)
-    ax2.grid(axis="y", linestyle="--", color=GRID); ax2.set_axisbelow(True)
+    ax2.set_xlim(1, 64)
+    ax2.set_ylim(0.875, 1.078)
+    ax2.set_xlabel("Autoregressive Step t (Real 5L Qwen3-8B, V=32,768, WikiText)")
+    ax2.set_ylabel("GRPO Importance-Sampling Ratio r_t & Π r_k")
+    ax2.set_title("B. Real Qwen3-8B 64-Step Rollout vs. B300 M=2048 Trainer", pad=16, fontsize=9.1)
+    ax2.grid(True, linestyle="--", color=GRID); ax2.set_axisbelow(True)
     ax2.spines["top"].set_visible(False); ax2.spines["right"].set_visible(False)
+    leg2 = ax2.legend(loc="lower left", fontsize=6.0)
+    for t in leg2.get_texts(): t.set_color("#D4D4DC")
 
     fig.tight_layout(w_pad=1.6)
     fig.savefig(f"{OUT}/fig_b300_sm120_determinism_k96.png", dpi=300, bbox_inches="tight", facecolor=BG)
@@ -2095,6 +2098,121 @@ def fig27_w4a8_tma16u4_and_clean_pareto():
     plt.close(fig)
 
 
+def fig28_b300_greenctx_and_ws_morph():
+    """Companion Figure for Notes #013 (6s Steady-State & GreenCtx) & #014 (Concurrent WS setmaxnreg)."""
+    # 1) Note #013 Figure 3: Clean 6-19s Steady-State Energy & cuGreenCtxCreate SM-Partitioned 2-Stream
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.6, 4.4), dpi=300)
+    fig.patch.set_facecolor(BG)
+
+    arms = ["Contig\n(218 ms)", "Interlv\n(27 ms)", "Interlv\n(4.5 ms)", "Unpart\n2-Strm", "GreenCtx\n112||36", "GreenCtx\n128||20"]
+    wall = [573.23, 546.87, 535.91, 715.47, 1118.71, 1892.26]
+    mj   = [127.94, 128.07, 135.26, 150.01, 174.61, 225.26]
+    cols = [RC_C, EM_C, S10_C, AMBER, CORAL, "#991B1B"]
+    x = np.arange(len(arms))
+    bars = ax1.bar(x, wall, width=0.58, color=cols, edgecolor=BG, lw=0.8)
+    for b, wv, e in zip(bars, wall, mj):
+        ax1.text(b.get_x() + b.get_width()/2, wv + 30, f"{wv:.0f} ms\n({e:.1f} mJ)",
+                 ha="center", va="bottom", fontsize=6.4, fontweight="bold",
+                 color=EM_HI if wv < 550 else ("#FCA5A5" if wv > 900 else "#E2E8F0"))
+
+    ax1.text(0.03, 0.96,
+             "Clean 10-round steady-state (5.4–18.9 s, ≥54 NVML ticks):\n"
+             "• PollW ≈ EngW within ±1.5% (eliminates 500 ms aliasing!)\n"
+             "• 27 ms burst: −4.6% wall at EXACT ISO-ENERGY (128.1 mJ/tok)\n"
+             "• 4.5 ms burst: −6.5% wall (+5.7% J, convex V²f curve)\n"
+             "• GreenCtx starves 7.3 TB/s HBM3e (>100 SMs needed) → 2.1–3.5× slower!",
+             transform=ax1.transAxes, va="top", fontsize=6.0, color="#D4D4DC",
+             bbox=dict(boxstyle="round,pad=0.28", facecolor=PANEL, edgecolor=EDGE, lw=0.9))
+
+    ax1.set_xticks(x); ax1.set_xticklabels(arms, fontsize=7.0, fontweight="bold", color=INK)
+    ax1.set_ylim(0, 2280)
+    ax1.set_ylabel("Wall Time per Round (ms, 384 GEMMs + 2.3 TB HBM)")
+    ax1.set_title("A. B300 6 s Steady-State Energy & cuGreenCtxCreate Audit", pad=16, fontsize=9.1)
+    ax1.grid(axis="y", linestyle="--", color=GRID); ax1.set_axisbelow(True)
+    ax1.spines["top"].set_visible(False); ax1.spines["right"].set_visible(False)
+
+    # Panel B: Real Pretrained Qwen3-8B layers.0..3 Port-B Orientation (BF16 Full / SwiGLU / RealW BF12 / ReLU^2)
+    cats = ["Up: Dense\nRealW BF16", "Up: SwiGLU\nRealW BF16", "Up: Dense\nRealW BF12", "Up: ReLU²\n90%Z", "Dn: Dense\nRealW BF12", "Dn: ReLU²\n90%Z"]
+    flin = [1390.4, 1375.8, 1474.1, 1748.3, 1433.0, 1727.2]
+    swap = [1403.8, 1392.8, 1523.1, 1585.4, 1464.4, 1543.3]
+    x2 = np.arange(len(cats)); w2 = 0.34
+    ax2.bar(x2 - w2/2, flin, w2, color=S9_C, edgecolor=BG, lw=0.7, label="F.linear(W, X) — X on Port B")
+    ax2.bar(x2 + w2/2, swap, w2, color=EM_C, edgecolor=BG, lw=0.7, label="Swap(X, W) — W on Port B (0 diffs)")
+    for i, (f, s) in enumerate(zip(flin, swap)):
+        d = (s / f - 1.0) * 100.0
+        top = max(f, s)
+        col = EM_HI if d > 1.8 else ("#93C5FD" if d < -5 else MUTED)
+        ax2.text(x2[i], top + 28, f"{d:+.1f}%", ha="center", va="bottom", fontsize=6.6, fontweight="bold", color=col)
+
+    ax2.set_xticks(x2); ax2.set_xticklabels(cats, fontsize=6.6, fontweight="bold", color=INK)
+    ax2.set_ylim(1000, 1960)
+    ax2.set_ylabel("B300 1100 W Median Throughput (TFLOPS, 3-rd ABBA)")
+    ax2.set_title("B. Real Pretrained Qwen3-8B Checkpoint Weights (layers.0..3)", pad=28, fontsize=9.1)
+    ax2.grid(axis="y", linestyle="--", color=GRID); ax2.set_axisbelow(True)
+    ax2.spines["top"].set_visible(False); ax2.spines["right"].set_visible(False)
+    leg2 = ax2.legend(loc="upper center", bbox_to_anchor=(0.5, 1.12), ncol=2, fontsize=6.0)
+    for t in leg2.get_texts(): t.set_color("#D4D4DC")
+
+    fig.tight_layout(w_pad=1.6)
+    fig.savefig(f"{OUT}/fig_b300_greenctx_6s_and_qwen3w.png", dpi=300, bbox_inches="tight", facecolor=BG)
+    plt.close(fig)
+
+    # 2) Note #014 Figure 3: Non-Strawman 3-Arm Concurrent Warp-Specialized setmaxnreg (B300 & SM120!)
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.6, 4.3), dpi=300)
+    fig.patch.set_facecolor(BG)
+
+    cats = ["SM120\n24 KB", "SM120\n64 KB", "SM120\n96 KB", "B300\n24 KB", "B300\n192 KB", "B300\n224 KB"]
+    s384 = [0.795, 0.922, 0.958, 0.471, 0.680, 0.752]
+    s256 = [0.414, 0.420, 0.428, 0.436, 0.436, 0.436]
+    ws384 = [0.328, 0.334, 0.354, 0.395, 0.397, 0.395]
+    x = np.arange(len(cats)); w = 0.26
+    ax1.bar(x - w, s384,  w, color=CORAL, edgecolor=BG, lw=0.7, label="Static 384 (168r, spills 400–432B stack!)")
+    ax1.bar(x,     s256,  w, color=AMBER, edgecolor=BG, lw=0.7, label="Static 256 (255r, 0 spills, NO Producer WG)")
+    ax1.bar(x + w, ws384, w, color=EM_C,  edgecolor=BG, lw=0.7, label="WS-Morph 384 (WG0=40, WG1..2=232, 0 spills)")
+    for i in [1, 2, 4, 5]:
+        ax1.text(x[i] + w + 0.03, max(ws384[i], s256[i]) + 0.025,
+                 f"{s384[i]/ws384[i]:.2f}×\n({s256[i]/ws384[i]:.2f}×)",
+                 ha="center", va="bottom", fontsize=6.1, fontweight="bold", color=EM_HI)
+    ax1.set_xticks(x); ax1.set_xticklabels(cats, fontsize=7.0, fontweight="bold", color=INK)
+    ax1.set_ylim(0, 1.18)
+    ax1.set_ylabel("Wall Time (ms, passes=3, 512 MiB Cold DRAM)")
+    ax1.set_title("A. Concurrent Producer||Consumer setmaxnreg (Beats Both!)", pad=38, fontsize=9.1)
+    ax1.grid(axis="y", linestyle="--", color=GRID); ax1.set_axisbelow(True)
+    ax1.spines["top"].set_visible(False); ax1.spines["right"].set_visible(False)
+    leg1 = ax1.legend(loc="upper center", bbox_to_anchor=(0.5, 1.16), ncol=1, fontsize=5.9)
+    for t in leg1.get_texts(): t.set_color("#D4D4DC")
+
+    # Panel B: Honest Roofline Crossover Across passes = {1, 2, 3} (B300 224KB & SM120 96KB)
+    ps = ["passes=1\n(DRAM-bound)", "passes=2\n(Transition)", "passes=3\n(Balanced WS)"]
+    b3_vs256 = [0.827, 0.978, 1.104]
+    b3_vs384 = [1.161, 1.528, 1.901]
+    sm_vs256 = [1.020, 1.126, 1.208]
+    sm_vs384 = [1.349, 2.106, 2.705]
+    xp = np.arange(len(ps)); wp = 0.20
+    ax2.bar(xp - 1.5*wp, b3_vs384, wp, color=S10_C, edgecolor=BG, lw=0.7, label="B300 (224K) vs Static384")
+    ax2.bar(xp - 0.5*wp, b3_vs256, wp, color=S9_C,  edgecolor=BG, lw=0.7, label="B300 (224K) vs Static256")
+    ax2.bar(xp + 0.5*wp, sm_vs384, wp, color=EM_C,  edgecolor=BG, lw=0.7, label="SM120 (96K) vs Static384")
+    ax2.bar(xp + 1.5*wp, sm_vs256, wp, color=EM_HI, edgecolor=BG, lw=0.7, label="SM120 (96K) vs Static256")
+    ax2.axhline(1.0, color=INK, linestyle="--", lw=0.9)
+    for xi, (v1, v2, v3, v4) in enumerate(zip(b3_vs384, b3_vs256, sm_vs384, sm_vs256)):
+        ax2.text(xi - 1.5*wp, v1 + 0.05, f"{v1:.2f}×", ha="center", va="bottom", fontsize=5.8, color="#BAE6FD")
+        ax2.text(xi - 0.5*wp, v2 + 0.05, f"{v2:.2f}×", ha="center", va="bottom", fontsize=5.8, fontweight="bold", color=CORAL if v2 < 1 else "#93C5FD")
+        ax2.text(xi + 0.5*wp, v3 + 0.05, f"{v3:.2f}×", ha="center", va="bottom", fontsize=5.8, fontweight="bold", color=EM_HI)
+        ax2.text(xi + 1.5*wp, v4 + 0.05, f"{v4:.2f}×", ha="center", va="bottom", fontsize=5.8, color=EM_HI)
+    ax2.set_xticks(xp); ax2.set_xticklabels(ps, fontsize=7.0, fontweight="bold", color=INK)
+    ax2.set_ylim(0, 3.15)
+    ax2.set_ylabel("Speedup of WS-Morph 384 (×, 0 Bit Diffs, 0 Memcheck Err)")
+    ax2.set_title("B. Honest DRAM-vs-Compute Overlap Crossover", pad=38, fontsize=9.1)
+    ax2.grid(axis="y", linestyle="--", color=GRID); ax2.set_axisbelow(True)
+    ax2.spines["top"].set_visible(False); ax2.spines["right"].set_visible(False)
+    leg2 = ax2.legend(loc="upper center", bbox_to_anchor=(0.5, 1.15), ncol=2, fontsize=5.9)
+    for t in leg2.get_texts(): t.set_color("#D4D4DC")
+
+    fig.tight_layout(w_pad=1.6)
+    fig.savefig(f"{OUT}/fig_concurrent_ws_setmaxnreg.png", dpi=300, bbox_inches="tight", facecolor=BG)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     art = make_dot_matrix_art()
     print("=== HERO DOT-MATRIX ART PREVIEW ===")
@@ -2111,4 +2229,5 @@ if __name__ == "__main__":
     fig22_b300_port_b_and_entropy(); fig23_b300_acollector_and_governor()
     fig24_gb202_vs_gb300_l2_and_zp(); fig25_b300_ts_ldl_and_tma_p2p()
     fig26_b300_sm120_determinism_k96(); fig27_w4a8_tma16u4_and_clean_pareto()
-    print("Generated all 27 dark-mode obsidian figures in", OUT)
+    fig28_b300_greenctx_and_ws_morph()
+    print("Generated all 29 dark-mode obsidian figures in", OUT)

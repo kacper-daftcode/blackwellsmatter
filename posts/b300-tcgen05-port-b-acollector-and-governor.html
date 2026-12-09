@@ -351,7 +351,7 @@
   </table>
 
   <p>
-    <strong>Honest baseline context:</strong> Our custom 1-CTA TMA <code>tcgen05</code> GEMM (<code>990–1,066 TF</code> BF16, <code>1,848–1,875 TF</code> MXFP8) runs at <code>~72%</code> of stock 2-CTA <code>cuBLASLt</code>, and on dense MXFP8 without heavy SMEM epilogue pressure the A-Collector gain is modest (<code>+1.48%</code>; <code>+1.20–2.04%</code> on shallow <code>K=4096</code>). Where it shines is deep-<code>K</code> power-bound BF16 (<code>+7.66%</code>), SMEM-read-contended kernels (<code>+5.62%</code> MXFP8+LDS, <code>+56.0%</code> <code>M128×N128</code> <code>LDS.128</code>), and peak-density <code>tcgen05</code> pipelines (<code>+8.29%</code> raw MXFP8, stacking cleanly with Port-B sparsity because Operand-A SMEM power and Operand-B broadcast power are physically independent).
+    <strong>Honest baseline &amp; high-utilization scaling:</strong> Our <code>NT=3</code> 1-CTA TMA <code>tcgen05</code> GEMM (<code>990–1,066 TF</code> BF16, <code>1,848–1,875 TF</code> MXFP8) runs at <code>~72%</code> of stock 2-CTA <code>cuBLASLt</code>, and on dense MXFP8 without heavy SMEM epilogue pressure the A-Collector gain is modest (<code>+1.48%</code>; <code>+1.20–2.04%</code> on shallow <code>K=4096</code>). Upgrading to a SOTA-range <code>NT=2, N=256</code> BF16-output tile (<code>0 / 100.7M</code> bit diffs vs <code>cuBLASLt</code>) reaches <strong><code>80.1%</code> of <code>cuBLASLt</code> in BF16 (<code>1,096.5</code> vs <code>1,369.6 TF</code>, <code>+0.25%</code> A-Collector)</strong> and <strong><code>79.5%</code> in MXFP8 (<code>2,032.1</code> vs <code>2,556.6 TF</code>, <code>+1.00%</code>)</strong> — directly confirming the A-to-B SMEM-read ratio math (Operand A is only <code>20%</code> of SMEM reads at <code>N=256</code> vs <code>25–50%</code> at <code>N=128</code>). A-Collector's largest real-kernel wins occur when <code>NT ≥ 3</code> (<code>+7.66%</code> deep-<code>K</code> BF16), when concurrent SMEM epilogues contend for read ports (<code>+5.62%</code> MXFP8+LDS, <code>+56.0%</code> <code>M128×N128</code> <code>LDS.128</code>), or at peak <code>tcgen05</code> density (<code>+8.29%</code> raw MXFP8, stacking cleanly with Port-B sparsity).
   </p>
 
   <h2><span class="idx">05</span> Sub-Millisecond Power-Governor Oscilloscope (<code>50 ms</code> B300 vs <code>1,168 MHz</code> SM120) &amp; Honest Scheduling Caveats</h2>
@@ -366,14 +366,82 @@
   </ul>
 
   <div class="callout red">
-    <div class="callout-title">Honest Audit &amp; Traps We Cut: Scheduling Strawmen &amp; NVML Energy Aliasing</div>
+    <div class="callout-title">Clean 6-Second Steady-State Energy, <code>cuGreenCtxCreate</code> Starvation &amp; Real Pretrained Qwen3-8B Audit</div>
     <p>
-      When evaluating power-governor pacing on real workloads, three subtle measurement traps are easy to misread as breakthroughs:<br>
-      <strong>1. Natural LLM inference already lives inside the <code>&lt;50 ms</code> turbo window:</strong> On B300, chopping a synthetic <code>218 ms</code> contiguous block of 384 Llama-70B GEMMs into <code>1–5 ms</code> bursts interleaved with HBM3e scans saves <code>−5.8%–−6.5%</code> wall time (<code>−11.0%</code> on <code>240× 8192³</code> + <code>8 GiB</code> HBM3e), and avoiding SM120's <code>60 ms</code> PID undershoot speeds up pure GEMM bursts by <code>+25.3%</code> (<code>340.5 → 426.8 TF</code>). However, a real Transformer already executes layer-by-layer (<code>~1–4 ms</code> GEMMs naturally separated by Attention/RMSNorm/AllReduce) — so pacing mainly helps offline batched GEMM queues or microbatch pipelines that otherwise hold Tensor Cores pinned for <code>&gt;50 ms</code>.<br>
-      <strong>2. Naive 2-stream overlap regressions on B300 are NOT purely power-cap driven:</strong> Dumping a full-chip 148-SM <code>cuBLASLt</code> stream concurrently onto a full-chip 592-CTA <code>1 GiB</code> HBM3e scan regressed B300 by <code>+23.9%</code> (<code>708.9 ms</code> vs <code>572.2 ms</code>) — yet average power dropped to only <strong><code>948.7 W</code> at <code>1,834 MHz</code></strong> (60 W <em>below</em> the sequential burst!), showing that <strong>unpartitioned L2/SM/HBM contention</strong> dominated the slowdown rather than the <code>1100 W</code> cap. Tellingly, on SM120 the exact same 2-stream test was <strong><code>−5.4%</code> (zero-idle) to <code>−31.9%</code> (with AllReduce) faster</strong> than both contiguous and interleaved schedules. Fair overlap comparisons require SM partitioning (<code>cuGreenCtxCreate</code>).<br>
-      <strong>3. Short-window NVML energy counters alias wildly:</strong> Reading <code>nvmlDeviceGetTotalEnergyConsumption()</code> across <code>~500 ms</code> windows exhibits <code>±45–70 J</code> (<code>±10–13%</code>) stepped zig-zag noise from NVML's <code>~50–100 ms</code> internal accumulation ticks — making any apparent single-point "energy sweet spot" on sub-second runs an instrumentation artifact unless averaged over <code>≥5–10 s</code> steady-state runs.
+      To eliminate sub-second NVML tick-aliasing noise (<code>±45–70 J</code> on <code>~500 ms</code> windows) and test fair SM-partitioned concurrency, we ran <strong>10 full rounds (5.36–18.92 s steady state, ≥54 NVML ticks, <code>PollW ≈ EngW</code> within <code>±1.5%</code>)</strong> of 384 Llama-70B BF16 GEMMs + 2,304 GiB <code>.cs</code> HBM3e scans on B300, alongside real pretrained <strong><code>dflash_qwen3_8b_block7</code> (<code>layers.0..3</code>)</strong> checkpoint weights:
     </p>
   </div>
+
+  <figure class="fig">
+    <img src="../assets/figs/fig_b300_greenctx_6s_and_qwen3w.png" alt="Left: Clean 6-19s steady-state B300 energy and cuGreenCtxCreate comparison showing 27 ms interleaving (-4.6% wall at exact iso-energy 128.1 vs 127.9 mJ/tok), 4.5 ms (-6.5% wall at +5.7% J), unpartitioned 2-stream (+24.8% at 859 W), and GreenCtx 112||36 SM (1,119 ms, 2.09x slower) / 128||20 SM (1,892 ms, 3.53x slower). Right: Real pretrained Qwen3-8B checkpoint weights (layers.0..3) confirming +3.33% Swap (+9.54% total) for RealW_BF12 and ~0% for SwiGLU.">
+    <figcaption><strong>Figure 3.</strong> (A) Clean 6–19 s steady-state B300 schedule &amp; energy audit (<code>PollW ≈ EngW ±1.5%</code>): <code>27 ms</code> interleaving trims wall time <code>−4.60%</code> at <strong>exact iso-energy</strong> (<code>128.07</code> vs <code>127.94 mJ/tok</code> — refuting illusory 500 ms NVML energy dips), <code>4.5 ms</code> reaches <code>−6.51%</code> wall at <code>+5.7%</code> energy (<code>V²f</code> convexity), while both unpartitioned 2-stream (<code>+24.8%</code> at <code>859 W</code>) and <code>cuGreenCtxCreate</code> SM partitioning (<code>2.09×–3.53×</code> slower by starving B300's <code>7.3 TB/s</code> HBM3e) lose decisively. (B) Real pretrained Qwen3-8B <code>layers.0..3</code> checkpoint weights (<code>0</code> bit diffs): <code>Dense × RealW_BF12</code> gains <code>+3.33%</code> from <code>Swap</code> (<code>+9.54%</code> total, <code>1,523.1 TF</code>) on Up and <code>+2.19%</code> (<code>+3.05%</code> net, <code>+7.15%</code> total) on Down, while unpruned <code>SwiGLU</code> stays near <code>0%</code>.</figcaption>
+  </figure>
+
+  <table>
+    <thead>
+      <tr>
+        <th>B300 <code>1100 W</code> Clean 10-Round Steady-State Audit (<code>5.4–18.9 s</code>, <code>≥54</code> NVML Ticks)</th>
+        <th class="num">ms / rnd</th>
+        <th class="num">SM MHz</th>
+        <th class="num">Poll W</th>
+        <th class="num">Eng W</th>
+        <th class="num">mJ / tok</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>0. Contiguous</code> (<code>burst=384</code>, <code>218 ms</code> GEMM)</td>
+        <td class="num"><code>573.23 ms</code></td>
+        <td class="num"><code>1,738</code></td>
+        <td class="num"><code>930.5 W</code></td>
+        <td class="num"><code>914.2 W</code></td>
+        <td class="num"><code>127.94</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>1. Interleaved</code> (<code>burst=48</code>, <code>27 ms</code> — exact iso-energy!)</strong></td>
+        <td class="num"><strong><code>546.87 ms (−4.6%)</code></strong></td>
+        <td class="num"><code>1,720</code></td>
+        <td class="num"><code>958.0 W</code></td>
+        <td class="num"><code>959.2 W</code></td>
+        <td class="num"><strong><code>128.07 (+0.1%)</code></strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>2. Interleaved</code> (<code>burst=8</code>, <code>4.5 ms</code> — min wall, convex <code>V²f</code>)</strong></td>
+        <td class="num"><strong><code>535.91 ms (−6.5%)</code></strong></td>
+        <td class="num"><strong><code>1,978</code></strong></td>
+        <td class="num"><code>1,019.1 W</code></td>
+        <td class="num"><code>1,033.8 W</code></td>
+        <td class="num"><code>135.26 (+5.7%)</code></td>
+      </tr>
+      <tr>
+        <td><code>3. Unpartitioned 2-Stream</code> (<code>148 || 148</code>, <code>.cs</code> HBM)</td>
+        <td class="num"><code>715.47 ms (+24.8%)</code></td>
+        <td class="num"><code>1,830</code></td>
+        <td class="num"><code>882.1 W</code></td>
+        <td class="num"><code>858.8 W</code></td>
+        <td class="num"><code>150.01</code></td>
+      </tr>
+      <tr>
+        <td><code>4. cuGreenCtxCreate 2-Stream</code> (<code>112 || 36 SM</code> — HBM starved!)</td>
+        <td class="num"><code>1,118.71 ms (2.09×)</code></td>
+        <td class="num"><code>1,848</code></td>
+        <td class="num"><code>661.7 W</code></td>
+        <td class="num"><code>639.3 W</code></td>
+        <td class="num"><code>174.61</code></td>
+      </tr>
+      <tr>
+        <td><code>5. cuGreenCtxCreate 2-Stream</code> (<code>128 || 20 SM</code> — HBM starved!)</td>
+        <td class="num"><code>1,892.26 ms (3.53×)</code></td>
+        <td class="num"><code>1,930</code></td>
+        <td class="num"><code>506.4 W</code></td>
+        <td class="num"><code>487.6 W</code></td>
+        <td class="num"><code>225.26</code></td>
+      </tr>
+    </tbody>
+  </table>
+  <p>
+    <strong>Why every concurrent schedule loses on B300 (while winning on SM120):</strong> Saturating B300's <code>7.3 TB/s</code> HBM3e requires <code>&gt;100</code> SMs of memory-level parallelism, so static SM partitioning via <code>cuGreenCtxCreate</code> starves the memory stream (20–36 SMs pull only <code>1.2–2.1 TB/s</code>), while unpartitioned 2-stream suffers SM/L2/HBM contention at <code>859 W</code>. (On <code>400 W</code> SM120, unpartitioned 2-stream actually ran <code>−5.4%</code> to <code>−31.9%</code> faster.) And remember: natural layer-by-layer LLM inference already executes <code>~1–4 ms</code> GEMM bursts separated by Attention/RMSNorm, so <code>&lt;50 ms</code> pacing mainly helps offline batched GEMM queues that would otherwise hold Tensor Cores pinned continuously.
+  </p>
 
   <div class="post-nav">
     <a href="gb202-vs-gb300-l2-ts-mode-setmaxnreg-and-tma-p2p.html">← #014 gb202 vs gb300 l2, ts mode &amp; setmaxnreg</a>
