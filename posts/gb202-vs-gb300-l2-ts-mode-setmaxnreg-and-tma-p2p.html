@@ -192,6 +192,13 @@
     <li><strong>Auxiliary TMEM Engines:</strong> <code>tcgen05.shift.down</code> (<code>UTCSHIFT.DOWN</code>) costs <strong><code>46.08 cy/op</code></strong>; <code>tcgen05.cp.128x256b</code> (<code>4 KB</code>) costs <strong><code>64.37 cy/op</code></strong> (<code>63.6 B/cy/SM</code>); and hardware sub-byte SMEM→TMEM unpack <code>UTCCP.b8x16.b4x16_p64</code> / <code>.b6x16_p32</code> runs in <strong><code>51.50 cy</code> (<code>39.8 B_out/cy</code>)</strong> / <strong><code>46.00 cy</code> (<code>44.5 B_out/cy</code>)</strong>.</li>
   </ol>
 
+  <div class="callout amber">
+    <div class="callout-title">Errata (2026-12-12 · See <a href="b300-ozaki-fp64-collapse-stripped-engines-and-mufu.html">Note #018</a>): True <code>UTCSHIFT.DOWN</code> Throughput Is <code>12.05 cy/op</code> (<code>3.71×</code> Faster)</div>
+    <p>
+      The <code>46.08 cy/op</code> figure originally reported above for <code>tcgen05.shift.down</code> (<code>UTCSHIFT.DOWN</code>) was inflated by <code>ptxas</code>'s 6-instruction <code>PLOP3/ELECT/BRA.U.ANY</code> peel loop emitted around <code>if (tid == 0)</code>. Issuing cleanly via <code>elect.sync</code> runs <code>UTCSHIFT.DOWN</code> at <strong><code>12.05 cyc/op</code> (<code>340 B/cyc/SM</code> = <code>102 TB/s</code>)</strong>, with a separate <strong><code>~31 cyc</code> <code>MMA↔SHIFT</code> mode-switch bubble</strong> amortized to <code>+16.0 cyc/shift</code> under <code>8×8</code> batching.
+    </p>
+  </div>
+
   <table>
     <thead>
       <tr>

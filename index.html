@@ -34,10 +34,10 @@
     </div>
     <!-- "Latest" and "Notes" are refreshed from the list below by assets/site.js -->
     <dl class="tb-meta">
-      <div><dt>Latest</dt><dd><a data-latest href="posts/b300-sm120-bit-exact-determinism-and-native-w4a8.html">#015 · 2026-12-08</a></dd></div>
+      <div><dt>Latest</dt><dd><a data-latest href="posts/blackwell-tmu-half-bus-tcgen05-overlap-and-rt-cores.html">#019 · 2026-12-12</a></dd></div>
       <div><dt>Silicon</dt><dd>GB202 · GB100 · B300</dd></div>
       <div><dt>Encoding</dt><dd>128-bit SASS · 0 OPEX</dd></div>
-      <div><dt>Notes</dt><dd data-count>15 published</dd></div>
+      <div><dt>Notes</dt><dd data-count>19 published</dd></div>
       <div><dt>Status</dt><dd class="live"><span class="dot-live"></span>MEASURED</dd></div>
     </dl>
   </section>
@@ -88,10 +88,78 @@
   <section id="posts">
     <div class="sec-label">
       <span>field notes</span>
-      <span>15 published · newest first</span>
+      <span>19 published · newest first</span>
     </div>
 
     <div class="post-list">
+
+      <a class="post-item" href="posts/blackwell-tmu-half-bus-tcgen05-overlap-and-rt-cores.html">
+        <div class="post-meta">
+          <div class="post-meta-left">
+            <span class="post-num">#019</span>
+            <span>2026-12-12</span>
+            <span class="post-topic">gb202 vs gb300 · tmu · tcgen05 || tex · mufu.tanh · sm120 rt cores</span>
+          </div>
+          <span class="post-metric">0.50× TMU · η 1.9998→1.629 · 399 W RT</span>
+        </div>
+        <h2 class="post-title">Blackwell's Half-Bus Datacenter TMU, tcgen05 || TEX Under the 1100 W Wall, Burying TEX-LUT Activations &amp; SM120's 399 W 4th-Gen RT Core</h2>
+        <p class="post-excerpt">
+          <code>GB300</code> halves the L1→TMU read bus (<code>128→64 B/cy</code>, cutting <code>TLD/Point/TLD4</code> <code>0.50×</code>) while keeping full-rate <code>TEX.Linear</code> (<code>1.00×</code>), <code>2×</code> narrower <code>t1dfetch</code> unpack (<code>31.85</code> vs <code>15.99 el/cy</code>; still beaten solo by <code>LDG.128+F2FP/PRMT</code> <code>1.14–1.82×</code> &amp; <code>INT8=−128</code> SNORM clamp), and <code>COMP_GENERIC=1</code> <code>TLD</code> compression; 1-SM <code>tcgen05 || TEX</code> nests at <strong><code>η = 1.9998</code> (<code>99.98%</code>)</strong> but 148 TMUs burn <code>428.4 W</code> solo and tax <code>1100 W</code> BF16 by <strong><code>−107 MHz / −7.5%</code> (<code>η_wall = 1.629</code>)</strong>; optimal <code>MUFU.TANH</code> crushes <code>EX2+RCP</code> Hybrid <code>1.33–1.73×</code> (<code>1T+7TANH</code> loses <code>0.76–0.96×</code>, <code>−396 MHz</code> SM120); and SM120's 4th-Gen RT Core hits <strong><code>398.7 W</code> HIT / <code>399.0 W</code> MISS</strong> solo (<code>+55 W</code> &gt; <code>509 TF</code> HMMA), 2-thread <code>RT || HMMA</code> <strong><code>η = 1.109</code></strong>, GigaThread <code>24/188</code>-SM pile-up (<code>6.79 ms</code>), and OptiX <code>9.1.2</code> GreenCtx breakage (<code>SIGSEGV</code> / <code>rc=7001</code>).
+        </p>
+        <pre class="ascii-strip"><span class="dm">TMU &amp; tcgen05:</span>  <span class="hi">B300 64 B/cy (0.50× TLD / 1.00× TEX.Lin)</span> · <span class="em">1-SM η=1.9998</span> → <span class="rd">1100W η_wall=1.629 (−107 MHz)</span>
+<span class="dm">Myth-Busters:</span>   <span class="em">MUFU.TANH 1.33–1.73× &gt; EX2+RCP</span> (<span class="rd">1T+7TANH 0.76–0.96×</span>) · <span class="rd">RT 399W · 24/188-SM · GreenCtx crash</span></pre>
+      </a>
+
+      <a class="post-item" href="posts/b300-ozaki-fp64-collapse-stripped-engines-and-mufu.html">
+        <div class="post-meta">
+          <div class="post-meta-left">
+            <span class="post-num">#018</span>
+            <span>2026-12-12</span>
+            <span class="post-topic">b300 · ozaki fp64 · utcimma trap · tcgen05.shift · fhadd · mufu</span>
+          </div>
+          <span class="post-metric">7.24× SM120 Ozaki · 3.03× DMMA · 12.05c Shift</span>
+        </div>
+        <h2 class="post-title">Why a 400 W Workstation Beats an 1100 W B300 by 7.2× on cuBLAS Ozaki FP64: Binary-Patching Stripped Engines, True 12.05 cyc tcgen05.shift, FHADD &amp; 18-Op MUFU</h2>
+        <p class="post-excerpt">
+          Live <code>cuBLAS 13.6</code> Ozaki FP64 collapses to <strong><code>2.26–2.52 TF</code> on <code>1100 W</code> B300</strong> vs <strong><code>14.60–16.34 TF</code> on <code>400 W</code> SM120 (<code>5.80×–7.24×</code>)</strong> because <code>algoId=65</code> still rides INT8 <code>IMMA</code> (<code>5.83×</code> TN / <code>11.64×</code> NN); binary-patched <code>UTCIMMA</code> (<code>hi[8]=1</code>) traps <strong><code>rc=715</code></strong>, while stripping <code>UIADD3</code> sleds jumps 1-warp <code>DMMA</code> <strong><code>3.03×</code></strong> (<code>445.8→147.3c</code>, true RAW <code>177.1c</code>) and proves hardwired <code>146.05c</code> SM &amp; <code>65.14c/SMSP</code> <code>IMMA</code> floors; clean <code>elect.sync</code> <code>UTCSHIFT.DOWN</code> runs at <strong><code>12.05 cyc</code> (<code>3.71×</code> errata for #014)</strong> + <code>~31c</code> switch bubble (<code>8×8</code> batched <code>2.69×</code>); plus <code>0/2.1M</code> <code>4-cyc</code> <code>FHADD</code> (<code>1.20–1.25×</code> B300 SMEM), <code>18/18</code> bit-exact <code>B300==SM120</code> MUFU, SM120 <code>VABSDIFF4</code> removal (<code>2.81×</code>), and <code>MATCH.ANY = 8×U</code>.
+        </p>
+        <pre class="ascii-strip"><span class="dm">Ozaki &amp; Patch:</span> <span class="em">SM120 16.34 vs B300 2.26 TF (7.24×!)</span> · <span class="rd">UTCIMMA hi[8]=1 → rc=715</span> · <span class="em">DMMA 3.03× (1w)</span> · <span class="rd">IMMA 65.14c</span>
+<span class="dm">Shift &amp; ALU:</span>   <span class="em">UTCSHIFT 12.05c (3.71×, #014 errata)</span> · <span class="hi">FHADD 4c (0/2.1M, 1.25×)</span> · <span class="em">18/18 MUFU</span> · <span class="rd">VABSDIFF4 2.81×</span></pre>
+      </a>
+
+      <a class="post-item" href="posts/blackwell-clc-arbiter-nanosleep-and-defer-blocking.html">
+        <div class="post-meta">
+          <div class="post-meta-left">
+            <span class="post-num">#017</span>
+            <span>2026-12-12</span>
+            <span class="post-topic">clc arbiter · nanosleep.syncs · defer_blocking · power-cap sleep · pdl trap</span>
+          </div>
+          <span class="post-metric">+184–191 cyc CLC · 7,837 cyc · −50 µs · +14.9%</span>
+        </div>
+        <h2 class="post-title">Inside Blackwell's Scheduling &amp; Sleep Silicon: B300 Centralized CLC Arbiter, NANOSLEEP.SYNCS Watchdog, BAR.SYNC.DEFER_BLOCKING Slip-Past &amp; Power-Cap Boost</h2>
+        <p class="post-excerpt">
+          Bare-metal scheduling &amp; sleep anatomy across <code>B300 (sm_103a)</code> and <code>RTX PRO 6000 (sm_120a)</code>: B300 centralizes its CLC arbiter on <strong>Die A (<code>76</code> vs <code>72</code> SMs; <code>38+36</code> intra-die 2-CTA <code>BROADCAST</code>, correcting <code>cicuvc</code> bit 72)</strong> with a <code>+184–191 cyc</code> NV-HBI tax (<code>1.075× @ 1 µs</code> → vanishes <code>1.002× @ ≥20 µs</code>; <strong><code>24.6 µs</code> full-chip preemption</strong>, <code>1,037×</code> faster than atomic persistent); counterless <code>nanosleep.u32</code> carry-out edge (<code>g1 % 2^(b+1) == 0</code>, <code>1,792/1,792</code>); B300's hint-ignoring <strong><code>7,837</code>-cycle SM-clocked <code>NANOSLEEP.SYNCS</code> watchdog</strong> vs SM120's <code>1.049 ms</code> timer; <code>BAR.SYNC.DEFER_BLOCKING</code> letting <strong><code>CS2R</code>, <code>CS2UR</code> &amp; <code>64× FFMA</code> slip past by <code>−50,048 ns</code></strong>; <strong><code>+7.3–14.9%</code> SM120 / <code>+1.17–1.44%</code> B300</strong> warp-sleep TFLOPS recovery; plus the silent <strong><code>const __restrict__</code> PDL <code>LDG.E.CONSTANT</code> hoisting above <code>ACQBULK</code></strong> corruption bug.
+        </p>
+        <pre class="ascii-strip"><span class="dm">CLC &amp; Sleep:</span>   <span class="em">B300 Die-A CLC +184–191 cyc</span> (24.6 µs preempt) · <span class="rd">B300 SYNCS 7,837 cyc (0% drift)</span> vs <span class="hi">SM120 1.05 ms</span>
+<span class="dm">Traps &amp; Power:</span> <span class="rd">DEFER_BLOCKING −50 µs (CS2R/64×FFMA)</span> · <span class="em">Sleep +14.86% SM120 / +1.44% B300</span> · <span class="rd">const __restrict__ PDL bug</span></pre>
+      </a>
+
+      <a class="post-item" href="posts/b300-15-16-gpc-clock-stretcher-ce-l2-and-vmm.html">
+        <div class="post-meta">
+          <div class="post-meta-left">
+            <span class="post-num">#016</span>
+            <span>2026-12-12</span>
+            <span class="post-topic">b300 · 15/16 gpc clock-stretcher · greenctx · ce l2 · vmm tlb</span>
+          </div>
+          <span class="post-metric">15/16 TC · 40+108 · 6.55 TB/s · 0.0 µs TLB</span>
+        </div>
+        <h2 class="post-title">B300's NVML-Invisible 15/16 Per-GPC Tensor-Core Clock-Stretcher (40+108 / 96+52 GreenCtx Cure), Copy Engine L2 Physics &amp; Zero-Stall Same-1GiB-PDE VMM</h2>
+        <p class="post-excerpt">
+          Deterministic <code>148/148</code> B300 8-GPC map exposes an NVML-invisible <strong><code>15/16</code> (<code>−6.25%</code>, <code>1905.0 MHz</code>)</strong> per-GPC clock-stretcher triggered by 1 SM of all-zero <code>tcgen05</code> or FP <code>HMMA</code> while <strong>legacy <code>IMMA.16832.S8</code> &amp; <code>DMMA.884</code> bypass completely (<code>2032.5 MHz</code>, <code>0/18</code> SMs)</strong>; real <code>−6.20%/−6.26%</code> E2E sibling damage &amp; <code>cuGreenCtxCreate</code> leakage cured only by <strong><code>40+108</code> &amp; <code>96+52</code></strong> (<code>0/8</code> fractured, <code>+0.00%</code>); plus <code>CE H2D/D2H</code> <code>0%</code> L2 evict (<code>6.55 TB/s</code>) vs <code>7.07×</code> GDDR7 cliff, debunked <code>TMA||CE</code> starvation (<code>50:50</code> @ <code>≥96 KB/SM</code>), corrected SM120 <code>COMP_GENERIC=1</code> <code>CE D2D</code> (<code>2.53×</code> vs <code>1.80×</code> B300), and <strong><code>0.0 µs</code> Same-<code>1 GiB</code>-PDE VMM live-kernel TLB stall</strong>.
+        </p>
+        <pre class="ascii-strip"><span class="dm">B300 Stretcher:</span> <span class="rd">15/16 (1905 MHz) tcgen05+HMMA</span> · <span class="em">IMMA/DMMA bypass (2032.5)</span> · <span class="em">GreenCtx 40+108 &amp; 96+52 (+0.00%)</span>
+<span class="dm">CE L2 &amp; VMM:</span>   <span class="em">H2D/D2H 0% evict (6.55 TB/s)</span> · <span class="rd">7.07× GDDR7 vs 1.97× HBM3e</span> · <span class="hi">TMA||CE 50:50</span> · <span class="em">0.0 µs Same-1G TLB</span></pre>
+      </a>
 
       <a class="post-item" href="posts/b300-sm120-bit-exact-determinism-and-native-w4a8.html">
         <div class="post-meta">

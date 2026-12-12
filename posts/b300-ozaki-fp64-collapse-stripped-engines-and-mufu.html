@@ -1,0 +1,765 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>#018 Why a 400 W Workstation Beats an 1100 W B300 by 7.2× on cuBLAS Ozaki FP64: Binary-Patching Stripped Engines, True 12.05 cyc tcgen05.shift, FHADD &amp; 18-Op MUFU — blackwellsmatter.com</title>
+<meta name="description" content="Live-silicon and binary-patch autopsy of B300's stripped FP64 and INT8 engines: 400 W SM120 beats 1100 W B300 by 5.80×–7.24× on shipping cuBLAS 13.6 Ozaki FP64 (16.34 vs 2.26 TF) and 5.83×–11.64× on INT8 GEMM; binary-patched UTCIMMA hi[8]=1 traps rc=715; stripping 52× UIADD3 speeds 1-warp DMMA 3.03× while proving 146.05 cyc SM-wide and 65.14 cyc/SMSP IMMA silicon floors; true 12.05 cyc elect.sync tcgen05.shift (3.71× errata for Note #014) + ~31 cyc switch bubble; exhaustive 2.1M 4-cyc FHADD audit; 18-op bit-exact B300==SM120 MUFU truth table; SM120 VABSDIFF4 removal (2.81×) &amp; MATCH.ANY 8×U cliff.">
+<link rel="stylesheet" href="../assets/style.css?v=3">
+<script src="../assets/site.js?v=3" defer></script>
+</head>
+<body>
+<!--email_off-->
+
+<header class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="../index.html">blackwellsmatter<span>.com</span></a>
+    <div class="nav-right">
+      <nav class="nav-links">
+        <a href="../index.html#posts" class="active">notes</a>
+        <a href="../index.html#tools">tools</a>
+        <a href="../card.html">cards</a>
+      </nav>
+      <div class="measured-pill"><span class="dot-live"></span>MEASURED</div>
+    </div>
+  </div>
+</header>
+
+<article class="article">
+  <div class="article-crumb"><a href="../index.html">← blackwellsmatter.com</a> / #018 · 2026-12-12</div>
+
+  <header class="article-head">
+    <div class="article-kicker">
+      <span>note #018 · b300 ozaki fp64 collapse · utcimma trap · uiadd3 sled · tcgen05.shift · fhadd · mufu</span>
+      <span>hgx b300 sm_103a (1100 w, cuda 13.3) · rtx pro 6000 sm_120a (400 w, cuda 13.2)</span>
+    </div>
+    <h1 class="article-title">Why a 400 W Workstation Beats an 1100 W B300 by <code>7.2×</code> on <code>cuBLAS</code> Ozaki FP64: Binary-Patching Stripped Engines, True <code>12.05 cyc</code> <code>tcgen05.shift</code>, <code>FHADD</code> &amp; 18-Op <code>MUFU</code></h1>
+    <p class="article-sub">Shipping cuBLAS 13.6 Ozaki collapses to 2.26–2.52 TF on B300 vs 14.60–16.34 TF on SM120 · binary-patched UTCIMMA hi[8]=1 traps rc=715 · stripping UIADD3 sleds jumps 1-warp DMMA 3.03× while proving 146.05c SM &amp; 65.14c/SMSP IMMA silicon floors · clean elect.sync UTCSHIFT.DOWN = 12.05 cyc (3.71× errata for Note #014) + ~31 cyc switch bubble · 0/2.1M 4-cyc FHADD &amp; 18/18 bit-exact B300==SM120 MUFU</p>
+    <div class="telemetry-grid">
+      <div><div class="t-val em">5.80×–7.24×</div><div class="t-lbl">SM120 BEATS B300 OZAKI FP64</div><div class="t-sub">400 W 16.34 / 14.60 TF vs 1100 W 2.26 / 2.52 TF (cuBLAS 13.6)</div></div>
+      <div><div class="t-val">3.03× / rc=715</div><div class="t-lbl">ZERO-SLED DMMA &amp; UTCIMMA TRAP</div><div class="t-sub">DMMA 445.8→147.3c (1w) · hi[8]=1 trap · IMMA 65.14c/SMSP</div></div>
+      <div><div class="t-val">12.05 cyc / +31c</div><div class="t-lbl">TRUE tcgen05.shift (3.71×)</div><div class="t-sub">elect.sync 102 TB/s (Note #014 errata) · 8×8 batched 2.69×</div></div>
+      <div><div class="t-val">0/2.1M · 18/18</div><div class="t-lbl">FHADD (4 CYC) &amp; BIT-EXACT MUFU</div><div class="t-sub">1.20–1.25× B300 SMEM · B300==SM120 · VABSDIFF4 2.81×</div></div>
+    </div>
+  </header>
+
+  <h2><span class="idx">01</span> The Workstation-Beats-Datacenter Inversion: Live <code>cuBLAS</code> Ozaki FP64 &amp; INT8 Collapse</h2>
+  <p>
+    NVIDIA's <a href="https://resources.nvidia.com/en-us-blackwell-architecture/blackwell-ultra-datasheet">Blackwell Ultra Datasheet</a> and <a href="https://docs.nvidia.com/cuda/cuda-programming-guide/05-appendices/compute-capabilities.html">CUDA Compute Capability table</a> openly record two dramatic cuts on HGX B300 (<code>sm_103a</code>, <code>1100 W</code>) relative to B200 (<code>sm_100a</code>): FP64 drops from <code>37 TFLOPS</code> to <code>1.25 TFLOPS</code> (<code>add.f64 = 2/clk/SM</code>, consumer <code>1:64</code> ratio), and dense INT8 Tensor Core peak drops <code>~30×</code> from <code>4.5 POPS</code> to <code>150 TOPS</code>. Two recent 2026 papers examined these cuts from opposite ends of the stack: Zand, Nguyen &amp; Runesha (<a href="https://arxiv.org/abs/2610.41919">arXiv:2610.41919v2</a>, Nov 2026) cited the <code>30×</code> FP64 datasheet cut to explain a <code>16×</code> Quantum ESPRESSO deficit on B300 (while attributing B300's <code>5.6–8×</code> Conv/3D-ViT gap to launch-heavy small kernels and un-autotuned cuDNN 9.15 heuristics with <code>cudnn.benchmark=False</code>), and T.-R. Chen (<a href="https://arxiv.org/abs/2608.11693">arXiv:2608.11693v2</a>, Aug 2026) audited PTX 8.8+, CUTLASS, vLLM, and SGLang source trees to show that <code>tcgen05.mma.kind::i8</code> is omitted on <code>sm_103a</code> — explicitly running <em>zero</em> silicon benchmarks.
+  </p>
+  <p>
+    When HPC practitioners hear that B300 stripped hardware FP64 to <code>1:64</code>, the reflex answer is: <em>"Just turn on NVIDIA's official <code>cuBLAS</code> Fixed-Point Ozaki FP64 emulation (<code>CUBLAS_COMPUTE_64F_EMULATED_FIXEDPOINT</code>)."</em> Running live end-to-end <code>cuBLAS</code> benchmarks on a <strong><code>1100 W</code> HGX B300 SXM6 AC</strong> (<code>148 SMs</code>, CUDA <code>13.3.73</code>, cuBLAS <code>13.6.0</code>) against a <strong><code>400 W</code> workstation RTX PRO 6000 SM120</strong> (<code>188 SMs</code>, CUDA <code>13.2.86</code>, cuBLAS <code>13.4.1</code>, pre-allocated <code>1 GiB</code> workspace, median of 3 rounds, verified against <code>CUBLAS_COMPUTE_64F_PEDANTIC</code> and CPU <code>int32</code>) uncovers a brutal collateral inversion:
+  </p>
+
+  <figure class="fig">
+    <img src="../assets/figs/fig_b300_ozaki_and_sled_patch.png" alt="Left: Log2 speedup ratio comparing 400 W workstation SM120 vs 1100 W datacenter B300 on live cuBLAS GEMMs, showing SM120 winning 11.64x on INT8 NN, 7.24x on Ozaki FP64 4096, 5.83x on INT8 TN, 5.80x on Ozaki FP64 8192, and 1.74x on Native FP64, while B300 wins 4.28x on BF16 and 4.76x on TF32. Right: Binary-patching UIADD3 sleds across nw=1..16 warps per SM showing DMMA jumping 3.03x at nw=1 to a hardwired 146.05 cyc SM floor while B300 IMMA.S8 stays pinned at 65.14 cyc/SMSP.">
+    <figcaption><strong>Figure 1.</strong> (A) Live <code>cuBLAS</code> inversion (<code>400 W</code> SM120 vs <code>1100 W</code> B300): shipping <code>cuBLAS 13.6</code> Ozaki FP64 (<code>algoId=65</code>) tracks <code>INT8_GEMM_TN</code> to within <code>0.5%</code> (<code>5.80×</code> vs <code>5.83×</code>), causing a 400 W workstation to beat an 1100 W datacenter B300 by <strong><code>5.80×–7.24×</code></strong> on emulated DGEMM, while B300's intact <code>tcgen05</code> dominates <code>BF16</code> (<code>4.28×</code>) and <code>TF32</code> (<code>4.76×</code>). (B) Stripping 100% of <code>@!UPT UIADD3</code> sleds via <code>cubit</code> (<code>0</code> diffs) speeds 1-warp <code>DMMA.8x8x4</code> by <strong><code>3.03×</code></strong> while proving hardwired silicon floors at <code>146.05 cyc/SM</code> (<code>DMMA</code>, single SM-wide unit) and <code>65.14 cyc/SMSP</code> (B300 <code>IMMA.S8</code>, physical <code>1/4</code>-rate throttle).</figcaption>
+  </figure>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Live <code>cuBLAS</code> Workload (<code>M=N=K</code>, 1 GiB WS, 3-Rd Med)</th>
+        <th class="num">SM120 (<code>400 W</code>, cuBLAS 13.4)</th>
+        <th class="num">B300 (<code>1100 W</code>, cuBLAS 13.6)</th>
+        <th class="num"><strong>SM120 / B300</strong></th>
+        <th>Error vs Ref</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>FP64_PEDANTIC</code> (<code>8192</code>)</td>
+        <td class="num"><code>1.831 TFLOPS</code> (<code>600.5 ms</code>)</td>
+        <td class="num"><code>1.053 TFLOPS</code> (<code>1,044.4 ms</code>)</td>
+        <td class="num"><strong><code>1.74×</code></strong></td>
+        <td><em>(exact reference)</em></td>
+      </tr>
+      <tr>
+        <td><code>FP64_DGEMM_DEFAULT</code> (<code>8192</code>)</td>
+        <td class="num"><code>1.831 TFLOPS</code> (<code>600.4 ms</code>)</td>
+        <td class="num"><code>1.053 TFLOPS</code> (<code>1,044.3 ms</code>)</td>
+        <td class="num"><strong><code>1.74×</code></strong></td>
+        <td><code>max_abs = 0.0</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>FP64_OZAKI_PERFORMANT</code> (<code>4096</code>)</strong></td>
+        <td class="num"><strong><code>16.342 TFLOPS</code></strong> (<code>8.41 ms</code>)</td>
+        <td class="num"><strong><code>2.256 TFLOPS</code></strong> (<code>60.93 ms</code>)</td>
+        <td class="num"><strong><code>7.24× SM120!</code></strong></td>
+        <td><code>max_abs = 0.0</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>FP64_OZAKI_EAGER</code> (<code>4096</code>)</strong></td>
+        <td class="num"><strong><code>16.322 TFLOPS</code></strong> (<code>8.42 ms</code>)</td>
+        <td class="num"><strong><code>2.256 TFLOPS</code></strong> (<code>60.92 ms</code>)</td>
+        <td class="num"><strong><code>7.23× SM120!</code></strong></td>
+        <td><code>max_abs = 0.0</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>FP64_OZAKI_PERFORMANT</code> (<code>8192</code>)</strong></td>
+        <td class="num"><strong><code>14.598 TFLOPS</code></strong> (<code>75.32 ms</code>)</td>
+        <td class="num"><strong><code>2.515 TFLOPS</code></strong> (<code>437.13 ms</code>)</td>
+        <td class="num"><strong><code>5.80× SM120!</code></strong></td>
+        <td><code>max_rel ≤ 1.80e-15</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>INT8_GEMM_TN</code> (<code>8192</code>)</strong></td>
+        <td class="num"><strong><code>869.119 TOPS</code></strong> (<code>1.27 ms</code>)</td>
+        <td class="num"><strong><code>149.175 TOPS</code></strong> (<code>7.37 ms</code>)</td>
+        <td class="num"><strong><code>5.83× SM120!</code></strong></td>
+        <td><code>spot_err = (0, 0)</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>INT8_GEMM_NN</code> (<code>8192</code>)</strong></td>
+        <td class="num"><strong><code>863.592 TOPS</code></strong> (<code>1.27 ms</code>)</td>
+        <td class="num"><strong><code>74.193 TOPS</code></strong> (<code>14.82 ms</code>)</td>
+        <td class="num"><strong><code>11.64× SM120!</code></strong></td>
+        <td><code>spot_err = (0, 0)</code></td>
+      </tr>
+      <tr>
+        <td><code>FP32_SGEMM_DEFAULT</code> (<code>8192</code>)</td>
+        <td class="num"><code>95.747 TFLOPS</code> (<code>11.48 ms</code>)</td>
+        <td class="num"><code>68.476 TFLOPS</code> (<code>16.06 ms</code>)</td>
+        <td class="num"><code>1.40×</code></td>
+        <td>—</td>
+      </tr>
+      <tr>
+        <td><code>BF16_TN_F32acc</code> (<code>8192</code>)</td>
+        <td class="num"><code>511.344 TFLOPS</code> (<code>2.15 ms</code>)</td>
+        <td class="num"><strong><code>2,187.822 TFLOPS</code></strong> (<code>0.50 ms</code>)</td>
+        <td class="num"><code>0.23×</code> (B300 <code>4.28×</code>)</td>
+        <td>—</td>
+      </tr>
+      <tr>
+        <td><code>FP32_FAST_TF32</code> (<code>8192</code>)</td>
+        <td class="num"><code>234.736 TFLOPS</code> (<code>4.68 ms</code>)</td>
+        <td class="num"><strong><code>1,118.226 TFLOPS</code></strong> (<code>0.98 ms</code>)</td>
+        <td class="num"><code>0.21×</code> (B300 <code>4.76×</code>)</td>
+        <td>—</td>
+      </tr>
+      <tr>
+        <td><code>FP32_EMUL_BF16x9</code> (<code>8192</code>)</td>
+        <td class="num"><code>79.457 TFLOPS</code> (<code>13.84 ms</code>)</td>
+        <td class="num"><strong><code>246.465 TFLOPS</code></strong> (<code>4.46 ms</code>)</td>
+        <td class="num"><code>0.32×</code> (B300 <code>3.10×</code>)</td>
+        <td>—</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <strong>Why shipping Ozaki collapses on B300:</strong> Tracing <code>cublasLtDDDMatmul</code> confirms that B300's <code>cuBLAS 13.6</code> selects <code>algoId=65</code> (<code>151,011,332 B</code> workspace) for <code>CUBLAS_COMPUTE_64F_EMULATED_FIXEDPOINT</code> (at <code>M=N=K=2048</code>, <code>STRATEGY_PERFORMANT</code> even falls back to native <code>algoId=22</code> at <code>1.039 TF</code> while <code>EAGER</code> hits <code>2.170 TF</code>). Because that fixed-point Ozaki path dispatches INT8 <code>IMMA</code> under the hood, B300's INT8 Tensor Core cut collaterally caps emulated FP64 at <strong><code>2.256–2.515 TFLOPS</code></strong> — matching the <code>5.83×</code> <code>INT8_GEMM_TN</code> inversion (<code>869.1 / 149.2</code>) to <code>0.5%</code>! Meanwhile B300's <code>BF16</code> (<code>2,187.8 TF</code>), <code>TF32</code> (<code>1,118.2 TF</code>), and <code>FP32_EMUL_BF16x9</code> (<code>246.5 TF</code>) hit full <code>tcgen05</code> speed cleanly.
+  </p>
+
+  <div class="callout amber">
+    <div class="callout-title">Honest Scope &amp; Future Mitigation: FP8 / FP4 Ozaki-II &amp; CUDA 13.4+</div>
+    <p>
+      The <code>2.26–2.52 TFLOPS</code> collapse above is a property of NVIDIA's <strong>shipping CUDA 13.3 / cuBLAS 13.6</strong> INT8-backed Fixed-Point Ozaki path (<a href="https://docs.nvidia.com/cuda/cublas/index.html">cuBLAS Docs §1.5.2</a>). Three 2026 preprints — Uchino, Ozaki &amp; Imamura (<a href="https://arxiv.org/abs/2603.10634">arXiv:2603.10634v2</a>), Matsuoka (<a href="https://arxiv.org/abs/2606.23698">arXiv:2606.23698v3</a>), and Mazumder, Calotoiu &amp; Hoefler (<a href="https://arxiv.org/abs/2609.37693">arXiv:2609.37693v1</a>, Sep 2026) — formulate <strong>FP8/FP4 Ozaki-II</strong> schemes that route around INT8 onto B300's intact <code>tcgen05</code> FP8/FP4 units (reaching up to <code>83×</code> over native FP64 in custom CUDA libraries and improved paths in CUDA 13.4+ / cuBLAS 13.8+). Until your stack upgrades off INT8-backed Ozaki, B300's official FP64 emulation stays stuck at <code>~2.5 TFLOPS</code>.
+    </p>
+  </div>
+
+  <h2><span class="idx">02</span> Binary-Patching the Hardware Floors: <code>UTCIMMA</code> Trap, <code>DMMA</code> <code>52× UIADD3</code> Sled &amp; <code>IMMA</code> Throttle</h2>
+  <p>
+    Inspecting <code>cuobjdump -sass</code> on <code>sm_100a</code> (B200), <code>sm_103a</code> (B300), and <code>sm_120a</code> (RTX PRO 6000) raises an obvious bare-metal question: are B300's FP64 and INT8 ceilings hardwired in transistors, or merely compiler-inserted padding? Look at what <code>ptxas</code> emits inside a 4-way independent loop:
+  </p>
+  <ul>
+    <li>On <code>sm_100a</code> (B200), <code>ptxas</code> emits at most <strong><code>1× @!UPT UIADD3</code></strong> after <code>DMMA.8x8x4</code>, and supports <code>tcgen05.mma.kind::i8</code> as <code>UTCIMMA</code>.</li>
+    <li>On <code>sm_103a</code> (B300) and <code>sm_120a</code>, <code>ptxas</code> pads <em>every</em> <code>DMMA.8x8x4</code> with <strong><code>52× @!UPT UIADD3 URZ, UPT, UPT, URZ, URZ, URZ</code></strong> stall-11 NOPs (and on B300 only, pads every <code>IMMA.16832.S8.S8</code> with <strong><code>5× @!UPT UIADD3</code></strong> while rejecting <code>.kind::i8</code>).</li>
+  </ul>
+
+<pre><span class="cm">// 1) B300 sm_103a stock ptxas sled vs cubit zero-sled V3_B2B_ST1 (exp_a_b300_{stock,b2b_st1}.sass)</span>
+<span class="cm">// Stock V0_STOCK: 52× @!UPT UIADD3 between DMMA.8x8x4; 5× @!UPT UIADD3 between IMMA.16832.S8.S8</span>
+/*0330*/  <span class="kw">DMMA.8x8x4</span> R16, R2, R22, R16 ;                        <span class="cm">/* 0x000000160210723f / 0x0230660000000010 */</span>
+/*0340*/  UISETP.NE.U32.AND UP0, UPT, UR4, URZ, UPT ;
+/*0350*/  <span class="rd">@!UPT UIADD3</span> URZ, UPT, UPT, URZ, URZ, URZ ;           <span class="cm">/* repeated 52× per DMMA (158× in 4-way loop)! */</span>
+<span class="cm">// ... 51 more @!UPT UIADD3 stall-11 NOPs ...</span>
+
+<span class="cm">// Patched V3_B2B_ST1 via cubit (173 sled insns removed, stalls lowered 11→1, barriers preserved, 0 diffs):</span>
+/*0330*/  <span class="kw">DMMA.8x8x4</span> R16, R2, R22, R16 <span class="hi">/* @sched 0x11833 */</span> ;
+/*0340*/  UISETP.NE.U32.AND UP0, UPT, UR4, URZ, UPT <span class="hi">/* @sched 0x007f1 */</span> ;
+/*0350*/  <span class="kw">DMMA.8x8x4</span> R12, R2, R22, R12 <span class="hi">/* @sched 0x06271 */</span> ;   <span class="cm">// consecutive +0x10 PCs!</span>
+/*0360*/  <span class="kw">DMMA.8x8x4</span> R8,  R2, R22, R8  <span class="hi">/* @sched 0x08411 */</span> ;
+/*0370*/  <span class="kw">DMMA.8x8x4</span> R4,  R2, R22, R4  <span class="hi">/* @sched 0x00151 */</span> ;
+
+<span class="cm">// 2) B300 UTCIMMA Silicon Fuse Probe (exp_d_utcimma_probe.py — single-bit hi[8] diff vs UTCHMMA!)</span>
+/*sm_103a UTCHMMA*/  lo=0x00ff0806040075ea  hi=0x0005e2000b8000<span class="hi">0</span>a  <span class="cm">// control: EXEC_OK (f32 = 16.000)</span>
+/*sm_103a PATCHED*/  lo=0x00ff0806040075ea  hi=0x0005e2000b800<span class="rd">1</span>0a  <span class="cm">// hi[8]=1 → decodes UTCIMMA → <span class="rd">CUDA_ERROR_ILLEGAL_INSTRUCTION (rc=715)</span></span></pre>
+
+  <p>
+    <strong>Three clean-room binary-patch verdicts (<code>compute-sanitizer memcheck = 0 errors</code>, <code>0</code> numerical diffs):</strong>
+  </p>
+
+<pre class="ascii-diagram">  B300 (sm_103a) SM Execution Topology Proven by Binary Patching (V0_STOCK → V3_B2B_ST1)
+  ┌─────────────────────────────────────────┬──────────────────────────────────────────────┐
+  │  DMMA.8x8x4 (FP64) — SINGLE SM-WIDE     │  IMMA.16832.S8 (INT8) — PER-SMSP 1/4-RATE   │
+  │  ┌──────┐ ┌──────┐ ┌──────┐ ┌──────┐   │  ┌────────┐ ┌────────┐ ┌────────┐ ┌────────┐ │
+  │  │SMSP 0│ │SMSP 1│ │SMSP 2│ │SMSP 3│   │  │ SMSP 0 │ │ SMSP 1 │ │ SMSP 2 │ │ SMSP 3 │ │
+  │  └──┬───┘ └──┬───┘ └──┬───┘ └──┬───┘   │  │ 65.14c │ │ 65.14c │ │ 65.14c │ │ 65.14c │ │
+  │     └────────┴───┬────┴────────┘       │  │(1/4 HW)│ │(1/4 HW)│ │(1/4 HW)│ │(1/4 HW)│ │
+  │                  ▼                     │  └────┬───┘ └────┬───┘ └────┬───┘ └────┬───┘ │
+  │     ┌─────────────────────────┐        │       └──────────┴─────┬────┴──────────┘     │
+  │     │  1× Shared 1:64 Unit    │        │  4 SMSPs → <span class="kw">16.26 cyc/SM</span> (504 op/c &lt; DP4A 512)│
+  │     │  <span class="kw">146.05 cyc/SM</span> (3.51/c) │        │  Zero-sled nw=1: <span class="rd">65.14 → 65.14 (1.00×)</span>       │
+  │     │  RAW lat: <span class="kw">177.11 cyc</span>    │        │  UTCIMMA (hi[8]=1): <span class="rd">FUSED OFF (rc=715)</span>       │
+  │     └─────────────────────────┘        └──────────────────────────────────────────────┘
+  │  Zero-sled nw=1: <span class="kw">445.80 → 147.32 (3.03×!)</span>  (ptxas over-padded assuming 4-SMSP load)  │
+  └────────────────────────────────────────────────────────────────────────────────────────┘</pre>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Platform &amp; Microbenchmark (Clean-Room <code>cubit</code> Patch)</th>
+        <th class="num"><code>V0_STOCK</code> (sled)</th>
+        <th class="num"><code>V1_NOP_ST1</code></th>
+        <th class="num"><code>V2_B2B_ST11</code></th>
+        <th class="num"><strong><code>V3_B2B_ST1</code> (Zero Sled)</strong></th>
+        <th>Numerical Verify</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>B300 <code>DMMA_LAT</code> (1w RAW chain)</td>
+        <td class="num"><strong><code>177.11 cyc</code></strong></td>
+        <td class="num"><code>177.11 cyc</code></td>
+        <td class="num"><code>177.09 cyc</code></td>
+        <td class="num"><strong><code>177.12 cyc</code></strong></td>
+        <td><code>0/64</code> diffs (<code>max_err=0.0</code>)</td>
+      </tr>
+      <tr>
+        <td>SM120 <code>DMMA_LAT</code> (1w RAW chain)</td>
+        <td class="num"><strong><code>178.78 cyc</code></strong></td>
+        <td class="num"><code>178.83 cyc</code></td>
+        <td class="num"><code>178.78 cyc</code></td>
+        <td class="num"><strong><code>178.77 cyc</code></strong></td>
+        <td><code>0/64</code> diffs (<code>max_err=0.0</code>)</td>
+      </tr>
+      <tr>
+        <td>B300 / SM120 <code>DMMA_TP</code> (16w/SM)</td>
+        <td class="num"><code>146.05</code> / <code>146.03</code></td>
+        <td class="num"><code>146.05</code> / <code>146.06</code></td>
+        <td class="num"><code>146.05</code> / <code>146.06</code></td>
+        <td class="num"><strong><code>146.05</code> / <code>146.06 cyc</code></strong> (<code>3.51 FLOP/c</code>)</td>
+        <td><code>0/4096</code> diffs (<code>max_err=0.0</code>)</td>
+      </tr>
+      <tr>
+        <td>B300 / SM120 <code>IMMA_LAT</code> (1w RAW)</td>
+        <td class="num"><code>74.91</code> / <code>28.19</code></td>
+        <td class="num"><code>74.91</code> / <code>27.19</code></td>
+        <td class="num"><code>74.91</code> / <code>28.19</code></td>
+        <td class="num"><strong><code>74.91</code> / <code>28.19 cyc</code></strong></td>
+        <td><code>0/128</code> diffs</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>B300 <code>IMMA_TP</code> (16w/SM)</strong></td>
+        <td class="num"><code>16.24 cyc</code> (<code>504.5</code>)</td>
+        <td class="num"><code>16.24 cyc</code></td>
+        <td class="num"><code>16.26 cyc</code></td>
+        <td class="num"><strong><code>16.26 cyc</code> (<code>503.9 op/c/SM</code>)</strong></td>
+        <td><code>0/8192</code> diffs</td>
+      </tr>
+      <tr>
+        <td>SM120 <code>IMMA_TP</code> (16w/SM)</td>
+        <td class="num"><code>4.08 cyc</code> (<code>2009</code>)</td>
+        <td class="num"><code>4.01 cyc</code></td>
+        <td class="num"><code>4.01 cyc</code></td>
+        <td class="num"><strong><code>4.01 cyc</code> (<code>2,043.7 op/c/SM</code>)</strong></td>
+        <td><code>0/8192</code> diffs</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <table>
+    <thead>
+      <tr>
+        <th class="num">Active Warps (<code>nw</code>)</th>
+        <th class="num">B300 <code>DMMA</code> Stock</th>
+        <th class="num"><strong>B300 <code>DMMA</code> Zero-Sled</strong></th>
+        <th class="num"><strong>Speedup</strong></th>
+        <th class="num">B300 <code>IMMA</code> Stock → Zero-Sled</th>
+        <th class="num">SM120 <code>DMMA</code> Stock → Zero-Sled</th>
+        <th class="num">SM120 <code>IMMA</code> Stock → Zero-Sled</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl">
+        <td class="num"><strong><code>nw = 1</code></strong></td>
+        <td class="num"><code>445.80 cyc</code></td>
+        <td class="num"><strong><code>147.32 cyc</code> (<code>3.48 FLOP/c</code>)</strong></td>
+        <td class="num"><strong><code>3.03×</code></strong></td>
+        <td class="num"><code>65.14 → 65.14</code> (<strong><code>1.00×</code></strong>)</td>
+        <td class="num"><code>445.97 → 147.50</code> (<strong><code>3.02×</code></strong>)</td>
+        <td class="num"><code>18.92 → 16.18</code> (<code>1.17×</code>)</td>
+      </tr>
+      <tr class="hl">
+        <td class="num"><strong><code>nw = 2</code></strong></td>
+        <td class="num"><code>222.90 cyc</code></td>
+        <td class="num"><strong><code>146.38 cyc</code> (<code>3.50 FLOP/c</code>)</strong></td>
+        <td class="num"><strong><code>1.52×</code></strong></td>
+        <td class="num"><code>32.57 → 32.57</code> (<code>1.00×</code>)</td>
+        <td class="num"><code>222.99 → 145.89</code> (<strong><code>1.53×</code></strong>)</td>
+        <td class="num"><code>9.46 → 8.09</code> (<code>1.17×</code>)</td>
+      </tr>
+      <tr>
+        <td class="num"><code>nw = 4</code></td>
+        <td class="num"><code>146.20 cyc</code></td>
+        <td class="num"><code>146.20 cyc</code> (<code>3.50 FLOP/c</code>)</td>
+        <td class="num"><code>1.00×</code></td>
+        <td class="num"><code>16.29 → 16.29</code> (<code>1.00×</code>)</td>
+        <td class="num"><code>146.24 → 146.24</code> (<code>1.00×</code>)</td>
+        <td class="num"><code>4.73 → 4.05</code> (<code>1.17×</code>)</td>
+      </tr>
+      <tr>
+        <td class="num"><code>nw = 8</code></td>
+        <td class="num"><code>146.10 cyc</code></td>
+        <td class="num"><code>146.10 cyc</code> (<code>3.50 FLOP/c</code>)</td>
+        <td class="num"><code>1.00×</code></td>
+        <td class="num"><code>16.25 → 16.27</code> (<code>1.00×</code>)</td>
+        <td class="num"><code>146.12 → 146.13</code> (<code>1.00×</code>)</td>
+        <td class="num"><code>4.16 → 4.02</code> (<code>1.03×</code>)</td>
+      </tr>
+      <tr>
+        <td class="num"><code>nw = 16</code></td>
+        <td class="num"><code>146.05 cyc</code></td>
+        <td class="num"><code>146.05 cyc</code> (<code>3.51 FLOP/c</code>)</td>
+        <td class="num"><code>1.00×</code></td>
+        <td class="num"><code>16.25 → 16.26</code> (<code>1.00×</code>)</td>
+        <td class="num"><code>146.03 → 146.06</code> (<code>1.00×</code>)</td>
+        <td class="num"><code>4.07 → 4.01</code> (<code>1.01×</code>)</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <strong>What the binary patch proves:</strong>
+  </p>
+  <ol>
+    <li><strong><code>UTCIMMA</code> is physically fused off on B300:</strong> Flipping the single bit <code>hi[8] = 0x100</code> on a working <code>sm_103a UTCHMMA</code> cubin immediately throws <code>CUDA_ERROR_ILLEGAL_INSTRUCTION (rc=715)</code> on live silicon for both <code>S8</code> (<code>idesc=0x082004a0</code>) and <code>U8</code> (<code>0x08200020</code>).</li>
+    <li><strong><code>DMMA.8x8x4</code> is a single SM-wide <code>1:64</code> pipe that <code>ptxas</code> over-throttles at low occupancy:</strong> Because <code>ptxas</code> spaces each warp by <code>4 × 146 ≈ 584 cyc</code> via <code>52× UIADD3</code> (assuming 4 saturated SMSPs), an unrolled 1-warp latency kernel bloats with <code>1,483</code> dummy <code>UIADD3</code>s into an illusory <code>~550 cyc</code> measurement, whereas true RAW latency in a clean loop is <strong><code>177.11 cyc</code> (B300) / <code>178.78 cyc</code> (SM120)</strong>! Stripping the sled yields a real <strong><code>3.03×</code> speedup at 1 warp</strong> (<code>1.52×</code> at 2 warps) while proving <code>146.05 cyc/SM</code> (<code>3.51 FLOP/c/SM</code>, <code>1.053 TFLOPS</code> at <code>264.9 W = 24.1%</code> TDP — actually <code>12.3%</code> slower than scalar <code>DFMA</code>'s <code>1.201 TFLOPS</code> at <code>307.2 W</code>!) is hardwired.</li>
+    <li><strong>B300 <code>IMMA.16832.S8</code> is physically per-SMSP throttled to <code>1/4</code> rate:</strong> Even at <code>nw=1</code> with zero <code>UIADD3</code>s, B300 stays locked at <strong><code>65.14 cyc/SMSP</code></strong> (<code>4.03×</code> slower than SM120's <code>16.18 cyc/SMSP</code>), reaching <code>16.26 cyc/SM</code> (<code>504 ops/c/SM</code>, <code>151.35 TOPS</code> at <code>317.5 W = 28.9%</code> TDP in <code>6.5 s</code> steady-state NVML integration).</li>
+  </ol>
+
+  <h2><span class="idx">03</span> Emulated Legacy Tensor Ops: 1-Bit <code>BMMA</code> (<code>MOVM.U4TO8.M832</code>) &amp; INT4 <code>IMMA.S4</code> (216 Insns)</h2>
+  <p>
+    Checking Blackwell's remaining legacy PTX <code>mma.sync</code> precisions confirms that neither 1-bit binary MMA (<code>.b1</code>) nor INT4 MMA (<code>.s4</code>, whose Tensor Core deprecation began on Hopper) has native matrix hardware on <code>sm_100a</code>, <code>sm_103a</code>, or <code>sm_120a</code>. Both are software-lowered by <code>ptxas</code> onto warp-level <code>IMMA.16832.{U8|S8}</code> — meaning B300's <code>1/4</code>-rate <code>IMMA</code> throttle drags 1-bit <code>BMMA</code> down by <code>4.18×–5.80×</code> relative to SM120:
+  </p>
+
+<pre><span class="cm">// 1-bit mma.sync.aligned.m8n8k128...b1.b1.xor.popc on B300 (probe_sass_sm103.sass — 104 insns; 88 on SM120)</span>
+/*00d0*/  LOP3.LUT R8, R6, 0x88888888, RZ, 0xc0, !PT ;          <span class="cm">// extract 1-bit slice per nibble</span>
+/*00e0*/  <span class="kw">MOVM.U4TO8.M832</span> R10, R18 ;                            <span class="cm">// matrix-register 4b→8b unpack!</span>
+/*00f0*/  SHF.R.U32.HI R16, RZ, 0x3, R8 ;
+/*0100*/  <span class="kw">MOVM.U4TO8.M832</span> R16, R16 ;
+/*0150*/  <span class="hi">IMMA.16832.U8.U8</span> R8, R8.ROW, R16.COL, R12 ;           <span class="cm">// 4× IMMA.U8 (8× for m16n8k256) + B300 UIADD3 pad</span>
+
+<span class="cm">// INT4 m16n8k64.s4.s4 (deprecated since Hopper): 216 insns = 90× LOP3.LUT + 48× SHF.R.S32.HI + 36× IMAD.SHL + 2× IMMA.S8</span></pre>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Legacy Warp MMA / Scalar Op (<code>0</code> Diffs vs CPU)</th>
+        <th>B300 SASS Lowering</th>
+        <th class="num">SM120 (ops/c/SM · Full-Chip)</th>
+        <th class="num">B300 (ops/c/SM · Full-Chip)</th>
+        <th class="num">SM120 / B300</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>BMMA_168256_XOR</code> (1b)</td>
+        <td>Emulated (<code>8× IMMA.U8 + 24× MOVM</code>)</td>
+        <td class="num"><code>629.6</code> · <code>270.68 TOPS</code></td>
+        <td class="num"><code>244.4</code> · <code>64.79 TOPS</code></td>
+        <td class="num"><strong><code>4.18×</code></strong></td>
+      </tr>
+      <tr>
+        <td><code>BMMA_168256_AND</code> (1b)</td>
+        <td>Emulated (<code>8× IMMA.U8 + 24× MOVM</code>)</td>
+        <td class="num"><code>1,266.0</code> · <code>553.76 TOPS</code></td>
+        <td class="num"><code>498.2</code> · <code>126.64 TOPS</code> (<code>343.5 W</code>)</td>
+        <td class="num"><strong><code>4.37×</code></strong></td>
+      </tr>
+      <tr>
+        <td><code>BMMA_88128_AND</code> (1b)</td>
+        <td>Emulated (<code>4× IMMA.U8 + 8× MOVM</code>)</td>
+        <td class="num"><code>793.8</code> · <code>345.53 TOPS</code></td>
+        <td class="num"><code>245.4</code> · <code>59.56 TOPS</code></td>
+        <td class="num"><strong><code>5.80×</code></strong></td>
+      </tr>
+      <tr>
+        <td><code>IMMA_16864_S4</code> (INT4)</td>
+        <td>Emulated (<code>216 insns + 2× IMMA.S8</code>)</td>
+        <td class="num"><code>219.1</code> · <code>99.26 TOPS</code></td>
+        <td class="num"><code>192.2</code> · <code>51.10 TOPS</code></td>
+        <td class="num"><strong><code>1.94×</code></strong></td>
+      </tr>
+      <tr>
+        <td><code>DFMA_SCALAR</code> (FP64 <code>1:64</code>)</td>
+        <td>Native <code>DFMA</code> (<code>63.6 cyc</code> lat)</td>
+        <td class="num"><code>4.0</code> · <code>2.106 TF</code> (<code>258.2 W</code>)</td>
+        <td class="num"><code>4.0</code> · <code>1.201 TF</code> (<code>307.2 W</code>)</td>
+        <td class="num"><strong><code>1.75×</code></strong></td>
+      </tr>
+      <tr>
+        <td><code>HMMA_16816_BF16</code> (warp)</td>
+        <td>Native warp <code>HMMA</code> (<code>1/4×</code> <code>tcgen05</code>!)</td>
+        <td class="num"><code>1,022.6</code> · <code>534.83 TF</code> (<code>380.3 W</code>)</td>
+        <td class="num"><code>2,040.7</code> · <code>574.74 TF</code> (<code>447.0 W</code>)</td>
+        <td class="num"><code>0.93×</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>tcgen05.mma</code> BF16 / FP16-acc</strong></td>
+        <td>Native <code>UTCHMMA</code> (B300 only, <code>N=256</code>)</td>
+        <td class="num"><em>(no <code>tcgen05</code> on SM120)</em></td>
+        <td class="num"><code>8,190.4</code> · <strong><code>2,307.8 TF</code></strong> (<code>660.8 / 627.2 W</code>)</td>
+        <td class="num">B300 <strong><code>4.0×</code></strong> vs warp</td>
+      </tr>
+    </tbody>
+  </table>
+  <p>
+    <em>Notes:</em> (1) Single-warp <code>ptxas</code>-emitted latencies for <code>BMMA</code> (<code>522–2,117 cyc</code> on B300) and <code>IMMA.S4</code> (<code>589.6 cyc</code>) are inflated by <code>ptxas</code>'s <code>UIADD3</code> padding around each constituent <code>IMMA</code>, so throughput (<code>ops/cyc/SM</code>) is the clean hardware comparison. (2) Neither SM120 nor B300 gives a <code>2×</code> throughput boost for FP16 accumulation (<code>1.000×</code> TFLOPS parity on both <code>HMMA</code> and <code>tcgen05</code>), though B300 <code>tcgen05</code> FP16-acc saves <code>−33.6 W</code> (<code>−5.1%</code>: <code>627.2 W</code> vs <code>660.8 W</code>) and stores each FP16 element in the low 16 bits of its own 32-bit TMEM column. (3) B300's legacy warp <code>HMMA</code> runs at exactly <code>1/4</code> of <code>tcgen05</code> (<code>574.7 TF</code> BF16 at <code>447.0 W = 40.6%</code> TDP; <code>288.5 TF</code> TF32 vs <code>1,154.2 TF</code> <code>tcgen05</code> TF32).
+  </p>
+
+  <h2><span class="idx">04</span> True B300 <code>tcgen05.shift</code> (<code>12.05 cyc</code>): Fixing the <code>ELECT</code> Peel Loop &amp; <code>~31 cyc</code> Switch Bubble</h2>
+  <p>
+    B300's <code>tcgen05.shift.cta_group::1.down [taddr]</code> (<a href="https://docs.nvidia.com/cuda/parallel-thread-execution/index.html">PTX ISA §9.7.18.9.3</a>, SASS <code>UTCSHIFT.DOWN</code>) shifts <strong>exactly 8 consecutive 32-bit TMEM columns</strong> (<code>[col .. col+7]</code>, <code>4 KB</code> across 128 rows; columns <code>8..63</code> untouched) for weight-stationary / convolution sliding windows. Probing <code>n_shifts ∈ {1, 2, 4}</code> with <code>0 / 1,024</code> errors proves a crucial topology rule: shifting occurs <strong>independently inside each of the four 32-row TMEM warp-lane groups</strong> (<code>0..31</code>, <code>32..63</code>, <code>64..95</code>, <code>96..127</code>), clamping row <code>g*32 + 31</code> in place rather than shifting across all 128 rows (<code>errs_per32_clamp = 0</code> vs <code>errs_all128_clamp = 24 / 48 / 96</code>).
+  </p>
+
+  <div class="callout amber">
+    <div class="callout-title">Errata for Note #014 (<code>UTCSHIFT.DOWN = 46.08 cy/op</code>) — The <code>if (tid == 0)</code> <code>ELECT</code> Peel-Loop Bug</div>
+    <p>
+      In <a href="gb202-vs-gb300-l2-ts-mode-setmaxnreg-and-tma-p2p.html">Note #014</a> (Section 03), we reported <code>UTCSHIFT.DOWN = 46.08 cy/op</code> (and initial front-end sweeps here saw <code>44.74 cyc</code>). Auditing the compiled SASS exposed a subtle <code>ptxas</code> trap: guarding uniform <code>tcgen05.shift</code> with <code>if (tid == 0)</code> forces <code>ptxas</code> to wrap every single <code>UTCSHIFT.DOWN</code> inside a <strong>6-instruction <code>PLOP3 / ELECT / BRA.U.ANY</code> peel loop (<code>44 cycles</code> of warp stall!)</strong>. Switching to proper <strong><code>elect.sync</code></strong> eliminates <code>BRA.U.ANY</code> completely and reveals true silicon throughput: <strong><code>12.05 cyc/op</code> (<code>340 B/cyc/SM</code> = <code>102 TB/s</code> chip-wide — <code>3.71×</code> faster!)</strong>.
+    </p>
+  </div>
+
+<pre><span class="cm">// BAD (if (tid == 0) — what caused 44.74 cyc &amp; Note #014's 46.08 cyc): 44-cyc ELECT peel loop!</span>
+/*06f0*/  PLOP3.LUT P0, PT, PT, PT, PT, 0x80, 0x8 ;
+/*0700*/  @P0 <span class="rd">ELECT</span> P2, URZ, PT ;
+/*0710*/  <span class="kw">UTCSHIFT.DOWN</span> tmem[UR12+0x100] ;
+/*0720*/  @P2 PLOP3.LUT P0, PT, P2, PT, PT, 0x8, 0x80 ;
+/*0730*/  PLOP3.LUT P2, PT, PT, PT, PT, 0x8, 0x80 ;
+/*0740*/  @P0 <span class="rd">BRA.U.ANY</span> 0x700 ;                                 <span class="cm">// 6-insn peel loop = ~44 cyc/shift!</span>
+
+<span class="cm">// CLEAN (elect.sync in exp_d_b300_tc5.sass — ZERO BRA.U.ANY, 12.05 cyc/op = 340 B/c/SM!):</span>
+/*0890*/  <span class="hi">UTCSHIFT.DOWN</span> tmem[UR10+0x100] ;                      <span class="cm">/* 0x000100000a0079e6 / 0x000fe20008010000 */</span>
+/*08a0*/  <span class="hi">UTCSHIFT.DOWN</span> tmem[UR10+0x100] ;                      <span class="cm">// 8× back-to-back at consecutive PCs</span>
+/*08b0*/  <span class="hi">UTCSHIFT.DOWN</span> tmem[UR10+0x100] ;                      <span class="cm">// 12.05 cyc/op (3.71× faster!)</span></pre>
+
+  <figure class="fig">
+    <img src="../assets/figs/fig_tcgen05_shift_fhadd_mufu.png" alt="Left: B300 tcgen05.shift measurements comparing if(tid==0) peel bug (44.74 cyc), clean elect.sync (12.05 cyc, 3.71x faster), 1:1 1-warp and 2-warp MMA+SHIFT (107.07 and 107.09 cyc showing +31 cyc hardware switch bubble), and 8x8 batched MMA+SHIFT (80.07 cyc, +16.00/shift, 2.69x less overhead). Right top: FHADD.BF16/F16 SMEM reductions (1.25x and 1.20x on B300) and VABSDIFF4 SM120 2.81x emulation slowdown. Right bottom: MATCH.ANY exact 8.00xU hardware loop cliff from U=1 to U=32.">
+    <figcaption><strong>Figure 2.</strong> (A) Clean-room B300 <code>tcgen05.shift</code> (<code>elect.sync</code>): eliminating <code>if(tid==0)</code>'s <code>ELECT</code> peel loop drops solo <code>UTCSHIFT.DOWN</code> from <code>44.74</code> to <strong><code>12.05 cyc/op</code> (<code>3.71×</code>)</strong>; independent 2-warp issue (<code>M4</code>) proves physical hardware serialization with a <strong><code>~31 cyc</code> <code>MMA↔SHIFT</code> mode-switch bubble</strong> that <code>8×8</code> batching amortizes by <strong><code>2.69×</code></strong>. (B1) 4-cycle <code>FHADD</code>/<code>FHADD.BF16</code> yields <code>1.20–1.25×</code> B300 SMEM reduction speedups while SM120's removal of <code>VABSDIFF4</code> costs <code>2.81×</code>. (B2) <code>MATCH.ANY</code> follows an exact <code>8.00 × U</code> cycle law on both chips (<code>32×</code> cliff).</figcaption>
+  </figure>
+
+  <table>
+    <thead>
+      <tr>
+        <th>B300 <code>tcgen05.shift</code> Clean-Room Test (<code>elect.sync</code>, 1 SM, 3 Rds)</th>
+        <th class="num"><code>if (tid==0)</code></th>
+        <th class="num"><strong><code>elect.sync</code> (True)</strong></th>
+        <th>Hardware Mechanism Proven</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl">
+        <td><strong><code>M0_SHIFT_alone_elect</code></strong> (8× back-to-back <code>UTCSHIFT</code>)</td>
+        <td class="num"><code>44.74 cyc</code> (<code>91.6 B/c</code>)</td>
+        <td class="num"><strong><code>12.05 cyc</code> (<code>340 B/c</code>)</strong></td>
+        <td><strong><code>3.71×</code> faster (<code>102 TB/s</code> chip)</strong> — fixes Note #014!</td>
+      </tr>
+      <tr>
+        <td><code>M1_MMA_N128_alone_elect</code> (<code>128×128×16</code> FP16→F32)</td>
+        <td class="num"><code>64.02 cyc</code></td>
+        <td class="num"><code>64.08 cyc</code></td>
+        <td>Exact <code>64 cyc</code> <code>UTCHMMA</code> baseline</td>
+      </tr>
+      <tr>
+        <td><code>M2_N128 + SH_1to1_elect</code> (1w, disjoint cols <code>[0..127]</code> vs <code>[256..263]</code>)</td>
+        <td class="num"><code>107.02 cyc</code> (<code>+43.00</code>)</td>
+        <td class="num"><strong><code>107.07 cyc</code> (<code>+43.00</code>)</strong></td>
+        <td><code>12.0 cyc</code> shift + <strong><code>31.0 cyc</code> <code>MMA↔SHIFT</code> switch bubble</strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>M3_N128 + SH_batched8x8</code></strong> (8× MMA then 8× SHIFT, disjoint)</td>
+        <td class="num"><em>(untested)</em></td>
+        <td class="num"><strong><code>80.07 cyc</code> (<code>+16.00/sh</code>)</strong></td>
+        <td><code>(8×12 + 32)/8 = +16.0</code> — <strong>batching cuts cost <code>2.69×</code>!</strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>M4_N128 + SH_2WARP_INDEP</code></strong> (Warp 0 = MMA, Warp 1 = SHIFT)</td>
+        <td class="num"><em>(untested)</em></td>
+        <td class="num"><strong><code>107.09 cyc</code> (<code>+43.01</code>)</strong></td>
+        <td><strong>Zero compiler barriers</strong> → proves hardware serialization!</td>
+      </tr>
+      <tr>
+        <td><code>M5_MMA_N256_alone_elect</code> (<code>128×256×16</code>)</td>
+        <td class="num"><code>128.02 cyc</code></td>
+        <td class="num"><code>128.09 cyc</code></td>
+        <td>Exact <code>128 cyc</code> baseline</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>M6_N256 + SH_2WARP_INDEP</code></strong> (Warp 0 = N256, Warp 1 = SHIFT)</td>
+        <td class="num"><code>171.02 cyc</code> (<code>+43.00</code>)</td>
+        <td class="num"><strong><code>171.11 cyc</code> (<code>+43.02</code>)</strong></td>
+        <td>Confirms flat <code>12 + 31 = +43 cyc</code> switch+shift penalty</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2><span class="idx">05</span> Undocumented <code>FHADD</code> &amp; <code>FHADD.BF16</code>: Exhaustive <code>2.1M</code> IEEE Audit, <code>4</code>-Cycle Latency &amp; Real SMEM Speedup</h2>
+  <p>
+    Earlier work in <code>blackwell-isa/docs/DUAL_FP16_SILICON_2026-11-11.md</code> and <a href="gb202-undocumented-silicon.html">Note #004</a> proved that the undocumented mixed-precision instruction <code>FHADD</code> / <code>FHADD.BF16</code> (<code>Rd = cvt_f32(Ra.H{0|1}) + Rb</code>, encoded by setting high-word control bits on <code>FADD</code> <code>0x7221</code>: <code>hi[17]=0x20000</code> enables F16 <code>FHADD</code>, <code>hi[18]=0x40000</code> selects <code>BF16</code>, and <code>hi[19]=0x80000</code> selects <code>.H1</code> else <code>.H0</code>) executes functionally across 5,632 test values on B300 and B200. However, SM120 support, exhaustive IEEE edge cases (subnormals, FTZ, <code>-0.0 + -0.0</code>), pipeline latency, ALU overlap, and real speedup against <code>ptxas</code> remained unmeasured.
+  </p>
+  <p>
+    <strong>Watch out for the <code>ptxas</code> commutative swap trap when binary-patching <code>FADD → FHADD</code>:</strong> Because <code>FADD</code> is commutative, <code>ptxas</code> freely swaps <code>Ra ↔ Rb</code> (<code>FADD R9, R4, R3</code> where <code>R4 = b_in</code>, <code>R3 = a_in</code>). A naive bit-mask patch that forgets to verify <code>Ra == packed_half_reg</code> silently feeds the FP32 accumulator into the half-unpacker! Explicitly enforcing <code>Ra = a_in, Rb = b_in</code> produces clean SASS verified by <code>cuobjdump</code>:
+  </p>
+
+<pre><span class="cm">// Binary-patched FHADD.BF16 SMEM reduction loop on B300 (exp_c_b300_bf16_h1.cubin — 1 insn/elem!)</span>
+/*0280*/  <span class="kw">FHADD.BF16</span> R10, R14.reuse, R10 ;   <span class="cm">/* lo=0x0000000a0e0a7221  hi=0x041fe200000<span class="hi">6</span>0000 (.H0) */</span>
+/*0290*/  <span class="kw">FHADD.BF16</span> R11, R14.H1,    R11 ;   <span class="cm">/* lo=0x0000000b0e0b7221  hi=0x000fe200000<span class="hi">e</span>0000 (.H1) */</span>
+
+<span class="cm">// Compare against stock ptxas (2 insns/elem, NOT 3!):</span>
+<span class="cm">//   BF16: IMAD.U32 R18, R14.reuse, 0x10000, RZ  +  LOP3.LUT R20, R14, 0xffff0000  +  2× FADD</span>
+<span class="cm">//   F16 : HADD2.F32 R18, -RZ, R14.H0_H0         +  HADD2.F32 R20, -RZ, R14.H1_H1  +  2× FADD</span></pre>
+
+  <p>
+    <strong>Exhaustive <code>65,536 × 8 Rb</code> semantics (<code>2,097,152</code> outputs per GPU):</strong> Sweeping all <code>65,536</code> 16-bit bit patterns in the active half (with non-zero decoys in the inactive half) against 8 adversarial FP32 <code>Rb</code> inputs (<code>+0.0</code>, <code>-0.0</code>, <code>+1.0</code>, <code>-1.0</code>, <code>2^-24 + 1 ULP</code> RNE tie, FP32 subnormal <code>0x00000005</code>, near-<code>FLT_MAX</code> <code>0x7f7ffff0</code>, <code>+Inf</code>) yields <strong><code>0 / 524,288</code> mismatches</strong> on every variant (<code>f16_h0</code>, <code>f16_h1</code>, <code>bf16_h0</code>, <code>bf16_h1</code>) on <em>both</em> B300 and SM120, with identical cross-chip <code>FNV64</code> hashes (<code>0xaee914be9ff10709</code> for F16 <code>.H0/.H1</code>; <code>0x8f4db21066c6174e</code> for BF16 <code>.H0/.H1</code>). This proves full IEEE-754 RNE arithmetic with <strong>full subnormal support (NO FTZ on F16, BF16, or FP32 subnormals)</strong> and exact <code>-0.0 + -0.0 = -0.0</code>.
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th><code>FHADD</code> / <code>FHADD.BF16</code> Timing &amp; Overlap Audit (3-Bar GTO-Safe, 16w/SM)</th>
+        <th class="num">SM120 (<code>sm_120a</code>)</th>
+        <th class="num">B300 (<code>sm_103a</code>)</th>
+        <th>Silicon Verdict</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl">
+        <td><strong>Exact Pipeline Latency (<code>stall=1..8</code>, <code>exp=800.0</code>)</strong></td>
+        <td class="num"><code>st1..3=FAIL</code>, <strong><code>st4=PASS</code></strong></td>
+        <td class="num"><code>st1..3=FAIL</code>, <strong><code>st4=PASS</code></strong></td>
+        <td><strong>Exact <code>4</code> cycles</strong> (identical to <code>FADD</code>; zero unpack penalty!)</td>
+      </tr>
+      <tr>
+        <td>Reg-Resident Rate: <code>FADD</code> / <code>FHADD</code> / <code>FHADD.BF16</code></td>
+        <td class="num"><code>0.993</code> / <code>0.979</code> / <code>1.034 c</code></td>
+        <td class="num"><code>1.190</code> / <code>1.190</code> / <code>1.190 c</code></td>
+        <td><strong><code>1.00×</code> full FP32 pipe rate</strong> (incl. loop branch)</td>
+      </tr>
+      <tr>
+        <td><code>1:1</code> Overlap <code>+ FFMA</code> (<code>FADD</code> vs <code>FHADD.BF16</code>)</td>
+        <td class="num"><code>2.350</code> vs <code>2.340 c/pair</code></td>
+        <td class="num"><code>2.629</code> vs <code>2.629 c/pair</code></td>
+        <td><strong><code>0%</code> overlap</strong> (same physical FP32 ALU pipe as <code>FADD</code>)</td>
+      </tr>
+      <tr>
+        <td><code>1:1</code> Overlap <code>+ HFMA2.BF16</code> (<code>FADD</code> vs <code>FHADD.BF16</code>)</td>
+        <td class="num"><code>4.192</code> vs <code>4.192 c/pair</code></td>
+        <td class="num"><code>3.749</code> vs <code>3.747 c/pair</code></td>
+        <td><strong><code>0%</code> overlap</strong> (<code>SOLO HFMA2 = 2.03 / 2.07 cyc</code>)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>SMEM Reduction BF16 (<code>ptxas</code> → <code>FHADD.BF16</code>)</strong></td>
+        <td class="num"><code>4.382 → 4.004 c</code> (<code>1.09×</code>)</td>
+        <td class="num"><strong><code>4.299 → 3.435 c</code> (<code>1.25×</code>)</strong></td>
+        <td>Real win on B300 (cuts 2→1 ALU insn/elem)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>SMEM Reduction F16 (<code>ptxas</code> → <code>FHADD</code>)</strong></td>
+        <td class="num"><code>4.005 → 4.004 c</code> (<code>1.00×</code>)</td>
+        <td class="num"><strong><code>4.126 → 3.445 c</code> (<code>1.20×</code>)</strong></td>
+        <td><code>ptxas</code> uses fast <code>HADD2.F32</code>; SM120 is <code>LDS</code>-bound</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2><span class="idx">06</span> 18-Op <code>MUFU</code> Truth Table (<code>B300 == SM120</code>), <code>TANH.*x2</code> Trap &amp; GTO Barrier Discipline</h2>
+  <p>
+    Xie &amp; Su's <em>SFU-Sim</em> (<a href="https://arxiv.org/abs/2611.13879">arXiv:2611.13879v1</a>, Nov 2026) reverse-engineered bit-exact piecewise-quadratic MUFU models on <code>sm_80</code>, <code>sm_89</code>, and <code>sm_120</code>, but did not test datacenter B300 (<code>sm_103a</code>); our <a href="b300-sm120-bit-exact-determinism-and-native-w4a8.html">Note #015</a> checked 3 SFU ops (<code>768</code> inputs) across B300 and SM120, and <a href="b300-sm103a-execution-map.html">Note #007</a> exposed B300's <code>EX2.BF16x2</code> FA4 regression. Sweeping all <strong>18 PTX approximate SFU ops</strong> across <code>N = 1,048,576</code> inputs (plus an independent clean-room <code>N = 262,144</code> adversarial sweep covering <code>±0</code>, min/max subnormals, <code>1±ε</code>, <code>±126..±128</code>, <code>±FLT_MAX</code>, <code>±Inf</code>, <code>qNaN</code>/<code>sNaN</code>, and all 65,536 16-bit encodings) proves two decisive architectural facts:
+  </p>
+  <ol>
+    <li><strong><code>18 / 18</code> Bit-Exact <code>B300 == SM120</code> SFU Determinism (<code>0</code> bit diffs):</strong> Every single SHA-256 hash matches identically between GB300 (<code>sm_103a</code>) and GB202 (<code>sm_120a</code>) — <em>even</em> for <code>EX2.F16x2</code> and <code>EX2.BF16x2</code>, where B300 executes a single packed <code>MUFU.EX2.BF16x2</code> instruction while SM120 emits two scalar ops.</li>
+    <li><strong>B300's <code>2×</code> SFU Upgrade Is Strictly <code>EX2</code>-Exclusive — and <code>MUFU.TANH.*x2</code> Does Not Exist:</strong> B300 doubles SFU throughput (<code>4.01 cyc/wop/SMSP = 8.0 elem/c</code>, latency <code>14.03 cyc</code> vs <code>18.03 cyc</code>) <em>only</em> for the <code>EX2</code> family. Every other SFU op stays at <code>8.01 cyc/wop/SMSP</code> (<code>4.0 elem/c</code>), and PTX <code>tanh.approx.{f16x2|bf16x2}</code> lowers to <strong>two scalar <code>MUFU.TANH</code> ops + <code>PRMT</code></strong> on <em>both</em> chips (<code>16.01–16.02 cyc/wop/SMSP</code> = <strong><code>1.00×</code></strong> of <code>TANH.F32</code>):</li>
+  </ol>
+
+<pre><span class="cm">// B300 sm_103a (suite3_b300.sass): EX2.BF16x2 is native packed, but TANH.BF16x2 has NO hardware x2 opcode!</span>
+/*00e0*/  <span class="hi">MUFU.EX2.BF16x2</span> R0, R2 ;                              <span class="cm">// 8.01 cyc/wop/SMSP (8.0 elem/c on B300 vs 4.0 SM120)</span>
+<span class="cm">// vs tanh.approx.bf16x2 on BOTH B300 and SM120:</span>
+/*00e0*/  <span class="rd">MUFU.TANH.BF16</span>  R0, R2 ;                              <span class="cm">// low half  (8.01 cyc)</span>
+/*00f0*/  <span class="rd">MUFU.TANH.BF16</span>  R9, R2.H1 ;                           <span class="cm">// high half (8.01 cyc)</span>
+/*0100*/  PRMT            R9, R0, 0x5410, R9 ;                  <span class="cm">// pack → 16.01 cyc/wop = 4.0 elem/c (1.00× TANH.F32!)</span></pre>
+
+  <table>
+    <thead>
+      <tr>
+        <th>18-Op <code>MUFU</code> Family (PTX Approx)</th>
+        <th class="num">SM120 Lat / Rate</th>
+        <th class="num">B300 Lat / Rate</th>
+        <th class="num">B300 / SM120</th>
+        <th><code>B300 == SM120</code> Hash &amp; Clean-Room Max ULP</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl">
+        <td><strong><code>EX2.F32(ftz)</code></strong></td>
+        <td class="num"><code>18.03</code> / <code>8.01 c</code></td>
+        <td class="num"><strong><code>14.03</code> / <code>4.01 c</code></strong></td>
+        <td class="num"><strong><code>2.00×</code></strong></td>
+        <td><strong>EXACT</strong> (<code>164432d2…</code>) · <code>maxULP = 2</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>EX2.F16</code> / <code>EX2.BF16(ftz)</code></strong></td>
+        <td class="num"><code>18.07</code> / <code>8.01 c</code></td>
+        <td class="num"><strong><code>14.23</code> / <code>4.01 c</code></strong></td>
+        <td class="num"><strong><code>2.00×</code></strong></td>
+        <td><strong>EXACT</strong> (<code>65,536/65,536</code>) · <code>maxULP = 1</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>EX2.F16x2</code> / <code>EX2.BF16x2(ftz)</code></strong></td>
+        <td class="num"><code>18.67</code> / <code>16.02 c</code></td>
+        <td class="num"><strong><code>18.41</code> / <code>8.01 c</code></strong></td>
+        <td class="num"><strong><code>2.00×</code></strong></td>
+        <td><strong>EXACT</strong> (<code>33325b77…</code>) · B300 packed == SM120 scalar</td>
+      </tr>
+      <tr>
+        <td><code>TANH.F32</code></td>
+        <td class="num"><code>18.03</code> / <code>8.01 c</code></td>
+        <td class="num"><code>18.03</code> / <code>8.01 c</code></td>
+        <td class="num"><code>1.00×</code></td>
+        <td><strong>EXACT</strong> (<code>2a643a34…</code>) · <code>maxULP = 125</code> (<code>max_abs 7.46e-6</code>)</td>
+      </tr>
+      <tr>
+        <td><code>TANH.F16</code> / <code>TANH.BF16</code></td>
+        <td class="num"><code>18.07</code> / <code>8.01 c</code></td>
+        <td class="num"><code>18.23</code> / <code>8.01 c</code></td>
+        <td class="num"><code>1.00×</code></td>
+        <td><strong>EXACT</strong> (<code>65,536/65,536</code>) · <code>maxULP = 1</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>TANH.F16x2</code> / <code>TANH.BF16x2</code></strong></td>
+        <td class="num"><code>18.67</code> / <code>16.02 c</code></td>
+        <td class="num"><code>18.66</code> / <code>16.01 c</code></td>
+        <td class="num"><code>1.00×</code></td>
+        <td><strong>EXACT</strong> (<code>689c84f3…</code>) · <strong>NO HW <code>x2</code> op!</strong> (<code>2×</code> scalar + <code>PRMT</code>)</td>
+      </tr>
+      <tr>
+        <td><code>LG2.F32(ftz)</code></td>
+        <td class="num"><code>18.03</code> / <code>8.01 c</code></td>
+        <td class="num"><code>18.03</code> / <code>8.01 c</code></td>
+        <td class="num"><code>1.00×</code></td>
+        <td><strong>EXACT</strong> (<code>29b87a51…</code>) · <code>18 ULP (|y|≥0.1)</code> · <code>23.9M</code> near <code>x=1</code></td>
+      </tr>
+      <tr>
+        <td><code>SIN.F32(ftz)</code> / <code>COS.F32(ftz)</code></td>
+        <td class="num"><code>22.16</code> / <code>8.01 c</code></td>
+        <td class="num"><code>23.97</code> / <code>8.01 c</code></td>
+        <td class="num"><code>1.00×</code></td>
+        <td><strong>EXACT</strong> (<code>d4229b54…</code>) · <strong><code>SIN 1,263 ULP (|y|≥0.1)</code></strong> · <code>4.29B</code> near <code>kπ</code></td>
+      </tr>
+      <tr>
+        <td><code>RCP</code> / <code>RSQ</code> / <code>SQRT.F32(ftz)</code></td>
+        <td class="num"><code>18–29</code> / <code>8.01 c</code></td>
+        <td class="num"><code>18–29</code> / <code>8.01 c</code></td>
+        <td class="num"><code>1.00×</code></td>
+        <td><strong>EXACT</strong> · <code>maxULP = 1</code></td>
+      </tr>
+      <tr>
+        <td><code>RCP64H(ftz)</code> / <code>RSQ64H(ftz)</code></td>
+        <td class="num"><code>18.0–18.4</code> / <code>8.02 c</code></td>
+        <td class="num"><code>18.0–18.4</code> / <code>8.00 c</code></td>
+        <td class="num"><code>1.00×</code></td>
+        <td><strong>EXACT</strong> · <code>3 / 2 hi32 ULP</code> (<code>max_rel ≤ 9.77e-7</code>)</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="callout">
+    <div class="callout-title">Microbenchmarking Discipline: Blackwell's GTO <code>t0</code> Barrier Race &amp; Honest <code>SIN</code> ULP Bounds</div>
+    <p>
+      <strong>1. Always use 3 barriers for per-SMSP <code>clock64()</code> loops:</strong> If a kernel executes <code>__syncthreads(); t0 = clock64();</code> and enters a 16-warp loop without a barrier <em>after</em> reading <code>t0</code>, Blackwell's greedy-then-oldest (GTO) scheduler lets rival warps on SMSP 0 race ahead before Warp 0 timestamps <code>t0</code> — producing physically impossible <code>&lt; 4.00 cyc</code> readouts (<code>2.18–3.18 cyc</code> for <code>4× FFMA</code> on B300) that inflate naive <code>MUFU+FFMA</code> overlap percentages! Inserting a 3rd barrier (<code>__syncthreads(); t0 = clock64(); __syncthreads();</code>) kills the race cleanly: <strong><code>FFMA(x4)_3bar = 4.89 cyc</code> (B300) / <code>4.91 cyc</code> (SM120)</strong>. (Notice that <code>MUFU | 2×FFMA2</code> and <code>MUFU | 4×HFMA2</code> concurrency remain near-complete as established in <a href="sm120-alu-subunits.html">Note #005</a> and <a href="b300-sm103a-execution-map.html">Note #007</a>.)<br>
+      <strong>2. Report <code>SIN</code>/<code>LG2</code> ULP bounds with explicit domain filters:</strong> Near zero crossings (<code>x ≈ kπ</code> for <code>SIN</code>, <code>x ≈ 1</code> for <code>LG2</code>), absolute errors of <code>~7–9×10⁻⁶</code> translate into millions/billions of ULPs; even restricting strictly to <code>|y| ≥ 0.1</code> across <code>|x| ≤ 100</code>, <code>MUFU.SIN</code> reaches <strong><code>1,263 ULP</code></strong> (<code>max_abs = 9.643e-6</code>) while <code>MUFU.LG2</code> reaches <code>18 ULP</code> (<code>max_abs = 7.752e-6</code>).
+    </p>
+  </div>
+
+  <h2><span class="idx">07</span> Exotic ALU Split: SM120 <code>VABSDIFF4</code> Removal (<code>2.81×</code>), <code>DP4A &gt; IMMA</code>, <code>MATCH.ANY 8×U</code> &amp; <code>SPARSIFY</code></h2>
+  <p>
+    Closing our census with Blackwell's remaining integer/bit primitives reveals one unexpected B300-only win, one hardware-loop cliff shared identically across both dies, and one clean negative result (all verified with 3-barrier GTO-safe harnesses and <code>0</code> memcheck errors):
+  </p>
+
+<pre><span class="cm">// B300 sm_103a (probe_sass_sm103.sass): native 1-insn VABSDIFF4 (2.07 cyc/wop/SMSP)</span>
+/*00b0*/  <span class="hi">VABSDIFF4.U8.ACC</span> R5, R8, R9, R5 ;                     <span class="cm">/* 0x0000000908057215 */</span>
+
+<span class="cm">// SM120 sm_120a (probe_sass_sm120.sass): physically REMOVED — 5-insn software emulation (5.82 cyc, 2.81× slower!)</span>
+/*00a0*/  <span class="rd">VIMNMX.U8x4</span> R0, R8.reuse, R9.reuse, !PT ;             <span class="cm">// max(a, b) per byte</span>
+/*00b0*/  <span class="rd">VIMNMX.U8x4</span> R5, R8, R9, PT ;                          <span class="cm">// min(a, b) per byte</span>
+/*00d0*/  <span class="rd">VIADD.U8x4</span>  R0, R0, -R5 ;                             <span class="cm">// |a - b| per byte</span>
+/*00e0*/  <span class="rd">IDP.4A.U8.U8</span> R5, R0, UR6, RZ ;                        <span class="cm">// horizontal sum with 0x01010101</span>
+/*0120*/  <span class="rd">IADD</span>        R5, R5, R6 ;                              <span class="cm">// accumulate</span></pre>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Exotic ALU Engine (3-Bar GTO-Safe, 16w/SM)</th>
+        <th class="num">B300 (<code>sm_103a</code>)</th>
+        <th class="num">SM120 (<code>sm_120a</code>)</th>
+        <th>Silicon Verdict</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl">
+        <td><strong><code>VABSDIFF4.U8.ADD</code></strong></td>
+        <td class="num"><strong><code>2.07 cyc/SMSP</code></strong> (native)</td>
+        <td class="num"><strong><code>5.82 cyc/SMSP</code></strong> (5-insn emu)</td>
+        <td><strong>Physically removed on SM120 (<code>2.81×</code> slower than B300!)</strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>DP4A.S8.S8</code> (<code>IDP.4A.S8.S8</code>)</strong></td>
+        <td class="num"><strong><code>2.07 cyc/SMSP</code></strong> (<code>512 op/c/SM</code>)</td>
+        <td class="num"><code>2.04 cyc/SMSP</code> (<code>512 op/c/SM</code>)</td>
+        <td>Native on both — <strong>strictly beats B300 <code>IMMA.S8</code> (<code>504 op/c/SM</code>)!</strong></td>
+      </tr>
+      <tr>
+        <td><code>MATCH.ANY</code> (<code>U = 1, 2, 4, 8, 16, 32</code>)</td>
+        <td class="num"><code>8.05 / 16.08 / 32.01 / 64.05 / 127.98 / 255.97 c</code></td>
+        <td class="num"><code>8.04 / 16.05 / 32.05 / 64.05 / 128.06 / 256.07 c</code></td>
+        <td>Exact <strong><code>8.00 × U</code></strong> hardware loop (<strong><code>32×</code> cliff</strong> on high-entropy keys!)</td>
+      </tr>
+      <tr>
+        <td><code>SPARSIFY</code> (negative check)</td>
+        <td class="num">absent from <code>sm103a.json</code></td>
+        <td class="num"><code>_SCHED_ONLY_SPARSIFY_150</code></td>
+        <td><strong>Honest negative:</strong> internal scheduler stub only; not executable</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>Practical Engineering Checklist &amp; Prior-Art References</h3>
+  <ul>
+    <li><strong>Do not run shipping <code>cuBLAS 13.6</code> Ozaki FP64 on B300:</strong> Until upgrading to FP8/FP4 Ozaki-II (<a href="https://arxiv.org/abs/2603.10634">arXiv:2603.10634v2</a>, <a href="https://arxiv.org/abs/2606.23698">arXiv:2606.23698v3</a>, <a href="https://arxiv.org/abs/2609.37693">arXiv:2609.37693v1</a>) or newer <code>CUDA 13.4+</code> libraries, B300's official FP64 emulation stays bottlenecked by INT8 <code>IMMA</code> at <code>2.26–2.52 TFLOPS</code> — slower than a 400 W workstation RTX PRO 6000 by <code>5.80×–7.24×</code>.</li>
+    <li><strong>Always issue <code>tcgen05.shift</code> with <code>elect.sync</code> and batch consecutive shifts:</strong> Never guard <code>UTCSHIFT.DOWN</code> with <code>if (tid == 0)</code> (<code>3.71×</code> <code>ELECT</code> peel penalty), and batch shifts (<code>8×8</code> amortizes the <code>~31 cyc</code> <code>MMA↔SHIFT</code> switch bubble <code>2.69×</code>, from <code>+43.0</code> down to <code>+16.0 cyc/shift</code>).</li>
+    <li><strong>Use <code>FHADD.BF16</code> in custom B300 SMEM reductions (<code>1.20–1.25×</code>), keep <code>EX2</code> over <code>TANH</code> on B300 (<code>2×</code> SFU), and avoid <code>MATCH.ANY</code> on high-entropy keys (<code>32×</code> cliff).</strong></li>
+    <li><strong>Prior Art Credited:</strong> Zand, Nguyen &amp; Runesha (<a href="https://arxiv.org/abs/2610.41919">arXiv:2610.41919v2</a>); T.-R. Chen (<a href="https://arxiv.org/abs/2608.11693">arXiv:2608.11693v2</a>); Xie &amp; Su, <em>SFU-Sim</em> (<a href="https://arxiv.org/abs/2611.13879">arXiv:2611.13879v1</a>); Uchino, Ozaki &amp; Imamura (<a href="https://arxiv.org/abs/2603.10634">arXiv:2603.10634v2</a>); Matsuoka (<a href="https://arxiv.org/abs/2606.23698">arXiv:2606.23698v3</a>); Mazumder, Calotoiu &amp; Hoefler (<a href="https://arxiv.org/abs/2609.37693">arXiv:2609.37693v1</a>); <code>blackwell-isa/docs/DUAL_FP16_SILICON_2026-11-11.md</code>; Notes <a href="gb202-undocumented-silicon.html">#004</a>, <a href="sm120-alu-subunits.html">#005</a>, <a href="b300-sm103a-execution-map.html">#007</a>, <a href="gb202-vs-gb300-l2-ts-mode-setmaxnreg-and-tma-p2p.html">#014</a>, <a href="b300-sm120-bit-exact-determinism-and-native-w4a8.html">#015</a>.</li>
+  </ul>
+
+  <div class="post-nav">
+    <!-- Update left link to #019 and right link to #017 once #016/#017 are promoted from staging -->
+    <a href="../index.html#posts">← all blackwellsmatter field notes</a>
+    <a href="b300-sm120-bit-exact-determinism-and-native-w4a8.html">#015 b300 == sm120 determinism &amp; native w4a8 →</a>
+  </div>
+</article>
+
+<footer class="footer">
+  <div class="footer-inner">
+    <div>blackwellsmatter.com · #018 · 2026-12-12</div>
+    <div class="footer-links">
+      <a href="../index.html">notes</a>
+      <a href="../card.html?card=16">x-card</a>
+      <a href="https://github.com/kacper-daftcode/blackwell-isa">blackwell-isa</a>
+      <a href="https://github.com/kacper-daftcode/cubit">cubit</a>
+      <a href="https://github.com/kacper-daftcode/vLLM-Moet">vLLM-Moet</a>
+      <a href="mailto:kacper@daftcode.com">kacper@daftcode.com</a>
+    </div>
+  </div>
+</footer>
+<!--/email_off-->
+</body>
+</html>

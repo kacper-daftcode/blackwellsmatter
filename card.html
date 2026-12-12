@@ -62,6 +62,10 @@
     <button class="tab-btn" data-card="11" onclick="setCard(11, this)">#013 · tcgen05 Port-B &amp; A-Coll</button>
     <button class="tab-btn" data-card="12" onclick="setCard(12, this)">#014 · GB202 2.5× L2 &amp; TS Mode</button>
     <button class="tab-btn" data-card="13" onclick="setCard(13, this)">#015 · B300==SM120 &amp; HW W4A8</button>
+    <button class="tab-btn" data-card="14" onclick="setCard(14, this)">#016 · B300 15/16 GPC &amp; VMM</button>
+    <button class="tab-btn" data-card="15" onclick="setCard(15, this)">#017 · CLC, Sleep &amp; Defer-Block</button>
+    <button class="tab-btn" data-card="16" onclick="setCard(16, this)">#018 · B300 Ozaki, Sleds &amp; MUFU</button>
+    <button class="tab-btn" data-card="17" onclick="setCard(17, this)">#019 · TMU, tcgen05||TEX &amp; RT</button>
   </div>
   <div style="color: var(--dim);">Tip: append <code>?clean=1</code> for chrome-free 16:9 X screenshot</div>
 </div>
@@ -270,6 +274,54 @@ const CARDS = [
       ["KL 0.177", "W4A8-MSE (4.25 BPW)", "Clean 16k Wiki+C4+Code (<NVFP4)", false],
     ],
     foot: "HGX B300 sm_103a · RTX PRO 6000 sm_120a · Real 5L Qwen3-8B (V=32k) · clean 16,352-tok 186L eval · 2026-12-09"
+  },
+  {
+    credit: "note #016 · b300 15/16 gpc clock-stretcher · greenctx · ce l2 · vmm tlb",
+    title: "B300's NVML-Invisible 15/16 GPC Clock-Stretcher, CE L2 & VMM",
+    sub: "148-SM 8-GPC map · IMMA/DMMA bypass · 40+108 & 96+52 zero-leak GreenCtx · H2D/D2H 0% L2 evict · 50:50 TMA||CE · 0.0 µs Same-1G TLB",
+    cols: [
+      ["15/16 (−6.25%)", "B300 PER-GPC TC STRETCHER", "1905 vs 2032.5 MHz · NVML blind · IMMA/DMMA bypass", true],
+      ["40+108 / 96+52", "ZERO-LEAK GREENCTX SPLITS", "0/8 GPCs fractured (+0.00%) vs +6.47% on 15/17", false],
+      ["6.55 TB/s · 7.07×", "CE L2 BYPASS & DRAM LAT", "H2D/D2H 0% evict · 1.97× HBM3e · 50:50 TMA||CE", false],
+      ["0.0 µs / 102×", "VMM TLB & O(N_HANDLES)", "Same-1GiB-PDE 0 spikes >2× · 75.4× B300 / 102× SM120", false],
+    ],
+    foot: "HGX B300 sm_103a (1100 W) · RTX PRO 6000 sm_120a (400 W) · 0 memcheck err · 2.53× SM120 / 1.80× B300 COMP D2D · 2026-12-12"
+  },
+  {
+    credit: "note #017 · b300 clc arbiter · nanosleep.syncs · bar.sync.defer_blocking · pdl trap",
+    title: "Blackwell CLC Arbiter, NANOSLEEP.SYNCS & Defer-Blocking",
+    sub: "Die-A CLC (+184–191 cyc, 24.6 µs preempt) · B300 7,837-cyc watchdog · CS2R/64×FFMA −50 µs slip · +14.9% sleep boost · PDL bug",
+    cols: [
+      ["+184–191 cy", "B300 DIE-A CLC ARBITER", "76 vs 72 SM · 24.6 µs preempt (1037×)", true],
+      ["7,837 cyc", "B300 NANOSLEEP.SYNCS", "SM-clk 0.00% drift vs SM120 1.05 ms", false],
+      ["−50,048 ns", "BAR.SYNC.DEFER_BLOCKING", "CS2R, CS2UR & 64× FFMA slip past!", false],
+      ["+14.86%", "SM120 WARP-SLEEP BOOST", "+10.5% DVFS × +4.0% SMSP · +1.44% B300", false],
+    ],
+    foot: "HGX B300 sm_103a (148 SM, 1100 W) · RTX PRO 6000 sm_120a (188 SM, 400 W) · RedTeam-B verified · 2026-12-12"
+  },
+  {
+    credit: "note #018 · b300 ozaki fp64 · utcimma trap · tcgen05.shift · fhadd · 18-op mufu",
+    title: "400 W SM120 Beats 1100 W B300 7.2× on cuBLAS Ozaki FP64",
+    sub: "cuBLAS 13.6 Ozaki rides INT8 IMMA · UTCIMMA hi[8]=1 traps rc=715 · 0-sled DMMA 3.03× · true 12.05c UTCSHIFT · 4c FHADD · 18/18 MUFU",
+    cols: [
+      ["5.80–7.24×", "SM120 BEATS B300 OZAKI", "16.34/14.60 vs 2.26/2.52 TF (INT8 5.83×)", true],
+      ["3.03× / 715", "0-SLED DMMA & UTCIMMA", "445.8→147.3c (1w) · IMMA 65.14c/SMSP", false],
+      ["12.05c / +31", "TRUE tcgen05.shift", "elect.sync 102 TB/s (3.71×, #014 errata)", false],
+      ["0/2.1M · 18", "4-CYC FHADD & MUFU", "1.25× B300 SMEM · VABSDIFF4 2.81×", false],
+    ],
+    foot: "HGX B300 sm_103a (1100 W, cuBLAS 13.6) · RTX PRO 6000 sm_120a (400 W) · 0 memcheck err · 2026-12-12"
+  },
+  {
+    credit: "note #019 · gb202 vs gb300 tmu · tcgen05 || tex · mufu.tanh · sm120 4th-gen rt",
+    title: "Blackwell Half-Bus TMU, tcgen05 || TEX & 399 W RT Core",
+    sub: "B300 64 B/cy TMU (0.50× TLD, 1.00× TEX.Lin) · 1-SM η=1.9998 vs 1100W −107 MHz · MUFU.TANH kills TEX-LUT · RT 399 W & 24-SM pile-up",
+    cols: [
+      ["0.50× / 1.00×", "B300 HALF-BUS TMU", "64 B/cy read · TEX.Lin full · 2× f16/8b", true],
+      ["1.9998 → 1.629", "tcgen05 || TEX (B300)", "99.98% 1-SM vs 1100W −107 MHz (−7.5%)", false],
+      ["0.76×–0.96×", "TEX-LUT VS MUFU.TANH", "TANH beats EX2+RCP 1.33–1.73× · −396MHz", false],
+      ["399 W / η=1.109", "SM120 4TH-GEN RT CORE", "+55W > 509TF HMMA · 24/188 SM · GreenCtx", false],
+    ],
+    foot: "HGX B300 sm_103a (1100 W) · RTX PRO 6000 sm_120a (400 W) · OptiX 9.1.2 · 0 memcheck err · 2026-12-12"
   }
 ];
 

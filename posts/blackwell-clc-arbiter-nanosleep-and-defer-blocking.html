@@ -1,0 +1,714 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>#017 Inside Blackwell's Scheduling &amp; Sleep Silicon: B300 Centralized Die-A CLC Arbiter, NANOSLEEP.SYNCS Watchdog, BAR.SYNC.DEFER_BLOCKING Slip-Past &amp; Power-Cap Warp Sleep — blackwellsmatter.com</title>
+<meta name="description" content="Bare-metal silicon characterization of Blackwell scheduling, hardware sleep, and deferred barrier physics across HGX B300 (sm_103a) and RTX PRO 6000 (sm_120a): centralized Die-A CLC arbiter (+184-191 cyc NV-HBI tax across 1-CTA SELFCAST and 2-CTA BROADCAST, honest 0-100 us skew crossover, 24.6 us full-chip preemption), counterless nanosleep.u32 %globaltimer carry-out bit-edge circuit, B300's SM-clocked 7,837-cycle NANOSLEEP.SYNCS watchdog vs SM120's 1.049 ms timer, BAR.SYNC.DEFER_BLOCKING coupled-pipe slip-past (-50,048 ns across CS2R, CS2UR, and 64x FFMA), warp-sleep power-cap TFLOPS recovery (+14.86% SM120 / +1.44% B300), and the silent const __restrict__ PDL LDG.E.CONSTANT hoisting corruption trap.">
+<link rel="stylesheet" href="../assets/style.css?v=3">
+<script src="../assets/site.js?v=3" defer></script>
+</head>
+<body>
+<!--email_off-->
+
+<header class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="../index.html">blackwellsmatter<span>.com</span></a>
+    <div class="nav-right">
+      <nav class="nav-links">
+        <a href="../index.html#posts" class="active">notes</a>
+        <a href="../index.html#tools">tools</a>
+        <a href="../card.html">cards</a>
+      </nav>
+      <div class="measured-pill"><span class="dot-live"></span>MEASURED</div>
+    </div>
+  </div>
+</header>
+
+<article class="article">
+  <div class="article-crumb"><a href="../index.html">← blackwellsmatter.com</a> / #017 · 2026-12-12</div>
+
+  <header class="article-head">
+    <div class="article-kicker">
+      <span>note #017 · clc arbiter · nanosleep.syncs · bar.sync.defer_blocking · power-cap sleep · pdl trap</span>
+      <span>hgx b300 sm_103a (148 sm, 1100 w) · rtx pro 6000 sm_120a (188 sm, 400 w) · cuda 13.2 / 13.3</span>
+    </div>
+    <h1 class="article-title">Inside Blackwell's Scheduling &amp; Sleep Silicon: B300 Centralized CLC Arbiter, <code>NANOSLEEP.SYNCS</code> Watchdog, <code>BAR.SYNC.DEFER_BLOCKING</code> Slip-Past &amp; Power-Cap Boost</h1>
+    <p class="article-sub">B300 Die-A centralized CLC (+184–191 cyc NV-HBI tax on 72 Die-B SMs &amp; 2-CTA BROADCAST; honest 0→100 µs crossover; 24.6 µs preemption) · counterless nanosleep.u32 carry-out edge (g1 % 2^(b+1) == 0) · B300 7,837-cyc SM-clk watchdog vs SM120 1.049 ms · CS2R/CS2UR/64×FFMA −50,048 ns slip-past · +14.86% SM120 / +1.44% B300 warp-sleep boost · const __restrict__ PDL silent corruption</p>
+    <div class="telemetry-grid">
+      <div><div class="t-val em">+184–191 cyc</div><div class="t-lbl">B300 DIE-A CLC ARBITER</div><div class="t-sub">76 vs 72 SMs (38+36 2-CTA) · 1.075× @ 1 µs → 1.002× @ ≥20 µs · 24.6 µs preempt</div></div>
+      <div><div class="t-val">7,837 cyc / 0.00%</div><div class="t-lbl">B300 NANOSLEEP.SYNCS</div><div class="t-sub">SM-clk watchdog (ignores hint=0..10M) vs SM120 1.049 ms %globaltimer</div></div>
+      <div><div class="t-val">−50,048 ns</div><div class="t-lbl">BAR.SYNC.DEFER_BLOCKING</div><div class="t-sub">CS2R, CS2UR &amp; 64× FFMA slip past · blocks ONLY at mio_pipe / cbu_pipe</div></div>
+      <div><div class="t-val">+14.86% / +1.44%</div><div class="t-lbl">WARP-SLEEP POWER BOOST</div><div class="t-sub">SM120 (+10.5% DVFS × +4.0% SMSP) · B300 pure DVFS · 0 LDL/STL</div></div>
+    </div>
+  </header>
+
+  <h2><span class="idx">01</span> B300's Centralized Single-Die CLC Arbiter, 2-CTA <code>BROADCAST</code> &amp; Honest <code>0 → 100 µs</code> Skew Crossover</h2>
+  <p>
+    Blackwell introduces hardware <strong>Cluster Launch Control (CLC)</strong> — exposed in PTX 9.1 as <code>clusterlaunchcontrol.try_cancel.async</code> and compiled on <em>both</em> datacenter B300 (<code>sm_103a</code>, <code>148</code> SMs) and workstation RTX PRO 6000 (<code>sm_120a</code>, <code>188</code> SMs) to the uniform-datapath opcode <code>UGETNEXTWORKID</code> (<code>0x3ca</code>). While official docs describe the programming contract and <a href="https://arxiv.org/abs/2512.02189">arXiv:2512.02189</a> characterizes dual-die HBM/L2 NV-HBI latency, neither reveals <em>where</em> the CLC work-stealing arbiter lives on dual-die Blackwell silicon or how it behaves under realistic tile durations and 2-CTA clusters.
+  </p>
+  <p>
+    Mapping every SM on B300 (<code>0..147</code>) and SM120 (<code>0..187</code>) across uncontended per-SM <code>UGETNEXTWORKID</code> latency, cross-SM L2 atomic RTT, and full-chip contention proves two architectural facts: (1) B300 harvests its 148 SMs asymmetrically across <strong>Die A (<code>76</code> SMs)</strong> and <strong>Die B (<code>72</code> SMs)</strong>, and (2) <strong>B300's CLC hardware arbiter is strictly centralized on Die A</strong>. Every SM on Die B (including <code>SM 0, 1, 130</code>) pays a quantized <strong><code>+184.0</code> to <code>+191.0</code> cycle (<code>+91–94 ns</code>) NV-HBI round-trip tax</strong> on every single work-steal — for both 1-CTA (<code>SELFCAST</code>) and 2-CTA Cluster (<code>BROADCAST</code>) dispatches:
+  </p>
+
+  <pre class="ascii-diagram">┌──────────────────────────────────────────────┐          ┌──────────────────────────────────────────────┐
+│  B300 DIE A  (76 SMs · 38 2-CTA Clusters)    │          │  B300 DIE B  (72 SMs · 36 2-CTA Clusters)    │
+│  SMIDs: 2..9, 18..25, 34..41, 50..57,        │          │  SMIDs: 0..1, 10..17, 26..33, 42..49,        │
+│         66..73, 80..87, 94..101, 108..115,   │          │         58..65, 74..79, 88..93, 102..107,    │
+│         122..129, 144..147                   │          │         116..121, 130..143                   │
+│                                              │          │                                              │
+│  ┌────────────────────────────────────────┐  │  NV-HBI  │                                              │
+│  │  CENTRALIZED GLOBAL CLC ARBITER        │◄─┼──────────┼── UGETNEXTWORKID.{SELFCAST,BROADCAST}        │
+│  │  • Monotonic +1 FIFO (ctaid 148,149…)  │  │ +184–191 │   • 1-CTA SPIN:    356 vs 540 cyc (+184.0)   │
+│  │  • 0 Cross-Die 2-CTA Clusters (38+36)  │  │   cyc    │   • 1-CTA SUSPEND: 393 vs 584 cyc (+191.0)   │
+│  └────────────────────────────────────────┘  │   tax!   │   • 2-CTA BCAST:   373 vs 564 cyc (+190.5)   │
+└──────────────────────────────────────────────┘          └──────────────────────────────────────────────┘</pre>
+
+  <h3>Exact SASS Encoding &amp; Correcting <code>cicuvc</code> Bit 72 (<code>SELFCAST</code> vs <code>BROADCAST</code>)</h3>
+  <p>
+    Inspecting clean-room <code>sm_103a</code> cubins (<code>cuobjdump -sass</code>) exposes the exact bit separating 1-CTA <code>.try_cancel</code> from 2-CTA <code>__cluster_dims__(2,1,1)</code> <code>.try_cancel.multicast::cluster::all</code>. Contrary to <a href="https://github.com/cicuvc/nvidia-sass-document/blob/main/notes/sm100/instr/ugetnextworkid.md"><code>cicuvc/nvidia-sass-document</code></a> (which inverted the two mnemonics), <strong>bit 72 = <code>0</code> is <code>SELFCAST</code> (1-CTA)</strong> and <strong>bit 72 = <code>1</code> is <code>BROADCAST</code> (<code>.multicast::cluster::all</code>)</strong>:
+  </p>
+
+  <pre><span class="cm">/* 1-CTA CLC (sm_103a &amp; sm_120a): bit 72 (hi-word bit 8) = 0 → SELFCAST */</span>
+<span class="cm">/*02e0*/</span> SYNCS.ARRIVE.TRANS64 RZ, [UR6+0x40], R4 ;          <span class="cm">/* expect_tx = 16 B */</span>
+<span class="cm">/*02f0*/</span> @P0 ELECT P1, URZ, PT ;
+<span class="cm">/*0300*/</span> <span class="kw">UGETNEXTWORKID.SELFCAST [UR6], [UR7] ;</span>             <span class="cm">/* 0x00000000060073ca / 0x0023d8000800<span class="hi">00</span>00 */</span>
+
+<span class="cm">/* 2-CTA Cluster CLC (__cluster_dims__(2,1,1) + multicast::cluster::all): bit 72 = 1 → BROADCAST */</span>
+<span class="cm">/*0700*/</span> SYNCS.ARRIVE.TRANS64 RZ, [UR6+0x40], R4 ;
+<span class="cm">/*0710*/</span> @P1 ELECT P0, URZ, PT ;
+<span class="cm">/*0720*/</span> <span class="kw">@!UP1 UGETNEXTWORKID.BROADCAST [UR6], [UR7] ;</span>      <span class="cm">/* 0x00000000060093ca / 0x0023d8000800<span class="rd">01</span>00 */</span></pre>
+
+  <figure class="fig">
+    <img src="../assets/figs/fig_b300_clc_die_skew_and_watchdog.png" alt="Left: B300 dual-die CLC arbiter skew crossover from 0 to 100 us showing 1-CTA SELFCAST dropping from 1.411x/SM at 0 us to 1.075x at 1 us, 1.017x at 5 us, and 1.002x at 20 us, alongside 2-CTA BROADCAST (1.145x to 1.002x) and monolithic SM120 flat at 0.992-1.000x. Right: NANOSLEEP.SYNCS die divergence comparing SM120 honoring suspendTimeHint up to 1,048,576 ns against B300's hint-ignoring 7,837-cycle SM-clocked watchdog across 2030, 1904, and 1788 MHz with linear inset zoom.">
+    <figcaption><strong>Figure 1.</strong> (A) Honest B300 centralized Die-A CLC arbiter skew curve across realistic tile durations (<code>0 → 100 µs</code>, 3 AB/BA rounds, <code>100%</code> tile accounting): the zero-work peak (<code>1.411×/SM</code> SUSPEND, <code>61.8%</code> SPIN) attenuates strictly along <code>(T+0.287)/(T+0.193 µs)</code> — measurable at <code>1 µs</code> micro-tiles (<code>+7.5%/SM</code>) and gone by <code>≥20 µs</code> (<code>1.002×/SM</code>). 2-CTA clusters stay strictly intra-die (<code>38</code> Die A, <code>36</code> Die B, <code>0</code> cross-die). (B) <code>NANOSLEEP.SYNCS</code> silicon divergence: SM120 routes <code>suspendTimeHint</code> through the <code>%globaltimer</code> bit-edge circuit up to <code>2²⁰ = 1.049 ms</code>, while B300 ignores every hint (even <code>0</code> &amp; <code>1 ns</code>) and fires a hardwired <code>7,837</code>-cycle SM-clocked watchdog (<code>0.00%</code> cycle drift across <code>2,030 / 1,904 / 1,788 MHz</code>; wall time rises <code>+13.2%</code>).</figcaption>
+  </figure>
+
+  <h3>Anti-Strawman Realistic Tile-Duration Crossover (<code>0 → 100 µs</code>)</h3>
+  <p>
+    A zero-work (<code>0 µs</code>) CLC microbenchmark exaggerates B300's arbiter imbalance (<code>59.83%</code> Die A under <code>SUSPEND</code>, <code>61.76%</code> under tight <code>SPIN</code>, vs fair <code>76/148 = 51.35%</code>). Sweeping realistic per-tile work durations (<code>0, 1, 5, 20, 100 µs</code>, 3 interleaved AB/BA rounds, <code>0</code> missing / <code>0</code> duplicate tiles) reveals the exact analytical crossover <code>(T + 0.287 µs) / (T + 0.193 µs)</code>:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Tile Work <code>T</code> (<code>N</code> Tiles, B300 <code>148</code> SMs)</th>
+        <th class="num">1-CTA CLC <code>SUSPEND</code><br>(ms, steal cyc)</th>
+        <th class="num">L2 <code>atomicAdd</code><br>(ms, lat cyc)</th>
+        <th class="num"><code>ATM/CLC</code></th>
+        <th class="num">1-CTA Die A Share<br>(<code>DieA/DieB</code> per SM)</th>
+        <th class="num">2-CTA <code>BROADCAST</code><br>(<code>38+36</code> cl, <code>+Δ cyc</code>)</th>
+        <th class="num">SM120 <code>188</code> SM<br>(Half0 / <code>ATM/CLC</code>)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>0 µs</code> (zero-work strawman, <code>100k</code>)</td>
+        <td class="num"><code>0.176 ms</code> (<code>367.7</code>)</td>
+        <td class="num"><code>0.229 ms</code> (<code>547.4</code>)</td>
+        <td class="num"><strong><code>1.2985×</code></strong></td>
+        <td class="num"><strong><code>59.83%</code> (<code>1.4107×</code>)</strong></td>
+        <td class="num"><code>54.73%</code> (<code>1.1453×</code>, <code>+188.0</code>)</td>
+        <td class="num"><code>49.80%</code> (<code>1.0124×</code>)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>1 µs</code> (tiny MoE / decode, <code>60k</code>)</strong></td>
+        <td class="num"><code>0.531 ms</code> (<code>383.2</code>)</td>
+        <td class="num"><code>0.567 ms</code> (<code>584.8</code>)</td>
+        <td class="num"><strong><code>1.0686×</code></strong></td>
+        <td class="num"><strong><code>53.15%</code> (<code>1.0747×</code>)</strong></td>
+        <td class="num"><code>52.69%</code> (<code>1.0550×</code>, <code>+189.2</code>)</td>
+        <td class="num"><code>49.97%</code> (<code>0.9987×</code>)</td>
+      </tr>
+      <tr>
+        <td><code>5 µs</code> (small MoE tile, <code>30k</code>)</td>
+        <td class="num"><code>1.079 ms</code> (<code>387.0</code>)</td>
+        <td class="num"><code>1.098 ms</code> (<code>594.9</code>)</td>
+        <td class="num"><code>1.0179×</code></td>
+        <td class="num"><code>51.77%</code> (<code>1.0170×</code>)</td>
+        <td class="num"><code>51.78%</code> (<code>1.0173×</code>, <code>+190.3</code>)</td>
+        <td class="num"><code>49.99%</code> (<code>0.9992×</code>)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>20 µs</code> (med GEMM / FA tile, <code>12k</code>)</strong></td>
+        <td class="num"><code>1.659 ms</code> (<code>386.6</code>)</td>
+        <td class="num"><code>1.662 ms</code> (<code>597.6</code>)</td>
+        <td class="num"><code>1.0017×</code></td>
+        <td class="num"><strong><code>51.40%</code> (<code>1.0019×</code>)</strong></td>
+        <td class="num"><strong><code>51.40%</code> (<code>1.0019×</code>, <code>+190.5</code>)</strong></td>
+        <td class="num"><code>49.98%</code> (<code>1.0000×</code>)</td>
+      </tr>
+      <tr>
+        <td><code>100 µs</code> (large GEMM tile, <code>3k</code>)</td>
+        <td class="num"><code>2.105 ms</code> (<code>382.7</code>)</td>
+        <td class="num"><code>2.106 ms</code> (<code>594.1</code>)</td>
+        <td class="num"><code>1.0005×</code></td>
+        <td class="num"><code>52.00%</code> <em>(20 vs 21/SM)</em></td>
+        <td class="num">—</td>
+        <td class="num"><code>49.97%</code> (<code>1.0000×</code>)</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <strong>Monolithic SM120 NoC Anatomy (Beware Spin-Poll Quantization!):</strong> Measuring SM120 (<code>188</code> SMs) via a tight <code>SYNCS.PHASECHK</code> spin loop creates an artificial two-bucket split (<code>143</code> SMs finishing in <code>5</code> spin iterations at <code>400 cyc</code> vs <code>45</code> SMs taking <code>6</code> iterations at <code>447 cyc</code>, <code>Δ = 47 cyc</code> — or wider in longer spin bodies). Switching to unquantized <code>SUSPEND</code> (<code>NANOSLEEP.SYNCS</code>) dissolves the artifact and reveals GB202's true physical topology: a <strong>smooth, continuous, TPC-paired NoC distance gradient from <code>379</code> to <code>473</code> cycles (<code>94-cyc</code> spread, <code>med = 427.0 cyc</code>)</strong> where every even/odd TPC sibling pair matches within <code>0–1</code> cycle (<code>SM0/1 = 413</code>, <code>SM2/3 = 426</code>, <code>SM4/5 = 442</code>, <code>SM6/7 = 471</code>, <code>SM8/9 = 458</code>, <code>SM10/11 = 445</code>).
+  </p>
+
+  <h3>CLC's Real Killer Feature: <code>1,000×</code> Faster Full-Chip Preemption (Not Raw Queue Throughput)</h3>
+  <p>
+    Single-warp-per-SM global L2 <code>atomicAdd</code> does <em>not</em> collapse at 148–188 SMs (<code>518M</code> ops/s B300, <code>1.05B</code> ops/s SM120); CLC's raw zero-work throughput edge is only <code>1.17×–1.34×</code> (<code>694M</code> tiles/s B300, <code>1.225B</code> tiles/s SM120) and vanishes at <code>≥5 µs</code> tiles. Where CLC completely dominates is <strong>multi-tenant preemption</strong>. Launching a high-priority (<code>prio = -5</code>) exclusive-SMEM kernel (<code>120 KB</code> B300 / <code>56 KB</code> SM120, zero co-residency) against a running <code>30–40 ms</code> low-priority persistent grid proves hardware CLC denies <code>try_cancel</code> immediately and vacates <em>every single SM on the GPU</em> in one tile quantum while preserving <code>100%</code> of remaining tiles for automatic GigaThread relaunch:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Preemption Probe (<code>highPrio = -5</code> vs <code>lowPrio = 0</code>, Exclusive SMEM)</th>
+        <th class="num">B300 CLC Persistent</th>
+        <th class="num">B300 Atomic Persistent</th>
+        <th class="num">SM120 CLC Persistent</th>
+        <th class="num">SM120 Atomic Persistent</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Idle <code>high_probe</code> baseline (<code>1</code> CTA)</td>
+        <td class="num"><code>7.29 µs</code></td>
+        <td class="num"><code>7.29 µs</code></td>
+        <td class="num"><code>4.63 µs</code></td>
+        <td class="num"><code>4.63 µs</code></td>
+      </tr>
+      <tr>
+        <td><code>tile = 20 µs</code>, <code>high = 1 CTA</code></td>
+        <td class="num"><strong><code>14.5 µs</code></strong> (<code>15</code> denials)</td>
+        <td class="num"><code>25,518.5 µs</code></td>
+        <td class="num"><strong><code>6.2 µs</code></strong> (<code>4</code> denials)</td>
+        <td class="num"><code>25,286.6 µs</code></td>
+      </tr>
+      <tr>
+        <td><code>tile = 100 µs</code>, <code>high = 1 CTA</code></td>
+        <td class="num"><strong><code>16.1 µs</code></strong> (<code>72</code> denials)</td>
+        <td class="num"><code>35,094.8 µs</code></td>
+        <td class="num"><strong><code>8.2 µs</code></strong> (<code>18</code> denials)</td>
+        <td class="num"><code>35,072.6 µs</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>tile = 20 µs</code>, Full-Chip Barrier (<code>148</code> / <code>188</code> SMs vacated!)</strong></td>
+        <td class="num"><strong><code>24.6 µs</code></strong> (<code>10.5 µs</code> 1st · <code>222k/222k</code>)</td>
+        <td class="num"><code>~25,518 µs</code> (<strong><code>1,037×</code></strong>)</td>
+        <td class="num"><strong><code>25.5 µs</code></strong> (<code>6.1 µs</code> 1st · <code>282k/282k</code>)</td>
+        <td class="num"><code>~25,286 µs</code> (<strong><code>992×</code></strong>)</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2><span class="idx">02</span> <code>nanosleep.u32</code> Counterless <code>%globaltimer</code> Carry-Out Bit-Edge Circuit</h2>
+  <p>
+    PTX 9.1 specifies only that <code>nanosleep.u32 t</code> suspends a warp for <code>"[0, 2t]"</code>, capped at <code>~1 ms</code>, and <a href="https://github.com/cicuvc/nvidia-sass-document/blob/main/notes/sm90/instr/nanosleep.md"><code>cicuvc</code></a> leaves exact hardware rounding and cap behavior as an open question. Probing power-of-2 boundaries (<code>31/32, 63/64, 511/512, 1023/1024</code>) under both random-phase jitter and back-to-back calls — and inspecting raw wake timestamps <code>g1 mod (2 × MSB)</code> across 128 samples per point on both dies — reveals the exact silicon circuit:
+  </p>
+
+  <pre class="ascii-diagram">  Requested t (ns) ──► b = clamp(floor(log2(t)), 5, 19)    <span class="cm">/* ALL bits below MSB(t) are discarded! */</span>
+                                    │
+                                    ▼
+  31.25 MHz %globaltimer (32 ns) ──► Watch bit b carry-out / <span class="kw">FALLING EDGE (bit b: 1 → 0)</span>
+                                    │  equivalently: <span class="kw">g1 % 2^(b+1) == 0</span> (rising edge of bit b+1)
+                                    ▼
+  • Random-phase call: wakes uniformly in [32 ns, 2^(b+1) + 64 ns]  (mean ≈ 2^b = MSB(t))
+  • Back-to-back calls: phase-locked to carry-out → exact period 2^(b+1) ns (cap 2^20 = 1,048,576 ns)
+  • PTX [0, 2t] overshoot: at exact powers of 2 (t = 32, 64, 512, 1024), wake latency + 32 ns tick
+    pushes max dt to 2t + 32..64 ns on 1–60 / 128 random-phase trials!</pre>
+
+  <table>
+    <thead>
+      <tr>
+        <th class="num">Req <code>t</code> (<code>ns</code>)</th>
+        <th class="num"><code>MSB</code> (<code>2^b</code>)</th>
+        <th class="num"><code>2^(b+1)</code></th>
+        <th class="num">SM120 RAND <code>dt_ns</code><br>(min/med/max, <code>&gt;2t</code>)</th>
+        <th class="num">SM120 <code>g1 % 2^(b+1)</code><br>(128/128 samples)</th>
+        <th class="num">B300 RAND <code>dt_ns</code><br>(min/med/max, <code>&gt;2t</code>)</th>
+        <th class="num">B300 <code>g1 % 2^(b+1)</code><br>(128/128 samples)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td class="num"><code>31</code></td>
+        <td class="num"><code>32</code></td>
+        <td class="num"><code>64</code></td>
+        <td class="num"><code>32 / 64 / 64</code> (<code>77/128</code>)</td>
+        <td class="num"><code>0 / 32 / 32</code></td>
+        <td class="num"><code>32 / 64 / 96</code> (<code>116/128</code>)</td>
+        <td class="num"><code>0 / 0 / 32</code></td>
+      </tr>
+      <tr class="hl2">
+        <td class="num"><strong><code>32</code></strong></td>
+        <td class="num"><code>32</code></td>
+        <td class="num"><code>64</code></td>
+        <td class="num"><code>32 / 64 / 96</code> (<strong><code>38/128 &gt;2t</code></strong>)</td>
+        <td class="num"><strong><code>0 / 0 / 0</code></strong></td>
+        <td class="num"><code>32 / 64 / 128</code> (<strong><code>60/128 &gt;2t</code></strong>)</td>
+        <td class="num"><strong><code>0 / 0 / 0</code></strong></td>
+      </tr>
+      <tr>
+        <td class="num"><strong><code>64</code></strong></td>
+        <td class="num"><code>64</code></td>
+        <td class="num"><code>128</code></td>
+        <td class="num"><code>32 / 96 / 160</code> (<strong><code>15/128 &gt;2t</code></strong>)</td>
+        <td class="num"><strong><code>0 / 0 / 0</code></strong></td>
+        <td class="num"><code>32 / 128 / 160</code> (<strong><code>36/128 &gt;2t</code></strong>)</td>
+        <td class="num"><strong><code>0 / 0 / 0</code></strong></td>
+      </tr>
+      <tr>
+        <td class="num"><code>511</code></td>
+        <td class="num"><code>256</code></td>
+        <td class="num"><code>512</code></td>
+        <td class="num"><code>32 / 288 / 544</code> (<code>0/128</code>)</td>
+        <td class="num"><strong><code>0 / 0 / 0</code></strong></td>
+        <td class="num"><code>32 / 288 / 544</code> (<code>0/128</code>)</td>
+        <td class="num"><strong><code>0 / 0 / 0</code></strong></td>
+      </tr>
+      <tr class="hl">
+        <td class="num"><strong><code>512</code></strong></td>
+        <td class="num"><code>512</code></td>
+        <td class="num"><code>1,024</code></td>
+        <td class="num"><code>32 / 544 / 1,056</code> (<strong><code>3/128 &gt;2t</code></strong>)</td>
+        <td class="num"><strong><code>0 / 0 / 0</code></strong></td>
+        <td class="num"><code>64 / 512 / 1,088</code> (<strong><code>7/128 &gt;2t</code></strong>)</td>
+        <td class="num"><strong><code>0 / 0 / 0</code></strong></td>
+      </tr>
+      <tr>
+        <td class="num"><code>1,023</code></td>
+        <td class="num"><code>512</code></td>
+        <td class="num"><code>1,024</code></td>
+        <td class="num"><code>64 / 608 / 1,056</code> (<code>0/128</code>)</td>
+        <td class="num"><strong><code>0 / 0 / 0</code></strong></td>
+        <td class="num"><code>32 / 576 / 1,056</code> (<code>0/128</code>)</td>
+        <td class="num"><strong><code>0 / 0 / 0</code></strong></td>
+      </tr>
+      <tr class="hl">
+        <td class="num"><strong><code>1,024</code></strong></td>
+        <td class="num"><code>1,024</code></td>
+        <td class="num"><code>2,048</code></td>
+        <td class="num"><code>32 / 1,344 / 2,080</code> (<strong><code>1/128 &gt;2t</code></strong>)</td>
+        <td class="num"><strong><code>0 / 0 / 0</code></strong></td>
+        <td class="num"><code>64 / 928 / 2,080</code> (<strong><code>1/128 &gt;2t</code></strong>)</td>
+        <td class="num"><strong><code>0 / 0 / 0</code></strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    Across all <code>1,792 / 1,792</code> samples with <code>t ≥ 32</code> on both B300 and SM120, <code>g1 mod 2^(b+1)</code> is strictly <code>0</code> (<code>min = 0, med = 0, max = 0</code>). That mathematically rules out a bit-<code>b</code> rising edge (which would occur at <code>g1 mod 2^(b+1) == 2^b</code>) and proves Blackwell implements <code>NANOSLEEP</code> with zero per-warp countdown registers by latching directly onto the <strong>carry-out / falling edge of bit <code>b</code></strong> of the shared 31.25 MHz global timer (<code>t = 524,288..2,000,000 ns</code> all hard-clamp at <code>2^20 = 1,048,576 ns</code>).
+  </p>
+
+  <h2><span class="idx">03</span> Die-Level Silicon Divergence: B300's SM-Clocked <code>7,837</code>-Cycle <code>NANOSLEEP.SYNCS</code> Watchdog vs SM120</h2>
+  <p>
+    On both dies, <code>mbarrier.try_wait.parity ..., suspendTimeHint</code> lowers to a dedicated barrier-watching sleep instruction, <strong><code>NANOSLEEP.SYNCS</code></strong> (bit 84 / upper word <code>0x00100000</code>), which wakes up in a completely deterministic, zero-jitter <strong><code>176</code> cycles (<code>87 ns</code>) on B300</strong> and <strong><code>177</code> cycles (<code>60 ns</code>) on SM120</strong> when signaled — beating tight SMEM acquire-spinning (<code>213 / 219 cyc</code>, <code>172–265 cyc</code> jitter) and matching <code>SYNCS.PHASECHK</code> spin (<code>160 / 164 cyc</code>, <code>92–97 cyc</code> jitter) with zero polling traffic:
+  </p>
+
+  <pre><span class="cm">/* Both sm_103a and sm_120a emit identical SASS — yet silicon timeout wiring diverges completely! */</span>
+<span class="cm">/*02a0*/</span> SYNCS.PHASECHK.TRANS64.TRYWAIT P0, [R0+URZ], R7 ;  <span class="cm">/* 0x00000007000075a7 / 0x002e2400080011ff */</span>
+<span class="cm">/*02b0*/</span> <span class="kw">@!P0 NANOSLEEP.SYNCS 0x989680 ;</span>                    <span class="cm">/* 0x009896800000895d / 0x001fea0003<span class="rd">9</span>00000 (bit 84=1) */</span>
+<span class="cm">/*02c0*/</span> @!P0 SYNCS.PHASECHK.TRANS64 P0, [R0+URZ], R7 ;     <span class="cm">/* re-check after barrier wake OR timeout */</span></pre>
+
+  <p>
+    When the <code>mbarrier</code> is <em>not</em> signaled, however, B300 and SM120 diverge fundamentally. On <strong>SM120</strong>, <code>NANOSLEEP.SYNCS</code> feeds <code>suspendTimeHint</code> into the <code>%globaltimer</code> bit-edge circuit (<code>64→128 ns</code>, <code>256→512 ns</code>, <code>1024→2048 ns</code>, <code>65536→131072 ns</code>, capped at <code>1,048,576 ns</code>). On <strong>B300</strong>, <code>NANOSLEEP.SYNCS</code> <strong>completely ignores <code>suspendTimeHint</code> — even <code>hint = 0 ns</code> and <code>1 ns</code></strong>! Driving B300 across three distinct steady-state SM clocks (<code>2,030 / 1,904 / 1,788 MHz</code>) using concurrent <code>tcgen05.mma</code> on Blocks <code>1..N</code> while Block 0 times unsignaled <code>NANOSLEEP.SYNCS</code> proves the watchdog is physically clocked by the SM core clock:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>B300 Load Regime (<code>rt_sleep_watchdog</code>)</th>
+        <th class="num">Measured SM Clock</th>
+        <th><code>suspendTimeHint</code> Tested (<code>ns</code>)</th>
+        <th class="num">Unsignaled Cycles<br>(min / med / max)</th>
+        <th class="num">Wall Duration <code>med_ns</code><br>(<code>Δ</code> vs Idle)</th>
+        <th class="num">Implied <code>cyc / ns</code></th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>IDLE (<code>0</code> TC SMs)</strong></td>
+        <td class="num"><code>2,028–2,031 MHz</code></td>
+        <td><code>0, 1, 32, 64, 1024, 65536, 10M</code> (reg)</td>
+        <td class="num"><strong><code>7,835 / 7,837 / 7,841</code></strong></td>
+        <td class="num"><strong><code>3,872 ns</code></strong> (<code>0.0%</code>)</td>
+        <td class="num"><code>2,024.0 MHz</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>MID TC (<code>48</code> TC SMs)</strong></td>
+        <td class="num"><code>1,903–1,905 MHz</code></td>
+        <td><code>0, 1, 32, 64, 1024, 65536, 10M</code> (reg)</td>
+        <td class="num"><strong><code>7,835 / 7,837 / 7,841</code></strong></td>
+        <td class="num"><strong><code>4,128 ns</code> (<code>+6.6%</code>)</strong></td>
+        <td class="num"><code>1,898.5 MHz</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong>1100 W CAP (<code>147</code> TC SMs)</strong></td>
+        <td class="num"><code>1,788–1,795 MHz</code></td>
+        <td><code>0, 1, 32, 64, 1024, 65536, 10M</code> (reg)</td>
+        <td class="num"><strong><code>7,835 / 7,837 / 7,841</code></strong></td>
+        <td class="num"><strong><code>4,384 ns</code> (<code>+13.2%</code>)</strong></td>
+        <td class="num"><code>1,787.6 MHz</code></td>
+      </tr>
+      <tr>
+        <td>Immediate Operand (IDLE)</td>
+        <td class="num"><code>~1,905–2,032 MHz</code></td>
+        <td><code>imm 0</code> / <code>imm 1, 64, 10M</code></td>
+        <td class="num"><code>7,871</code> (<code>0</code>) · <code>7,852</code> (<code>1..10M</code>)</td>
+        <td class="num"><code>4,096 ns</code></td>
+        <td class="num">—</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    Cycle count exhibits literally <strong><code>0.00%</code> drift (<code>7,837 cyc</code>)</strong> across an <code>11.9%</code> SM clock swing while wall-clock timeout tracks <code>1 / f_SM</code> inversely (<code>3,872 → 4,128 → 4,384 ns</code>). Subtracting <code>~157</code> cycles of <code>SYNCS.PHASECHK</code> + wake-up latency exposes an exact hardwired SM-clock counter of <strong><code>~7,680 = 0x1E00</code> (<code>15 × 512</code>) cycles</strong>. Practically: passing a tiny <code>suspendTimeHint</code> on B300 does <em>not</em> turn <code>mbarrier.try_wait</code> into a fast poll — if you need non-blocking polling, use <code>mbarrier.test_wait</code>.
+  </p>
+
+  <h2><span class="idx">04</span> <code>BAR.SYNC.DEFER_BLOCKING</code> (<code>0x31d</code>) Slip-Past Hazard: Exact <code>coupled</code> vs <code>mio_pipe</code> / <code>cbu_pipe</code> Law</h2>
+  <p>
+    On both <code>sm_103a</code> and <code>sm_120a</code>, <code>__syncthreads()</code>, <code>bar.sync 0</code>, <code>bar.sync 1, 64</code>, and <code>barrier.cta.sync</code> all compile to <strong><code>BAR.SYNC.DEFER_BLOCKING</code></strong> (<code>opcode 0x31d</code>, bit 80 / hi-word <code>0x00010000</code>), leaving its exact stall boundary unspecified in public docs (<a href="https://github.com/cicuvc/nvidia-sass-document/blob/main/notes/sm90/instr/bar.md"><code>cicuvc/bar.md</code></a>). When Warp 0 delays <code>50,000 ns</code> before arriving at <code>bar.sync 1, 64</code>, Warp 1 arrives early and immediately reads <code>%clock64</code> / <code>%globaltimer</code>. Our SASS audit proves that <strong>BOTH vector <code>CS2R</code> AND uniform <code>CS2UR</code> slip straight past <code>BAR.SYNC.DEFER_BLOCKING</code> by the full <code>−50,048 ns</code> barrier wait on BOTH B300 and SM120</strong>:
+  </p>
+
+  <pre><span class="cm">/* SM120 forced predicated VECTOR CS2R (rt_bar_defer_deep_sm120.sass:1118-1129) — SLIPS PAST −49,984 ns! */</span>
+<span class="cm">/*0210*/</span> <span class="kw">BAR.SYNC.DEFER_BLOCKING 0x1, 0x40 ;</span>          <span class="cm">/* 0x0041000000007b1d / 0x000fe20000010000 (stall=1) */</span>
+<span class="cm">/*0240*/</span> ISETP.NE.U32.AND P0, PT, R0, RZ, PT ;
+<span class="cm">/*0250*/</span> <span class="rd">@!P0 CS2R R2, SR_CLOCKLO ;</span>                 <span class="cm">/* EXECUTES BEFORE BARRIER: clk_dt = −145,819 cyc */</span>
+<span class="cm">/*0260*/</span> <span class="rd">@!P0 CS2R R4, SR_GLOBALTIMERLO ;</span>           <span class="cm">/* EXECUTES BEFORE BARRIER: gt_dt  =  −49,984 ns  */</span>
+
+<span class="cm">/* Uniform CS2UR (rt_bar_defer_deep_sm120.sass:240-245) — ALSO SLIPS PAST −50,048 ns on BOTH dies! */</span>
+<span class="cm">/*0210*/</span> <span class="kw">BAR.SYNC.DEFER_BLOCKING 0x1, 0x40 ;</span>
+<span class="cm">/*0220*/</span> <span class="rd">CS2UR UR6, SR_CLOCKLO ;</span>                    <span class="cm">/* B300: −101,606 cyc | SM120: −145,916 cyc */</span>
+<span class="cm">/*0230*/</span> <span class="rd">CS2UR UR8, SR_GLOBALTIMERLO ;</span>              <span class="cm">/* B300:  −50,016 ns  | SM120:  −50,048 ns  */</span></pre>
+
+  <figure class="fig">
+    <img src="../assets/figs/fig_defer_blocking_and_sleep_power.png" alt="Left: BAR.SYNC.DEFER_BLOCKING slip-past map showing CS2R, CS2UR, asm volatile memory, IADD3/MOV, and 64x chained FFMA all slipping past a 50 us barrier wait (-49.89 to -50.05 us) on both B300 and SM120, whereas MEMBAR.SC.CTA, __syncwarp(), SMEM LDS/STS, @P0 BRA, and NANOSLEEP 0 block safely (+0 to +64 ns). Right: Warp-sleep power-cap TFLOPS recovery stacking DVFS clock recovery and SMSP contention relief across SM120 W=8 and W=16 (+7.33% to +14.86%) vs B300 tcgen05 pure DVFS (+1.17% / +1.44%).">
+    <figcaption><strong>Figure 2.</strong> (A) Exact hardware blocking law of <code>BAR.SYNC.DEFER_BLOCKING</code> across B300 and SM120 under a <code>50 µs</code> producer barrier wait: every <strong>coupled-pipe</strong> instruction — including vector <code>CS2R</code>, uniform <code>CS2UR</code>, compiler-only <code>asm("memory")</code>, <code>IADD3</code>, and even <strong><code>64×</code> chained dependent vector <code>FFMA</code>s (<code>~256–341 cyc</code>!)</strong> — slips straight past by <code>−49.9 to −50.0 µs</code>; blocking triggers ONLY upon reaching an <code>mio_pipe</code> memory/fence or <code>cbu_pipe</code> control/sync op. (B) Full-TDP warp-sleep TFLOPS recovery decomposed via SM120's 32-SM iso-clock control into pure power-cap DVFS clock recovery (emerald) + SMSP issue-slot contention relief (cyan), vs B300 <code>tcgen05</code> pure DVFS recovery.</figcaption>
+  </figure>
+
+  <p>
+    Even more surprisingly, <strong>vector ALU does NOT force blocking!</strong> Sweeping an unrolled, loop-free chain of <code>K = 0..64</code> dependent <code>fma.rn.f32</code> instructions (<code>~256–341</code> SM cycles of vector math!) between <code>BAR.SYNC.DEFER_BLOCKING</code> and <code>CS2R</code>/<code>CS2UR</code> proves that <strong>all 64 <code>FFMA</code>s execute speculatively before the barrier releases</strong> (<code>−49,888 ns</code> on both chips). Non-sinkable instruction probes establish the exact hardware pipeline rule:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>SASS-Verified Instruction After <code>BAR.SYNC.DEFER_BLOCKING</code></th>
+        <th>Execution Pipe</th>
+        <th class="num">B300 (<code>clk_dt</code> / <code>gt_dt</code>)</th>
+        <th class="num">SM120 (<code>clk_dt</code> / <code>gt_dt</code>)</th>
+        <th>Silicon Behavior</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Bare <code>CS2R</code> (vector <code>clock64()</code> / <code>%globaltimer</code>)</td>
+        <td><code>int_pipe</code> (coupled)</td>
+        <td class="num"><code>−101,564 cyc / −50,048 ns</code></td>
+        <td class="num"><code>−145,819 cyc / −49,984 ns</code></td>
+        <td><strong>SLIP-PAST</strong></td>
+      </tr>
+      <tr>
+        <td>Bare <code>CS2UR</code> (uniform <code>clock64()</code> / <code>%globaltimer</code>)</td>
+        <td><code>udp_pipe</code> (coupled)</td>
+        <td class="num"><code>−101,606 cyc / −50,016 ns</code></td>
+        <td class="num"><code>−145,916 cyc / −50,048 ns</code></td>
+        <td><strong>SLIP-PAST</strong></td>
+      </tr>
+      <tr>
+        <td><code>asm volatile("" ::: "memory")</code> (compiler barrier only)</td>
+        <td>none</td>
+        <td class="num"><code>−101,603 cyc / −50,048 ns</code></td>
+        <td class="num"><code>−145,916 cyc / −50,048 ns</code></td>
+        <td><strong>SLIP-PAST</strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>64 ×</code> chained dependent vector <code>FFMA</code> (<code>~256–341 cyc</code>!)</strong></td>
+        <td><code>fma_pipe</code> (coupled)</td>
+        <td class="num"><strong><code>−101,367 cyc / −49,888 ns</code></strong></td>
+        <td class="num"><strong><code>−145,473 cyc / −49,888 ns</code></strong></td>
+        <td><strong>SLIP-PAST (ALL 64!)</strong></td>
+      </tr>
+      <tr>
+        <td><code>MOV</code> / <code>IADD3</code> / <code>ISETP</code> / <code>UIADD3</code></td>
+        <td><code>int_pipe</code> / <code>udp_pipe</code></td>
+        <td class="num"><code>−101,418 cyc / −50,048 ns</code></td>
+        <td class="num"><code>−145,755 cyc / −50,016 ns</code></td>
+        <td><strong>SLIP-PAST</strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>__threadfence_block()</code> (<code>MEMBAR.SC.CTA</code>)</strong></td>
+        <td><strong><code>mio_pipe</code> (fence)</strong></td>
+        <td class="num"><strong><code>+77 cyc / +0 ns</code></strong></td>
+        <td class="num"><strong><code>+77 cyc / +0 ns</code></strong></td>
+        <td><strong>BLOCKS (SAFE · 0 SMEM)</strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>__syncwarp()</code> (<code>BAR stall=6</code> + <code>NOP</code>)</strong></td>
+        <td><strong><code>cbu_pipe</code> / sched</strong></td>
+        <td class="num"><strong><code>+70 cyc / +32 ns</code></strong></td>
+        <td class="num"><strong><code>+72 cyc / +32 ns</code></strong></td>
+        <td><strong>BLOCKS (SAFE · 0 SMEM)</strong></td>
+      </tr>
+      <tr>
+        <td><code>@P0 BRA</code> (even with <code>BAR stall=1</code>, <code>0xfe2</code>!)</td>
+        <td><code>cbu_pipe</code> (control)</td>
+        <td class="num"><code>+79 cyc / +32 ns</code></td>
+        <td class="num"><code>+81 cyc / +32 ns</code></td>
+        <td><strong>BLOCKS (SAFE)</strong></td>
+      </tr>
+      <tr>
+        <td><code>NANOSLEEP 0</code> / <code>SHFL.SYNC</code></td>
+        <td><code>cbu_pipe</code> / <code>mio_pipe</code></td>
+        <td class="num"><code>+166 / +79 cyc</code> (<code>+64 / +32 ns</code>)</td>
+        <td class="num"><code>+162 / +81 cyc</code> (<code>+32 / +32 ns</code>)</td>
+        <td><strong>BLOCKS (SAFE)</strong></td>
+      </tr>
+      <tr>
+        <td>SMEM <code>LDS</code> / <code>STS</code> · Global <code>LDG</code> / <code>STG</code></td>
+        <td><code>mio_pipe</code> (LSU)</td>
+        <td class="num"><code>+70..1,040 cyc</code> (<code>+0..480 ns</code>)</td>
+        <td class="num"><code>+83..1,043 cyc</code> (<code>+0..352 ns</code>)</td>
+        <td><strong>BLOCKS (SAFE)</strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <strong>Production Rule:</strong> Any Blackwell microbenchmark calling <code>clock64()</code> or <code>%globaltimer</code> immediately after <code>__syncthreads()</code> or <code>bar.sync</code> silently captures a pre-barrier timestamp whenever <code>ptxas</code> schedules <code>CS2R</code>/<code>CS2UR</code> before the next memory or branch op — corrupting interval timing by the entire barrier skew! Place <strong><code>__threadfence_block()</code> (<code>MEMBAR.SC.CTA</code>)</strong> or <strong><code>__syncwarp()</code></strong> strictly between <code>__syncthreads()</code> and the clock read for a zero-SMEM, hardware-enforced fence.
+  </p>
+
+  <h2><span class="idx">05</span> Warp-Sleep Power-Cap TFLOPS Boost (<code>+14.86%</code> SM120 / <code>+1.44%</code> B300) &amp; Iso-Clock Decomposition</h2>
+  <p>
+    <em>Joule is FLOP</em> (<a href="https://arxiv.org/abs/2611.32440">arXiv:2611.32440</a>) established that trimming hidden memory/L2 switching power raises sustained SM clocks on power-capped GPUs. What about <strong>waiting warps inside warp-specialized Blackwell kernels</strong>? In producer-consumer GEMMs and FlashAttention kernels, <code>8–16</code> idle warps per SM routinely wait on <code>mbarrier</code> or shared-memory flags while Tensor Core warps saturate TDP.
+  </p>
+  <p>
+    Integrating NVML energy (<code>nvmlDeviceGetTotalEnergyConsumption</code>) over <code>6.51 s</code> steady-state windows (<code>|PollW − EngW| ≤ 1.30%</code>, <code>NaN = 0</code>, SASS verified clean: <code>3,078</code> real <code>HMMA</code> on SM120, <code>1,024</code> real <code>UTCHMMA</code> on B300, <code>0 LDL/STL</code>, B300 <code>memcheck 0 errors</code>) shows that unconstrained (<code>load = 0</code>) tight spin-polling burns <strong><code>+106.84 W</code> (<code>W=8</code>) to <code>+167.48 W</code> (<code>W=16</code>, <code>42%</code> of TDP!) on SM120</strong> and <strong><code>+47.35 W</code> (<code>W=8</code>) to <code>+67.07 W</code> (<code>W=16</code>) on B300</strong> — whereas <code>NANOSLEEP.SYNCS</code> (<code>MBAR_SUSPEND</code>) draws only <code>+3.63–7.39 W</code> (SM120) and <code>+1.36–1.78 W</code> (B300).
+  </p>
+  <p>
+    To separate <strong>power-cap DVFS clock recovery</strong> from <strong>SMSP issue-slot contention</strong> cleanly on SM120, we ran a direct <code>32</code>-SM unthrottled iso-clock control (<code>&lt;200 W</code>, locked at <code>2,910 MHz</code>) beside full-chip <code>188</code>-SM <code>400 W</code> cap runs. <code>HMMA / SM-cyc</code> is invariant to <strong>5 significant digits</strong> across both regimes, proving exact multiplicative decomposition:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>SM120 Regime &amp; Wait Mode (<code>6.51 s</code> NVML)</th>
+        <th class="num"><code>W</code></th>
+        <th class="num"><code>EngW</code> / <code>PollW</code></th>
+        <th class="num"><code>KernMHz</code></th>
+        <th class="num"><code>TFLOPS</code></th>
+        <th class="num"><code>HMMA/SM-cy</code></th>
+        <th class="num">Pure SMSP</th>
+        <th class="num">DVFS Clock</th>
+        <th class="num">Total Gain (Product)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Iso-Clock <code>32 SM</code> <code>BASE_0W</code></td>
+        <td class="num"><code>0</code></td>
+        <td class="num"><code>173.4 / 175.0 W</code></td>
+        <td class="num"><code>2,917.5</code></td>
+        <td class="num"><code>68.44</code></td>
+        <td class="num"><code>0.17897</code></td>
+        <td class="num"><code>0.00%</code></td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+      </tr>
+      <tr>
+        <td>Iso-Clock <code>32 SM</code> <code>SPIN_MBAR</code></td>
+        <td class="num"><code>8</code></td>
+        <td class="num"><code>184.1 / 187.3 W</code></td>
+        <td class="num"><code>2,910.3</code></td>
+        <td class="num"><code>67.06</code></td>
+        <td class="num"><code>0.17580</code></td>
+        <td class="num"><code>−1.77%</code></td>
+        <td class="num"><code>0%</code></td>
+        <td class="num">—</td>
+      </tr>
+      <tr>
+        <td>Iso-Clock <code>32 SM</code> <code>MBAR_SUSPEND</code></td>
+        <td class="num"><code>8</code></td>
+        <td class="num"><code>173.8 / 175.4 W</code></td>
+        <td class="num"><code>2,910.0</code></td>
+        <td class="num"><code>68.26</code></td>
+        <td class="num"><code>0.17897</code></td>
+        <td class="num"><code>0.00%</code></td>
+        <td class="num"><code>0%</code></td>
+        <td class="num"><code>+1.79%</code> (SMSP only)</td>
+      </tr>
+      <tr>
+        <td>Iso-Clock <code>32 SM</code> <code>SPIN_MBAR</code> / <code>SUSPEND</code></td>
+        <td class="num"><code>16</code></td>
+        <td class="num"><code>192.4 → 173.8 W</code></td>
+        <td class="num"><code>2,911.0</code></td>
+        <td class="num"><code>65.66 → 68.27</code></td>
+        <td class="num"><code>0.17207 → 0.17897</code></td>
+        <td class="num"><code>−3.86% → 0%</code></td>
+        <td class="num"><code>0%</code></td>
+        <td class="num"><code>+3.98%</code> (SMSP only)</td>
+      </tr>
+      <tr>
+        <td><code>400W</code> Cap <code>188 SM</code> <code>SPIN_MBAR</code> (cold)</td>
+        <td class="num"><code>8</code></td>
+        <td class="num"><code>398.6 / 400.0 W</code></td>
+        <td class="num"><code>2,684.8</code></td>
+        <td class="num"><code>363.44</code></td>
+        <td class="num"><code>0.17580</code></td>
+        <td class="num"><code>−1.77%</code></td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>400W</code> Cap <code>188 SM</code> <code>MBAR_SUSPEND</code> (cold / hot)</strong></td>
+        <td class="num"><strong><code>8</code></strong></td>
+        <td class="num"><code>398.4 / 400.0 W</code></td>
+        <td class="num"><strong><code>2,830.3</code> / <code>2,795.1</code></strong></td>
+        <td class="num"><strong><code>390.07</code> / <code>388.10</code></strong></td>
+        <td class="num"><strong><code>0.17897</code></strong></td>
+        <td class="num"><strong><code>+1.80%</code></strong></td>
+        <td class="num"><strong><code>+5.42%</code> / <code>+5.97%</code></strong></td>
+        <td class="num"><strong><code>+7.33%</code> / <code>+7.78%</code></strong></td>
+      </tr>
+      <tr>
+        <td><code>400W</code> Cap <code>188 SM</code> <code>SPIN_MBAR</code> (cold / hot)</td>
+        <td class="num"><code>16</code></td>
+        <td class="num"><code>399.1 / 400.0 W</code></td>
+        <td class="num"><code>2,577.5</code> / <code>2,521.2</code></td>
+        <td class="num"><code>341.52</code> / <code>336.84</code></td>
+        <td class="num"><code>0.17207</code></td>
+        <td class="num"><code>−3.86%</code></td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>400W</code> Cap <code>188 SM</code> <code>MBAR_SUSPEND</code> (cold / hot)</strong></td>
+        <td class="num"><strong><code>16</code></strong></td>
+        <td class="num"><code>398.6 / 400.0 W</code></td>
+        <td class="num"><strong><code>2,820.2</code> / <code>2,786.6</code></strong></td>
+        <td class="num"><strong><code>388.67</code> / <code>386.91</code></strong></td>
+        <td class="num"><strong><code>0.17897</code></strong></td>
+        <td class="num"><strong><code>+4.01%</code></strong></td>
+        <td class="num"><strong><code>+9.42%</code> / <code>+10.53%</code></strong></td>
+        <td class="num"><strong><code>+13.81%</code> / <code>+14.86%</code></strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <strong>B300 <code>1100 W</code> <code>tcgen05</code> Pure DVFS Proof:</strong> Because B300 issues <code>tcgen05.mma</code> asynchronously from a single elected thread, waiting warps cause <strong><code>0.00%</code> SMSP contention</strong>. Under full <code>1100 W</code> load (3 interleaved <code>FWD/REV/FWD</code> rounds), switching <code>W=8</code> waiters from <code>SPIN_MBAR</code> (<code>1,723.0 MHz</code>, <code>2,073.78 TF</code>) to <code>MBAR_SUSPEND</code> (<code>1,742.9 MHz</code>, <code>2,098.08 TF</code>) recovers <strong><code>+1.17%</code> (<code>+24.3 TF</code>, <code>+19.9 MHz</code>)</strong> — matching the pure clock ratio <code>1742.9 / 1723.0 = 1.01155</code> vs <code>2098.08 / 2073.78 = 1.01172</code> to <strong>4 significant digits</strong>! At <code>W=16</code>, <code>MBAR_SUSPEND</code> recovers <strong><code>+1.44%</code> (<code>+29.7 TF</code>, <code>+22.9 MHz</code>, <code>2,060.98 → 2,090.69 TF</code>)</strong>, returning <code>~100%</code> of <code>BASELINE_0W</code> (<code>2,094.68 TF</code>).
+  </p>
+
+  <h2><span class="idx">06</span> Supporting Dispatch Myth-Buster &amp; Bonus Blackwell PDL Compiler Trap</h2>
+
+  <div class="callout amber">
+    <div class="callout-title">CRITICAL BLACKWELL PDL COMPILER TRAP: <code>const __restrict__</code> Hoists <code>LDG.E.CONSTANT</code> ABOVE <code>ACQBULK</code>!</div>
+    <p>
+      When using Programmatic Dependent Launch (PDL) on Blackwell, <strong>NEVER declare an input tensor written by a predecessor kernel as <code>const T *__restrict__</code></strong>! Because <code>const __restrict__</code> promises the compiler that the buffer is immutable for the kernel's lifetime, <code>ptxas 13.3</code> emits read-only-cache <code>LDG.E.U16.CONSTANT</code> loads — and even hoists dependent <code>HADD2.F32</code> + <code>FFMA</code> math — <strong>ABOVE <code>asm volatile("griddepcontrol.wait;" ::: "memory")</code> (<code>ACQBULK</code>)</strong>!
+    </p>
+  </div>
+
+  <pre><span class="cm">/* LIVE B300 sm_103a SASS of rmsnorm_kernel(const half *__restrict__ x, ...): */</span>
+<span class="cm">/*0060*/</span> <span class="rd">LDG.E.U16.CONSTANT R0, desc[UR8][R6.64] ;</span>        <span class="cm">/* READS x[idx] *BEFORE* ACQBULK!! */</span>
+<span class="cm">/*0070*/</span> <span class="rd">LDG.E.U16.CONSTANT R3, desc[UR8][R6.64+0x200] ;</span>  <span class="cm">/* READS x[idx] *BEFORE* ACQBULK!! */</span>
+<span class="cm">/*0080*/</span> <span class="rd">LDG.E.U16.CONSTANT R4, desc[UR8][R6.64+0x400] ;</span>  <span class="cm">/* READS x[idx] *BEFORE* ACQBULK!! */</span>
+<span class="cm">/*0090*/</span> <span class="rd">LDG.E.U16.CONSTANT R5, desc[UR8][R6.64+0x600] ;</span>  <span class="cm">/* READS x[idx] *BEFORE* ACQBULK!! */</span>
+<span class="cm">/*00b0*/</span> HADD2.F32 R0, -RZ, R0.H0_H0 ;                    <span class="cm">/* Even RMSNorm sum-of-squares hoisted! */</span>
+<span class="cm">/*00d0*/</span> FFMA R8, R0, R0, RZ ;
+<span class="cm">/*0120*/</span> FFMA R8, R5, R5, R8 ;
+<span class="cm">/*0130*/</span> @!P0 BRA 0x150 ;
+<span class="cm">/*0140*/</span> <span class="kw">ACQBULK ;</span>                                        <span class="cm">/* griddepcontrol.wait() EXECUTES TOO LATE!! */</span></pre>
+
+  <p>
+    <strong>Live Silicon Corruption Proof on B300:</strong> Launching our 16-layer <code>RMSNorm + GEMV + Residual</code> (<code>D = 1024</code>, <code>32 MB</code> FP16 weights) PDL graph cold — without prior passes pre-warming L2 and populating <code>d_xbufs[1]</code> — triggered <strong>non-deterministic silent data corruption (<code>max_err = 0.595, 0.607, 0.695, 0.986</code> vs FP32 reference)</strong>. Changing <code>const half *__restrict__ x</code> to non-const <code>half *x</code> forces <code>ptxas</code> to emit plain <code>LDG.E.U16</code> strictly <em>after</em> <code>ACQBULK</code> (<code>/*0080*/ ACQBULK ; /*0090*/ LDG.E.U16</code>), eliminating all corruption (<code>max_err &lt; 1e-2 PASS</code> on cold Round 0). Fixing the race adds <code>+8.17 µs</code> (<code>+15.3%</code>) to <code>CPU_Graph_32n_PDL_ON</code> (<code>53.29 → 61.46 µs</code> on B300), making balanced persistent <strong><code>Opt_Persist_cg_fused(16b)</code> (<code>57.55 µs</code> B300 / <code>36.87 µs</code> SM120)</strong> the true #1 winner on both chips!
+  </p>
+
+  <h3>Device-Side Graph Launch Myth-Buster &amp; Honest <code>CCTL.IVALL</code> Audit</h3>
+  <p>
+    Building on our static Graph+PDL overlap baselines in <a href="b300-rf-ports-tmem-dualdie-and-pcie-tma.html">Note #011</a>, we also benchmarked Blackwell's <strong>Device-Side CUDA Graph Launch</strong> primitives (<code>cudaGraphLaunch</code> from device kernels) and persistent grid barriers. Device-side graph launch is <strong>7–8× slower per transition</strong> than static Graph+PDL (<code>0.70 µs</code> B300 / <code>0.38 µs</code> SM120) and should never replace unrolled static layer graphs for short micro-kernels — reserve it strictly for amortizing <code>&gt;50–100 µs</code> dynamic loop bodies without CPU round-trips:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Dispatch / Grid-Sync Mechanism (<code>%globaltimer</code>, 3 Rounds)</th>
+        <th class="num">B300 (<code>sm_103a</code>)</th>
+        <th class="num">SM120 (<code>sm_120a</code>)</th>
+        <th>Verified Hardware / SASS Note</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>GPU <code>TailLaunch</code> (<code>100×</code> loop)</td>
+        <td class="num"><code>5,792 ns/iter</code> (<code>5.79 µs</code>)</td>
+        <td class="num"><code>3,040 ns/iter</code> (<code>3.04 µs</code>)</td>
+        <td><code>7.9–8.2×</code> slower than static Graph+PDL (<code>150.6</code> / <code>96.2 µs</code> 16L)</td>
+      </tr>
+      <tr>
+        <td>GPU Conditional <code>WHILE</code> (<code>100×</code> loop)</td>
+        <td class="num"><code>5,024 ns/iter</code> (<code>5.02 µs</code>)</td>
+        <td class="num"><code>2,944 ns/iter</code> (<code>2.94 µs</code>)</td>
+        <td><code>−13%</code> vs <code>TailLaunch</code> on B300, still <code>7.1×</code> slower than static Graph+PDL</td>
+      </tr>
+      <tr>
+        <td>GPU <code>FireAndForget</code> / <code>FireForgetAsSibling</code></td>
+        <td class="num"><code>3,776</code> / <code>3,488 ns</code></td>
+        <td class="num"><code>1,856</code> / <code>1,888 ns</code></td>
+        <td>Parent-call to child-entry <code>%globaltimer</code> (<code>2,848</code> / <code>1,376 ns</code> enqueue)</td>
+      </tr>
+      <tr>
+        <td>GPU Conditional <code>IF</code> (SKIPPED / TAKEN)</td>
+        <td class="num"><code>7,840</code> / <code>12,896 ns</code></td>
+        <td class="num"><code>4,000</code> / <code>8,512 ns</code></td>
+        <td>Even a skipped conditional node costs <code>4.0–7.8 µs</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong>16L Decode: <code>Opt_Persist_cg_fused(16b)</code> vs Fixed <code>CPU_Graph+PDL</code></strong></td>
+        <td class="num"><strong><code>57.55 µs</code></strong> vs <code>61.46 µs</code></td>
+        <td class="num"><strong><code>36.87 µs</code></strong> vs <code>38.93 µs</code></td>
+        <td>After fixing <code>const __restrict__</code> PDL bug; zero RDC delta (<code>57.33</code> vs <code>57.15 µs</code>)</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <strong>Honest <code>CCTL.IVALL</code> Audit:</strong> CUDA 13.2/13.3 <code>cooperative_groups::grid.sync()</code> (<code>sync.h:101</code>) emits <code>ld.acquire.gpu.u32</code> inside its spin loop, which <code>ptxas</code> lowers on Blackwell to <code>LD.E.STRONG.GPU</code> + <code>CCTL.IVALL</code> + <code>YIELD</code>. Crucially, SASS inspection proves <code>ptxas</code> lowers <em>every</em> <code>ld.acquire.gpu.global.u32</code> — including hand-written custom atomic sense barriers (<code>opt_atomic_barrier</code>: <code>2–5 × CCTL.IVALL</code>) — to <code>LDG.E.STRONG.GPU + CCTL.IVALL</code>. Thus <code>opt_atomic_barrier</code> does <em>not</em> avoid <code>CCTL.IVALL</code>; unbalanced <code>Persist_cg_sync(32b)</code> hit <code>240.7 µs</code> vs <code>100.5 µs</code> because <code>cg::grid.sync()</code> stacks generic <code>MEMBAR.ALL.GPU</code> + <code>ERRBAR</code> + <code>CGAERRBAR</code> + indexed <code>BAR.SYNC.DEFER_BLOCKING R10, R10</code> + <code>blockIdx.x == 0</code> master serialization during asymmetric spin, whereas balanced arrival (<code>Opt_Persist_cg_fused</code>) neutralizes that tax completely (<code>57.55 µs</code> B300 / <code>36.87 µs</code> SM120, <code>0 memcheck errors</code>).
+  </p>
+
+  <h2><span class="idx">07</span> Prior-Art Delta &amp; Honest Engineering Boundaries</h2>
+  <ul>
+    <li><strong>CLC (<code>UGETNEXTWORKID</code>):</strong> <a href="https://docs.nvidia.com/cuda/cuda-programming-guide/04-special-topics/cluster-launch-control.html">NVIDIA CUDA Guide</a> and <a href="https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#parallel-synchronization-and-communication-instructions-clusterlaunchcontrol-try-cancel">PTX 9.1 §9.7.15.18–19</a> specify the API; <a href="https://arxiv.org/abs/2512.02189">arXiv:2512.02189</a> maps dual-die L2/HBM NV-HBI and <a href="https://arxiv.org/abs/2610.02229">arXiv:2610.02229</a> applies CLC to FlashAttention; <a href="gb202-undocumented-silicon.html">Note #004</a> and <a href="https://github.com/cicuvc/nvidia-sass-document/blob/main/notes/sm100/instr/ugetnextworkid.md"><code>cicuvc</code></a> list opcode <code>0x3ca</code>. <em>Our novel proof:</em> centralized Die-A placement (<code>76</code> vs <code>72</code> SMs, <code>+184–191 cyc</code>), 2-CTA intra-die <code>BROADCAST</code> (<code>38+36</code>, correcting <code>cicuvc</code> bit 72), honest <code>0→100 µs</code> crossover, SM120 TPC-paired <code>379–473 cyc</code> NoC profile, and <code>24.6–25.5 µs</code> full-chip preemption.</li>
+    <li><strong>Hardware Sleep &amp; Deferred Barriers:</strong> <a href="https://forums.developer.nvidia.com/t/reliability-of-nanosleep-function/235454">NVIDIA Forum #235454</a>, <a href="https://github.com/cicuvc/nvidia-sass-document/blob/main/notes/sm90/instr/nanosleep.md"><code>cicuvc/nanosleep.md</code></a>, and <a href="https://github.com/cicuvc/nvidia-sass-document/blob/main/notes/sm90/instr/bar.md"><code>cicuvc/bar.md</code></a> explicitly mark <code>NANOSLEEP</code> rounding/cap, <code>.SYNCS</code> semantics, and <code>.DEFER_BLOCKING</code> stall boundaries as undocumented open questions. <em>Our novel proof:</em> carry-out falling-edge <code>%globaltimer</code> circuit (<code>g1 % 2^(b+1) == 0</code> + <code>[0, 2t]</code> overshoot), B300's clock-invariant <code>7,837</code>-cycle <code>NANOSLEEP.SYNCS</code> watchdog, and the exact <code>coupled</code> (<code>CS2R</code>/<code>CS2UR</code>/<code>64× FFMA</code>) vs <code>mio_pipe</code>/<code>cbu_pipe</code> blocking law.</li>
+    <li><strong>Power-Cap Warp Sleep &amp; PDL:</strong> Extending <a href="https://arxiv.org/abs/2611.32440"><em>Joule is FLOP</em> (arXiv:2611.32440)</a> from memory/L2 energy to warp-synchronization polling yields <code>+7.33–14.86%</code> on 400 W SM120 (decomposed to <code>0.01%</code>) and <code>+1.17–1.44%</code> pure DVFS on 1100 W B300; plus the previously undocumented <code>const __restrict__</code> PDL <code>LDG.E.CONSTANT</code> hoisting silent corruption trap.</li>
+  </ul>
+
+  <div class="callout">
+    <div class="callout-title">Honest Limitations &amp; Sanitizer Notes</div>
+    <p>
+      <strong>1. B300 CLC skew is negligible for large GEMM/FA tiles:</strong> At <code>≥20 µs</code> tile duration, Die-A skew is <code>≤0.2%</code> (<code>1.0019×/SM</code>) and <code>ATM/CLC</code> is <code>1.0017×</code> — adopt CLC for <code>25 µs</code> multi-tenant preemption or sub-5 µs dynamic decode/MoE micro-tiles, not chasing raw queue bandwidth on 100 µs tiles.<br>
+      <strong>2. B300's <code>1100 W</code> TDP bounds warp-sleep TFLOPS recovery to <code>+1.17–1.44%</code>:</strong> Still completely free (and zero-jitter <code>176 cyc</code> wake-up), but the dramatic <code>+7.8–14.9%</code> windfall belongs to tighter-TDP workstation/edge Blackwell chips (<code>400 W</code> SM120) where spinning warps eat up to <code>42%</code> of board power.<br>
+      <strong>3. Unsynchronized Device-Launch Graph Queueing:</strong> Queuing <code>100</code> back-to-back host <code>cuGraphLaunch</code> calls of a self-tail-launching <code>cudaGraphInstantiateFlagDeviceLaunch</code> exec without intervening host sync triggers <code>257</code> <code>compute-sanitizer memcheck</code> errors on <code>d_iter</code> (<code>rmsnorm_dyn_kernel+0x70</code>); synchronize between host launches of reusable device-launch graph execs (all non-device-launch persistent, CLC, sleep, and power kernels verified <code>0 memcheck errors</code>).
+    </p>
+  </div>
+
+  <div class="post-nav">
+    <a href="b300-sm120-bit-exact-determinism-and-native-w4a8.html">← #015 b300 × sm120 determinism &amp; native w4a8</a>
+    <a href="../index.html#posts">all field notes →</a>
+  </div>
+</article>
+
+<footer class="footer">
+  <div class="footer-inner">
+    <div>blackwellsmatter.com · #017 · 2026-12-12</div>
+    <div class="footer-links">
+      <a href="../index.html">notes</a>
+      <a href="../card.html?card=15">x-card</a>
+      <a href="https://github.com/kacper-daftcode/blackwell-isa">blackwell-isa</a>
+      <a href="https://github.com/kacper-daftcode/vLLM-Moet">vLLM-Moet</a>
+      <a href="mailto:kacper@daftcode.com">kacper@daftcode.com</a>
+    </div>
+  </div>
+</footer>
+<!--/email_off-->
+</body>
+</html>

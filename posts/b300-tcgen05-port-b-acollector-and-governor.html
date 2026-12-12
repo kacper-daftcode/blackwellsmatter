@@ -103,6 +103,13 @@
     </tbody>
   </table>
 
+  <div class="callout amber">
+    <div class="callout-title">Errata (2026-12-12 · See <a href="b300-15-16-gpc-clock-stretcher-ce-l2-and-vmm.html">Note #016</a>): NVML <code>2,032 MHz</code> vs True <code>1,904 MHz</code> Silicon Clock</div>
+    <p>
+      In <a href="b300-15-16-gpc-clock-stretcher-ce-l2-and-vmm.html">Note #016</a> we discovered that B300 engages an NVML-invisible <code>15/16</code> (<code>−6.25%</code>) per-GPC Tensor-Core clock-stretcher whenever <code>tcgen05</code> runs. Our Port-B-frozen PFLOPS above (<code>2.309 PF BF16</code>, <code>4.617 PF MXFP8</code>, <code>9.236 PF NVFP4</code>) mathematically equal <strong><code>1,904.0–1,904.5 MHz</code></strong> inside silicon — all PFLOPS and <code>+25.4% / +36.1%</code> relative wins are unchanged, while NVML's <code>2,032 MHz</code> readout was blind to the <code>15/16</code> divider.
+    </p>
+  </div>
+
   <p>
     <strong>Why Port B dominates switching power:</strong> Inside a <code>tcgen05</code> MMA (<code>64 cy</code> for <code>M128×N128</code>, <code>128 cy</code> for <code>M128×N256</code>), Operand <code>A</code> is loaded once and held <strong>M-stationary</strong> across the entire <code>N</code>-sweep (1 toggle per 64–128 cycles), while Operand <code>B</code> <strong>streams</strong> across the <code>N</code> columns (2 columns/cycle) and broadcasts vertically across all 128 M-rows every single cycle — roughly <strong><code>64×–128×</code> higher wire-switching leverage</strong>. By contrast, on <strong>SM120 (<code>400 W</code> RTX PRO 6000)</strong> — which uses warp-synchronous <code>HMMA</code>/<code>QMMA</code>/<code>OMMA</code> instead of <code>tcgen05</code> — raw <code>HMMA m16n8k16</code> is near-symmetric (<code>+0.70%</code> Const A vs <code>+1.06%</code> Const B), and <code>cuBLASLt</code> <code>ReLU² 90%Z</code> asymmetry shrinks to <code>1.12%</code> BF16 / <code>5.78%</code> NVFP4 (vs B300's <code>10.02%</code> / <code>12.86%</code>).
   </p>

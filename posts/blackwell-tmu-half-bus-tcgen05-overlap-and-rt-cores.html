@@ -1,0 +1,722 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>#019 Blackwell's Half-Bus Datacenter TMU, tcgen05 || TEX Under the 1100 W Wall, Burying TEX-LUTs &amp; SM120's 399 W 4th-Gen RT Core — blackwellsmatter.com</title>
+<meta name="description" content="Bare-metal silicon census and adversarial audit of Blackwell's non-compute units on GB202 (RTX PRO 6000 SM120, 400 W) and GB300 (B300 SXM6 sm_103a, 1100 W): B300's 128→64 B/cy half-bus TMU asymmetry (TLD/Point/TLD4 halved 0.50×, TEX.Linear 1.00×, 2× t1dfetch unpack), COMP_GENERIC=1 TLD compression preservation, 99.98% 1-SM tcgen05 || TEX nesting (η = 1.9998) vs the 1100 W power-cap tax (−107 MHz / −7.5% BF16 PF/s, η_wall = 1.629), busting Hybrid 1 TEX + 7 MUFU with single-instruction MUFU.TANH (1.33–1.73× faster), and SM120's 399 W 4th-Gen RT Core wall (2-thread RT || HMMA η = 1.109, GigaThread 24/188-SM pile-up, and OptiX 9.1.2 Green Context SIGSEGV / rc=7001 breakage).">
+<link rel="stylesheet" href="../assets/style.css?v=3">
+<script src="../assets/site.js?v=3" defer></script>
+</head>
+<body>
+<!--email_off-->
+
+<header class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="../index.html">blackwellsmatter<span>.com</span></a>
+    <div class="nav-right">
+      <nav class="nav-links">
+        <a href="../index.html#posts" class="active">notes</a>
+        <a href="../index.html#tools">tools</a>
+        <a href="../card.html">cards</a>
+      </nav>
+      <div class="measured-pill"><span class="dot-live"></span>MEASURED</div>
+    </div>
+  </div>
+</header>
+
+<article class="article">
+  <div class="article-crumb"><a href="../index.html">← blackwellsmatter.com</a> / #019 · 2026-12-12</div>
+
+  <header class="article-head">
+    <div class="article-kicker">
+      <span>note #019 · gb202 vs gb300 tmu · tcgen05 || tex 1100 w · mufu.tanh myth-buster · sm120 rt cores</span>
+      <span>hgx b300 sm_103a (1100 w) · rtx pro 6000 sm_120a (400 w) · optix 9.1.2 · cuda 13.2/13.3</span>
+    </div>
+    <h1 class="article-title">Blackwell's Half-Bus Datacenter TMU, <code>tcgen05 || TEX</code> Under the <code>1100 W</code> Wall, Burying <code>TEX-LUT</code> Activations &amp; SM120's <code>399 W</code> 4th-Gen RT Core</h1>
+    <p class="article-sub">B300 halves L1→TMU read bus (128→64 B/cy) while preserving full TEX.Linear &amp; 2× t1dfetch unpack · 99.98% 1-SM tcgen05||TEX nesting (η = 1.9998) vs −107 MHz / −7.5% PF/s at 1100 W (η_wall = 1.629) · MUFU.TANH crushes EX2+RCP Hybrid 1.33–1.73× (1T+7TANH loses 0.76–0.96×) · SM120 RT 398.7 W HIT / 399.0 W MISS wall, 2-thr η = 1.109, GigaThread 24/188-SM pile-up &amp; GreenCtx crash</p>
+    <div class="telemetry-grid">
+      <div><div class="t-val em">0.50× / 1.00×</div><div class="t-lbl">B300 HALF-BUS TMU</div><div class="t-sub">128→64 B/cy L1 read · TEX.Lin full · t1dfetch f16/8b 2× f32x4</div></div>
+      <div><div class="t-val">1.9998 → 1.629</div><div class="t-lbl">tcgen05 || TEX.2D (B300)</div><div class="t-sub">99.98% 1-SM nesting vs 1100 W (−107 MHz / −7.5% BF16 PF/s)</div></div>
+      <div><div class="t-val">0.76×–0.96×</div><div class="t-lbl">TEX-LUT VS MUFU.TANH</div><div class="t-sub">TANH.f32 beats EX2+RCP 1.33–1.73× · SM120 −396 MHz drop</div></div>
+      <div><div class="t-val">399 W / η=1.109</div><div class="t-lbl">SM120 4TH-GEN RT CORE</div><div class="t-sub">+55 W &gt; 509 TF HMMA · 24/188-SM pile-up · GreenCtx crash</div></div>
+    </div>
+  </header>
+
+  <h2><span class="idx">01</span> GB202 vs GB300 TMU Silicon Asymmetry: Half-Bus <code>64 B/cy</code> Buffer Read, Full-Rate Bilinear Engine &amp; Unified L1/DCC</h2>
+  <p>
+    Modern AI kernels leave two whole fixed-function graphics pipelines sitting dark on Blackwell silicon: the <strong>Texture Mapping Unit (TMU: <code>TEX</code> / <code>TLD</code> / <code>TLD4</code>)</strong> on both datacenter and workstation dies, and the <strong>4th-generation RT Core (<code>RTCORE_VERSION = 40</code>)</strong> on workstation <code>GB202</code> (RTX PRO 6000 / 5090). Prior 2025–2026 Blackwell microbenchmark papers (<a href="https://arxiv.org/abs/2507.10789">arXiv:2507.10789</a>, <a href="https://arxiv.org/abs/2512.02189">2512.02189</a>, <a href="https://arxiv.org/abs/2610.41919">2610.41919</a>) measure Tensor Cores, TMEM, and HBM3e but report <strong>zero TMU instructions</strong>. We probed every TMU datapath bare-metal across <strong>RTX PRO 6000 Blackwell (<code>GB202</code>, <code>sm_120a</code>, 188 SMs, 400 W, CUDA 13.2)</strong> and <strong>HGX B300 SXM6 AC (<code>GB300</code>, <code>sm_103a</code>, 148 SMs, 1100 W, CUDA 13.3)</strong>, then subjected every apparent "free speedup" to an independent clean-room red-team audit (<code>0</code> register spills, <code>0</code> <code>compute-sanitizer memcheck</code> errors).
+  </p>
+  <p>
+    The first surprise is a clean architectural split between Blackwell workstation and datacenter dies. NVIDIA <strong>did not remove the hardware bilinear filter on datacenter B300</strong>, but <strong>halved the L1-to-TMU read port from <code>128 B/cy/SM</code> (SM120) to <code>64 B/cy/SM</code> (B300)</strong> and stripped SM120's <code>21-cycle</code> point-sample fast bypass — while simultaneously doubling <code>MUFU.EX2</code> (<code>15.99 → 31.95 op/cy/SM</code>) and <code>LDG.32</code> (<code>15.94 → 28.36–31.22 op/cy/SM</code>):
+  </p>
+
+<pre class="ascii-diagram">GB202 (SM120 · 188 SMs · 128 KiB L1/SMEM)        GB300 (B300 · 148 SMs · 256 KiB L1/SMEM)
+┌──────────────────────────────────────────┐     ┌──────────────────────────────────────────┐
+│ Unified L1/SMEM ═══(128 B/cy)═══▶ TMU    │     │ Unified L1/SMEM ═══( 64 B/cy)═══▶ TMU    │
+│  ├─ TLD f32x1 / f32x4 : 15.94 / 7.73 /cy │     │  ├─ TLD f32x1 / f32x4 :  7.99 / 4.00 /cy │ <span class="rd">0.50×</span>
+│  ├─ TEX2D.Point (fast): 101 cy · 7.99/cy │     │  ├─ TEX2D.Point       : 122 cy · 4.00/cy │ <span class="rd">0.50×</span>
+│  ├─ TLD4 gather       : 167 cy · 4.00/cy │     │  ├─ TLD4 gather       : 176 cy · 2.00/cy │ <span class="rd">0.50×</span>
+│  ├─ TEX2D.Linear      : 122 cy · 4.00/cy │     │  ├─ TEX2D.Linear      : 122 cy · 4.00/cy │ <span class="kw">1.00×</span>
+│  └─ t1dfetch f16/u8x4 : 30.4–30.8 el/cy  │     │  └─ t1dfetch f16/u8x4 : 31.85 FP32 el/cy │ <span class="hi">2.0× f32x4!</span>
+│     MUFU.EX2 / TANH   : 15.99 / 15.99/cy │     │     MUFU.EX2 / TANH   : 31.95 / 15.99/cy │
+└──────────────────────────────────────────┘     └──────────────────────────────────────────┘</pre>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Operation / Format (Hot L1, <code>W=32</code>, <code>ILP=8</code>)</th>
+        <th>SASS</th>
+        <th class="num">SM120 Lat (cy)</th>
+        <th class="num">B300 Lat (cy)</th>
+        <th class="num">SM120 Unit (op/cy)</th>
+        <th class="num">B300 Unit (op/cy)</th>
+        <th class="num"><strong>B300 / SM120</strong></th>
+        <th class="num">B300 FP32 el/cy</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>MUFU.EX2</code> (<code>ex2.approx.ftz.f32</code>)</td>
+        <td><code>MUFU.EX2</code></td>
+        <td class="num"><code>23.03</code></td>
+        <td class="num"><code>23.02</code></td>
+        <td class="num"><code>15.99</code></td>
+        <td class="num"><strong><code>31.95</code></strong></td>
+        <td class="num"><strong><code>2.00×</code></strong></td>
+        <td class="num"><code>31.95</code></td>
+      </tr>
+      <tr>
+        <td><code>LDG.32</code> / <code>LDG.128</code> (<code>float</code> / <code>float4</code>)</td>
+        <td><code>LDG.E.CONSTANT</code></td>
+        <td class="num"><code>43.0</code> / <code>74.0</code></td>
+        <td class="num"><strong><code>38.0</code></strong> / <strong><code>66.0</code></strong></td>
+        <td class="num"><code>15.94</code> / <code>7.97</code></td>
+        <td class="num"><code>28.36</code> / <code>7.98</code></td>
+        <td class="num"><code>1.78×</code> / <code>1.00×</code></td>
+        <td class="num"><code>28.36</code> / <code>31.94</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>tex1Dfetch&lt;float&gt;</code></strong> (4 B/op)</td>
+        <td><code>TLD.LZ</code></td>
+        <td class="num"><code>97.01</code></td>
+        <td class="num"><code>92.01</code></td>
+        <td class="num"><code>15.94</code></td>
+        <td class="num"><strong><code>7.99</code></strong></td>
+        <td class="num"><strong><code>0.50×</code></strong></td>
+        <td class="num"><code>7.99</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>tex1Dfetch&lt;float4&gt;</code></strong> (<code>f32x4</code>, 16 B/op)</td>
+        <td><code>TLD.LZ</code></td>
+        <td class="num"><code>140.03</code></td>
+        <td class="num"><code>143.02</code></td>
+        <td class="num"><code>7.70</code></td>
+        <td class="num"><strong><code>4.00</code></strong></td>
+        <td class="num"><strong><code>0.52×</code></strong></td>
+        <td class="num"><strong><code>15.99</code></strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>tex2D&lt;float&gt;</code> Point</strong> (fast bypass gone!)</td>
+        <td><code>TEX</code> / <code>TEX.LL</code></td>
+        <td class="num"><strong><code>101.01</code></strong></td>
+        <td class="num"><strong><code>122.00</code></strong></td>
+        <td class="num"><code>7.99</code></td>
+        <td class="num"><strong><code>4.00</code></strong></td>
+        <td class="num"><strong><code>0.50×</code></strong></td>
+        <td class="num"><code>4.00</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>tex2Dgather&lt;float4&gt;</code></strong> (2×2 quad)</td>
+        <td><code>TLD4.R</code></td>
+        <td class="num"><code>167.02</code></td>
+        <td class="num"><code>176.02</code></td>
+        <td class="num"><code>4.00</code></td>
+        <td class="num"><strong><code>2.00</code></strong></td>
+        <td class="num"><strong><code>0.50×</code></strong></td>
+        <td class="num"><code>8.00</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>tex2D&lt;float&gt;</code> / <code>u8x4</code> Linear</strong></td>
+        <td><code>TEX</code> / <code>TEX.LL</code></td>
+        <td class="num"><code>122.00</code></td>
+        <td class="num"><code>122.00</code></td>
+        <td class="num"><code>4.00</code> / <code>4.00</code></td>
+        <td class="num"><strong><code>4.00</code></strong> / <strong><code>4.00</code></strong></td>
+        <td class="num"><strong><code>1.00×</code></strong></td>
+        <td class="num"><code>4.00</code> / <strong><code>15.99</code></strong></td>
+      </tr>
+      <tr>
+        <td><code>tex2D&lt;f16x4&gt;</code> / <code>f32x4</code> Linear</td>
+        <td><code>TEX</code> / <code>TEX.LL</code></td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td class="num"><code>2.00</code> / <code>1.00</code></td>
+        <td class="num"><code>2.00</code> / <code>1.00</code></td>
+        <td class="num"><strong><code>1.00×</code></strong></td>
+        <td class="num"><code>8.00</code> / <code>4.00</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>t1dfetch&lt;f16x4 / u8x4 / s8x4&gt;</code> → <code>f32x4</code></strong></td>
+        <td><code>TLD.LZ</code></td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td class="num"><code>7.61–7.70</code></td>
+        <td class="num"><strong><code>7.96</code></strong></td>
+        <td class="num"><strong><code>1.04×</code> (<code>2× f32x4</code>)</strong></td>
+        <td class="num"><strong><code>31.85</code></strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <strong>Hardware deduction:</strong> Every bilinear filtering rate on both dies obeys <code>Input Texel Rate = 16 B/cy/SM × 4 quad texels = 64 B/cy/SM</code>, capped at <code>4.00 op/cy/SM</code> (<code>u8x4</code> = <code>4 op/cy</code> = <code>16</code> interpolated FP32/cy; <code>f16x4</code>/<code>u16x4</code> = <code>2 op/cy</code>; <code>f32x4</code> = <code>1 op/cy</code>). Because B300's L1→TMU read port is <code>64 B/cy/SM</code>, <code>16 B</code> <code>t1dfetch&lt;f32x4&gt;</code> saturates at <code>4.00 op/cy</code> (<code>15.99 el/cy</code>), whereas <code>8 B</code> <code>f16x4</code> and <code>4 B</code> <code>u8x4/s8x4</code> run at full <strong><code>7.96 op/cy = 31.85 unpacked FP32 el/cy</code></strong> (<code>127 B/cy</code> RF writeback — exactly <code>2.0×</code> faster than <code>f32x4</code> on B300!). Note also a subtle ISA difference visible in <code>cuobjdump -sass</code>: B300 emits explicit <code>TEX.LL</code> with an extra LOD register operand, whereas SM120 emits plain <code>TEX</code>:
+  </p>
+
+<pre><span class="cm">// SM120 (sm_120a) — implicit LOD, 21-cycle faster Point bypass (101 vs 122 cy)</span>
+/*0060*/ <span class="kw">TEX</span>    RZ, R8, R8, UR4, 2D, 0x1 ;                 <span class="cm">/* 0x20ff04ff08087f60 */</span>
+
+<span class="cm">// B300 (sm_103a) — explicit LOD register (R11), Point == Linear == 122.00 cy</span>
+/*0d90*/ <span class="kw">TEX.LL</span> RZ, R13, R12, R11, UR4, 2D, 0x1 ;         <span class="cm">/* 0x28ff040b0c0d7f60 */</span>
+/*0c60*/ <span class="kw">TLD.LZ</span> R18, R16, R23, UR4, 1D ;                  <span class="cm">/* 0x00ff04ff17107f66 */</span>
+/*03c0*/ <span class="kw">TLD4.R</span> R10, R8, R28, UR4, 2D ;                   <span class="cm">/* 0x20ff04ff1c087f63 */</span></pre>
+
+  <p>
+    <strong>Supporting silicon checks (L1 carveout, <code>COMP_GENERIC=1</code> DCC &amp; filter precision):</strong>
+    (1) Sweeping <code>N=2048</code> sub-texel coordinates confirms Blackwell did <em>not</em> widen NVIDIA's 15-year-old Fermi-era <code>1.8</code> fixed-point bilinear filter (exact <code>257</code> unique levels, step <code>1/256</code>, max rounding error <code>0.5/256</code> on both dies).
+    (2) Using <code>8×4</code> (<code>128 B</code>) tile-strided <code>TEX2D</code> pointer-chasing confirms <code>LDG</code>, <code>TLD</code>, and <code>TEX2D</code> share the exact same unified L1/SMEM SRAM: carving <code>+96 KiB</code> SMEM on SM120 collapses all three to a <code>16→32 KiB</code> cliff (<code>114 → 351.7/413.4 cy</code>; <code>128 − 96 = 32 KiB</code>), and carving <code>+192 KiB</code> on B300 collapses all three to a <code>48→64 KiB</code> cliff (<code>128 → 254.1/380.9 cy</code>; <code>256 − 192 = 64 KiB</code>).
+    (3) Binding <code>cudaCreateTextureObject</code> over VMM <code>CU_MEM_ALLOCATION_COMP_GENERIC</code> buffers (<a href="zero-plane-bf16-hardware-compression.html">Note #006</a>) <strong>100% preserves hardware L2-ROP compression through <code>TLD.LZ</code></strong> across cold <code>640 MiB</code> DRAM sweeps: <code>ALL_ZEROS</code> / <code>CONST_1234</code> hit <strong><code>7,389.5 / 7,497.9 GB/s</code> (<code>3.80× / 3.85×</code>) on SM120</strong> (vs <code>LDG.128</code> <code>7,538.3 / 7,535.6 GB/s</code>) and <strong><code>15,465.7 / 10,506.8 GB/s</code> (<code>2.42× / 1.64×</code>) on B300</strong> (vs <code>LDG.128</code> <code>16,358.4 / 12,520.3 GB/s</code>; <code>PRNG_RAND = 1.00×</code> at <code>1,947 / 6,419 GB/s</code>). <em>Audit note:</em> in the 4×-unrolled harness, <code>nvcc</code> 2×-auto-unrolled the <code>TLD</code> loop (<code>9× TLD.LZ</code> vs <code>5× LDG.128</code>), while checksum equality on identical VMM buffers was independently confirmed at <code>0</code> mismatches.
+  </p>
+
+  <h2><span class="idx">02</span> B300 <code>tcgen05 || TEX.2D.Linear</code>: <code>99.98%</code> Cycle-Level Nesting (<code>η = 1.9998</code>) Meets the <code>1100 W</code> Power Wall (<code>η<sub>wall</sub> = 1.629</code>)</h2>
+  <p>
+    Because B300's 5th-generation Tensor Core (<code>tcgen05</code> / <code>UTCHMMA</code>) executes asynchronously out of SMEM and TMEM using a single elected thread, while the TMU runs on a dedicated texture pipe, the natural bare-metal question is: <strong>can an SM fire peak <code>tcgen05</code> BF16 GEMMs and peak bilinear <code>TEX.2D</code> simultaneously with zero cycle contention — and what happens when you light up all 148 SMs under B300's <code>1100 W</code> board TDP cap?</strong>
+  </p>
+
+  <figure class="fig">
+    <img src="../assets/figs/fig_blackwell_tmu_and_tcgen05_power.png" alt="Panel A: GB202 (SM120) vs GB300 (B300) TMU throughput asymmetry showing TLD, TEX2D.Point, and TLD4 halved 0.50x on B300's 64 B/cy L1-to-TMU read bus, TEX2D.Linear preserved at 1.00x, t1dfetch f16x4/u8x4 hitting 31.85 FP32 elem/cy (2x f32x4), and LDG.128+F2FP/PRMT beating TMU solo by 1.24x to 1.81x. Panel B: B300 tcgen05 M128xN256xK16 BF16 concurrent with TEX.2D.Linear and TLD f16x4, contrasting 1-SM cycle-level eta = 1.9998 (99.98% overlap) and 1.9745 against 148-SM 1100 W steady-state reality where solo TEX draws 428.4 W and co-issuing cuts Tensor Core clocks by -107 MHz (-7.5% PF/s, eta_wall = 1.629) for TEX and -137 MHz (-10.2% PF/s) for TLD f16x4.">
+    <figcaption><strong>Figure 1.</strong> (A) GB202 (<code>128 B/cy</code>) vs GB300 (<code>64 B/cy</code>) hot-L1 unit-stride throughput (<code>FP32 elem/cy/SM</code>): B300 halves <code>TLD</code>, <code>TEX.Point</code>, and <code>TLD4</code> (<code>0.50×</code>) while keeping full-rate <code>TEX.Linear</code> (<code>1.00×</code>) and <code>2×</code> narrower-format <code>t1dfetch</code> unpack — yet solo <code>LDG.128 + PRMT/F2FP</code> beats TMU everywhere. (B) B300 <code>tcgen05 (M128×N256×K16 BF16) || TMU</code>: 1-SM cycle-level nesting is near-ideal (<code>η = 1.9998</code>, <code>99.98%</code> overlap), but across 148 SMs at <code>1100 W</code> (<code>Thr=0x4</code>), firing 148 TMUs consumes <code>428.4 W</code> solo and forces the governor to slash Tensor Core clocks by <code>−107 MHz</code> (<code>−7.5%</code> BF16 PF/s, <code>η_wall = 1.629</code>) for <code>TEX.2D</code> and <code>−137 MHz</code> (<code>−10.2%</code>) for <code>TLD f16x4</code>.</figcaption>
+  </figure>
+
+  <p>
+    We built a clean-room 4×-unrolled <code>M128×N256×K16</code> BF16 <code>tcgen05</code> kernel on B300 using real random BF16 inputs (numerical TMEM readback verified: <code>100× 1.0 × 0.5 → got = 800.00, exp = 800.00</code> PASS; <code>0</code> spills, <code>0</code> memcheck errors) where <code>warp 0</code> issues <code>UTCHMMA</code> while warps <code>1..31</code> hammer <code>TEX.LL</code> (<code>32 regs</code>) or <code>TLD.LZ</code> (<code>37 regs</code>):
+  </p>
+
+<pre><span class="cm">// B300 (sm_103a) clean-room audit_tcgen05_power_b300.sass :: 32 regs, 0 spills, 0 memcheck err</span>
+<span class="cm">// Warps 1..31 (TMU stream) run inside exact same SM as Warp 0 (elected UTCHMMA stream)</span>
+/*0d90*/ <span class="kw">TEX.LL</span>  RZ, R13, R12, R11, UR4, 2D, 0x1 ;      <span class="cm">// 9x TEX.LL in loop (4.00 op/cy)</span>
+...
+/*11e0*/ <span class="hi">UTCHMMA</span> gdesc[UR4],  gdesc[UR14], tmem[UR26], tmem[UR28], idesc[UR29], !UPT ;
+/*1240*/ <span class="hi">UTCHMMA</span> gdesc[UR8],  gdesc[UR16], tmem[UR26], tmem[UR28], idesc[UR29],  UPT ;
+/*12a0*/ <span class="hi">UTCHMMA</span> gdesc[UR10], gdesc[UR18], tmem[UR26], tmem[UR28], idesc[UR29],  UPT ;
+/*1300*/ <span class="hi">UTCHMMA</span> gdesc[UR12], gdesc[UR20], tmem[UR26], tmem[UR28], idesc[UR29],  UPT ; <span class="cm">// 8x UTCHMMA</span>
+/*15b0*/ <span class="hi">UTCBAR</span>  [UR4], URZ ;                           <span class="cm">// 128.14 cy/MMA = 99.94% of 8192 F/cy!</span></pre>
+
+  <p>
+    At the single-SM cycle level (strict <code>%clock64</code> interval overlap, 5 AB/BA rounds), structural contention between B300's 5th-gen Tensor Core and TMU is <strong>literally zero</strong>: Round 0 executes <code>A = [94 .. 998,960]</code> (<code>dur = 998,866 cy</code>) nested inside <code>B = [0 .. 998,910]</code> (<code>dur = 998,910 cy</code>) — sustaining <strong><code>8,187 FLOP/cy</code> (<code>100.0%</code> of solo, <code>99.94%</code> of B300's <code>8,192</code> BF16 peak)</strong> simultaneously with <strong><code>4.00 op/cy</code> (<code>100.0%</code>) <code>TEX.2D.Linear</code></strong> (<code>Ovlp = 99.98%</code>, <strong><code>η = 1.9998</code></strong>)! Across all SM compute pipelines (using 4-SMSP balanced warp split <code>(wid &gt;&gt; 2) &amp; 1</code> — partitioning by <code>wid &amp; 1</code> halves per-SMSP <code>MUFU</code> while leaving SM-shared <code>TEX.2D</code> at full <code>4.00 op/cy</code>, proving just 2 SMSPs saturate the TMU!):
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Same-SM Concurrent Pair (1 SM × 32 Warps, <code>%clock64</code> Nesting)</th>
+        <th class="num">SM120 <code>A</code> (solo→conc)</th>
+        <th class="num">SM120 <code>B</code> (solo→conc)</th>
+        <th class="num"><strong>SM120 Ovlp / η</strong></th>
+        <th class="num">B300 <code>A</code> (solo→conc)</th>
+        <th class="num">B300 <code>B</code> (solo→conc)</th>
+        <th class="num"><strong>B300 Ovlp / η</strong></th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl">
+        <td><strong><code>tcgen05 M128×N256×K16 BF16 || TEX.2D.Lin</code> (1w:31w)</strong></td>
+        <td class="num">N/A</td>
+        <td class="num">N/A</td>
+        <td class="num">N/A</td>
+        <td class="num"><code>8187 → 8187 F/c</code></td>
+        <td class="num"><code>4.00 → 4.00</code></td>
+        <td class="num"><strong><code>99.98% / 1.9998</code></strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>tcgen05 M128×N256×K16 BF16 || TLD f16x4</code> (1w:31w)</strong></td>
+        <td class="num">N/A</td>
+        <td class="num">N/A</td>
+        <td class="num">N/A</td>
+        <td class="num"><code>8187 → 8092 F/c</code></td>
+        <td class="num"><code>7.83 → 7.73</code></td>
+        <td class="num"><strong><code>98.82% / 1.9745</code></strong></td>
+      </tr>
+      <tr>
+        <td><code>MUFU.EX2 || TEX.2D.Lin</code> (24w:8w)</td>
+        <td class="num"><code>15.99 → 15.87</code></td>
+        <td class="num"><code>4.00 → 3.97</code></td>
+        <td class="num"><strong><code>99.5% / 1.986</code></strong></td>
+        <td class="num"><code>31.92 → 28.18</code></td>
+        <td class="num"><code>4.00 → 3.52</code></td>
+        <td class="num"><code>88.4% / 1.765</code></td>
+      </tr>
+      <tr>
+        <td><code>HMMA(bf16) || TEX.2D.Lin</code> (16w:16w)</td>
+        <td class="num"><code>7.13 → 6.99</code></td>
+        <td class="num"><code>4.00 → 3.93</code></td>
+        <td class="num"><strong><code>98.6% / 1.965</code></strong></td>
+        <td class="num"><code>13.83 → 13.21</code></td>
+        <td class="num"><code>3.99 → 3.82</code></td>
+        <td class="num"><strong><code>95.7% / 1.912</code></strong></td>
+      </tr>
+      <tr>
+        <td><code>FFMA</code> (SM120) / <code>FFMA2</code> (B300) <code>|| TEX.2D.Lin</code> (16w:16w)</td>
+        <td class="num"><code>109.9 → 95.9</code></td>
+        <td class="num"><code>4.00 → 3.47</code></td>
+        <td class="num"><code>97.9% / 1.741</code></td>
+        <td class="num"><code>60.1 → 53.6</code></td>
+        <td class="num"><code>4.00 → 3.71</code></td>
+        <td class="num"><code>92.8% / 1.821</code></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <strong>The critical <code>1100 W</code> full-chip reality check:</strong> On a power-capped datacenter GPU, zero structural stall on 1 SM does <em>not</em> mean free co-execution across 148 SMs! Running <code>6.6-second</code> steady-state AB/BA bursts across all 148 B300 SMs (after <code>1.5 s</code> thermal warmup; <code>PollW ≈ EngW ±1%</code>; idle B300 board power <code>204–210 W</code>; <code>Thr = 0x4</code> = <code>SW_POWER_CAP</code>) exposes a steep TMU Watt tax:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>B300 148-SM 6.6 s Steady-State (Random BF16, AB/BA)</th>
+        <th class="num">BF16 PF/s</th>
+        <th class="num">TMU TOp/s</th>
+        <th class="num">NVML PollW</th>
+        <th class="num"><strong>NVML EngW</strong></th>
+        <th class="num"><strong>NVML Clk</strong></th>
+        <th class="num">Dev Clk</th>
+        <th class="num">Thr / Ovlp</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Solo <code>tcgen05</code></strong> (Round 1 / Round 2)</td>
+        <td class="num"><strong><code>1.8671 / 1.8770</code></strong></td>
+        <td class="num"><code>0.000</code></td>
+        <td class="num"><code>1088 / 1092 W</code></td>
+        <td class="num"><strong><code>1086.5 / 1087.6 W</code></strong></td>
+        <td class="num"><strong><code>1570 / 1569 MHz</code></strong></td>
+        <td class="num"><code>1554 / 1557</code></td>
+        <td class="num"><code>0x4</code> / —</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>Solo <code>TEX.2D.Linear</code></strong> (31w/SM, 148 SMs)</td>
+        <td class="num"><code>0.0000</code></td>
+        <td class="num"><strong><code>1.201</code></strong></td>
+        <td class="num"><code>428.0 W</code></td>
+        <td class="num"><strong><code>428.4 W</code></strong> (<code>+218 W</code>!)</td>
+        <td class="num"><code>2032 MHz</code></td>
+        <td class="num"><code>2031.8</code></td>
+        <td class="num"><code>0x0</code> / —</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>tcgen05 || TEX.2D.Linear</code></strong> (Rd 1 / Rd 2)</td>
+        <td class="num"><strong><code>1.7368 / 1.7264</code></strong> (<code>−7.5%</code>)</td>
+        <td class="num"><strong><code>0.848 / 0.843</code></strong></td>
+        <td class="num"><code>1089 / 1080 W</code></td>
+        <td class="num"><strong><code>1099.5 / 1076.5 W</code></strong></td>
+        <td class="num"><strong><code>1461 / 1463 MHz</code></strong> (<code>−107</code>)</td>
+        <td class="num"><code>1439 / 1454</code></td>
+        <td class="num"><code>0x4</code> / <strong><code>100.0%</code></strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>tcgen05 || TLD f16x4</code></strong> (1w:31w)</td>
+        <td class="num"><strong><code>1.6807</code></strong> (<code>−10.2%</code>)</td>
+        <td class="num"><strong><code>1.606</code></strong></td>
+        <td class="num"><code>1084.6 W</code></td>
+        <td class="num"><strong><code>1080.8 W</code></strong></td>
+        <td class="num"><strong><code>1432 MHz</code></strong> (<code>−137</code>)</td>
+        <td class="num"><code>1420.2</code></td>
+        <td class="num"><code>0x4</code> / <strong><code>98.8%</code></strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <strong>The law:</strong> Firing 148 TMUs alone draws <strong><code>428.4 W</code></strong> (<code>+218 W</code> dynamic power over idle). When co-issued at full rate alongside an already <code>1100 W</code>-capped BF16 <code>tcgen05</code> GEMM, B300's power governor slashes SM clocks by <strong><code>−107 MHz</code> (<code>1569 → 1462 MHz</code>, <code>−6.8%</code>)</strong> — costing <strong><code>−7.5%</code> BF16 PF/s</strong> (<code>1.872 → 1.732 PF/s</code>) and collapsing true wall-clock efficiency from <code>η = 1.9998</code> on 1 SM down to <strong><code>η<sub>wall</sub> = 0.925 + 0.704 = 1.629</code></strong>. Co-issuing full-rate <code>TLD f16x4</code> unpack bites even harder: <strong><code>−137 MHz</code> (<code>−8.7%</code>)</strong> and <strong><code>−10.2%</code> BF16 PF/s</strong>. On B300, "idle silicon" is never free if the chip is already pinned to its <code>1100 W</code> rail.
+  </p>
+
+  <h2><span class="idx">03</span> Honest Boundary: Why <code>LDG.128 + F2FP / PRMT</code> Crushes <code>t1dfetch</code> Solo Dequantization (and the One Niche Where TMU Wins)</h2>
+  <p>
+    Seeing B300's <code>t1dfetch&lt;f16x4 / u8x4 / s8x4&gt;</code> run at <code>31.85 FP32 el/cy/SM</code> — <code>2×</code> faster than <code>t1dfetch&lt;f32x4&gt;</code> — tempts an obvious headline: <em>"Free 32-elem/cy hardware dequantization via TMU!"</em> Clean-room head-to-head testing against well-written <code>LDG.128 + F2FP</code> (which <code>ptxas</code> lowers to <code>HADD2.F32</code> in <code>32 regs</code> vs <code>TLD</code>'s <code>44 regs</code>) and <code>LDG.128 + PRMT + FFMA2</code> <strong>kills that headline everywhere in solo execution</strong>:
+  </p>
+
+<pre><span class="cm">// B300 (sm_103a) audit_dequant_b300.sass :: 32 regs, 0 spills, beats TLD.LZ (44 regs) by 1.24x–1.81x</span>
+/*0150*/ <span class="kw">LDG.E.128.CONSTANT</span> R8, desc[UR4][R14.64] ;               <span class="cm">// 16 bytes/inst (vs 4B u8x4 TLD!)</span>
+/*0180*/ <span class="hi">PRMT</span>  R4, R8.reuse, 0x7650, R19.reuse ;                  <span class="cm">// 0x43000000|byte -> exact float</span>
+/*0190*/ <span class="hi">PRMT</span>  R5, R8,       0x7651, R19.reuse ;
+/*01c0*/ <span class="hi">FFMA2</span> R4, R4.F32x2.HI_LO, R16.reuse.F32, -32896.50390625 ; <span class="cm">// 2x FP32 scale+bias in 1 op</span>
+<span class="cm">// FP16->FP32 path (l1_ldg128_f16): 8x LDG.128 + HADD2.F32 -> 57.78 el/cy (1.81x vs TMU 31.85!)</span>
+/*0180*/ <span class="hi">HADD2.F32</span> R16, -RZ, R20.reuse.H0_H0 ;                    <span class="cm">// 0.000e+00 max_err vs TMU</span></pre>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Solo Dequantization Head-to-Head (Hot L1 1-SM &amp; Full-Chip 512 MiB DRAM / 32 MiB L2)</th>
+        <th class="num">SM120 TMU</th>
+        <th class="num"><strong>SM120 <code>LDG.128</code></strong></th>
+        <th class="num">SM120 Ratio</th>
+        <th class="num">B300 TMU</th>
+        <th class="num"><strong>B300 <code>LDG.128</code></strong></th>
+        <th class="num"><strong>B300 Ratio</strong></th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl">
+        <td><strong>Hot L1 <code>FP16 → FP32</code></strong> (<code>LDG.128 + F2FP</code>, <code>32r</code> vs <code>44r</code>)</td>
+        <td class="num"><code>30.43 el/cy</code></td>
+        <td class="num"><strong><code>55.25 el/cy</code></strong></td>
+        <td class="num"><strong><code>1.82×</code></strong></td>
+        <td class="num"><code>31.85 el/cy</code></td>
+        <td class="num"><strong><code>57.78 el/cy</code></strong></td>
+        <td class="num"><strong><code>1.81×</code></strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong>Hot L1 <code>UINT8 → FP32</code></strong> (<code>LDG.128 + PRMT+FFMA2</code>)</td>
+        <td class="num"><code>30.78 el/cy</code></td>
+        <td class="num"><strong><code>37.87 el/cy</code></strong></td>
+        <td class="num"><strong><code>1.23×</code></strong></td>
+        <td class="num"><code>31.85 el/cy</code></td>
+        <td class="num"><strong><code>39.64 el/cy</code></strong></td>
+        <td class="num"><strong><code>1.24×</code></strong></td>
+      </tr>
+      <tr>
+        <td>Hot L1 <code>INT8 → FP32</code> (<code>LDG.128 + PRMT+FFMA</code>)</td>
+        <td class="num"><code>30.53 el/cy</code></td>
+        <td class="num"><strong><code>32.81 el/cy</code></strong></td>
+        <td class="num"><code>1.07×</code></td>
+        <td class="num"><code>31.84 el/cy</code></td>
+        <td class="num"><strong><code>32.91 el/cy</code></strong></td>
+        <td class="num"><code>1.03×</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>DRAM 512 MiB <code>FP16 → FP32</code></strong> (Cold L2, 5-rd AB/BA)</td>
+        <td class="num"><code>1937.5 GB/s</code></td>
+        <td class="num"><code>1945.6 GB/s</code></td>
+        <td class="num"><code>1.004×</code></td>
+        <td class="num"><code>5689.1 GB/s</code></td>
+        <td class="num"><strong><code>6500.3 GB/s</code></strong></td>
+        <td class="num"><strong><code>1.143×</code></strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>DRAM 512 MiB <code>UINT8 / INT8 → FP32</code></strong> (Cold L2)</td>
+        <td class="num"><code>1930 / 1937</code></td>
+        <td class="num"><code>1947 / 1947</code></td>
+        <td class="num"><code>1.009× / 1.005×</code></td>
+        <td class="num"><code>3587 / 3584</code></td>
+        <td class="num"><strong><code>5803 / 5817</code></strong></td>
+        <td class="num"><strong><code>1.618× / 1.623×</code></strong></td>
+      </tr>
+      <tr>
+        <td>L2 32 MiB <code>UINT8 / INT8 → FP32</code> (Hot L2)</td>
+        <td class="num"><code>4559 / 4539</code></td>
+        <td class="num"><strong><code>4900 / 4832</code></strong></td>
+        <td class="num"><code>1.075× / 1.065×</code></td>
+        <td class="num"><code>3226 / 3102</code></td>
+        <td class="num"><strong><code>3772 / 3641</code></strong></td>
+        <td class="num"><strong><code>1.169× / 1.174×</code></strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="callout amber">
+    <div class="callout-title">Fatal ML Semantic Trap: Hardware <code>SNORM</code> Silently Clamps <code>INT8 = −128</code> to <code>−1.0</code></div>
+    <p>
+      In addition to collapsing to <code>3.58 TB/s</code> (<code>55%</code> of HBM3e) on B300 because 4-byte <code>t1dfetch&lt;u8x4/s8x4&gt;</code> generates <code>4×</code> as many transactions as 16-byte <code>LDG.128</code>, hardware <code>cudaReadModeNormalizedFloat</code> on signed <code>INT8</code> follows OpenGL/Direct3D <code>SNORM</code> semantics: <strong>it clamps <code>-128</code> to <code>-1.0000000</code></strong> (verified on silicon: exact <code>-128/127 = -1.0078125</code>, <code>diff = 0.00781</code>!), silently collapsing <code>-128</code> and <code>-127</code> to the identical float. Nor does the TMU support <code>INT4</code>, <code>FP4</code>, <code>FP6</code>, <code>BF16</code>, or per-group zero-points.
+    </p>
+  </div>
+
+  <p>
+    <strong>The ONE genuine niche where TMU dequant wins:</strong> When a hot-L1 kernel is simultaneously saturating the SM's FP32 ALU pipe (<code>16w FFMA/FFMA2 || 16w Dequant</code>), <code>LDG + F2FP/PRMT</code> fights the compute warps for the shared ALU/dispatch slots (<code>η = 0.983–1.047</code>), whereas offloading unpack onto the TMU executes concurrently — delivering <strong><code>η = 1.462</code> (<code>f16x4</code>) / <code>1.461</code> (<code>u8x4</code>) on B300</strong> (<code>FFMA2 58.4 → 42.7</code> + <code>DQ 31.7 → 23.1 el/cy</code>) and <strong><code>η = 1.229 / 1.237</code> on SM120</strong> (vs <code>LDG.128 + PRMT</code>'s <code>1.047</code> B300 / <code>1.011</code> SM120).
+  </p>
+
+  <h2><span class="idx">04</span> Myth-Buster #1: Killing the Hybrid <code>1 TEX + 7 MUFU</code> (<code>SiLU</code> / <code>GELU</code>) Strawman With Single-Instruction <code>MUFU.TANH</code></h2>
+  <p>
+    Using hardware 1D texture linear interpolation (<code>tex1D</code>) as a LUT for smooth transcendental activations is classic GPU folklore (NAMD/ACEMD force tables, <code>TFApprox</code>). Because <code>MUFU.EX2 || TEX.2D.Linear</code> overlaps at <code>η = 1.986</code> on SM120 and <code>1.771</code> on B300, an early internal draft measured a seductive <strong><code>+11%</code> to <code>+19%</code> full-chip speedup</strong> on random <code>N(0,1)</code> <code>SiLU</code> and <code>GELU</code> by offloading 1 of every 8 elements to a <code>1 KiB</code> (256-entry) even-residual <code>TEX</code> LUT.
+  </p>
+  <p>
+    <strong>Our red-team SASS audit caught a textbook strawman that destroys the entire claim:</strong> the naive pure-MUFU baseline evaluated <code>x * rcp(1 + exp2(-c * x))</code>, emitting <strong>TWO MUFU instructions per element (<code>MUFU.EX2 + MUFU.RCP</code>)</strong> — <code>16</code> MUFU ops per 8 elements! Worse yet, on B300 our raw MUFU census proves NVIDIA doubled <code>MUFU.EX2</code> (<code>31.95 op/cy</code>) but left <strong><code>MUFU.RCP</code> undoubled at <code>15.99 op/cy</code></strong>, capping <code>EX2+RCP</code> at <code>32/3 = 10.67 el/cy</code>! Both <code>SiLU</code> and fast-tanh <code>GELU</code> reduce mathematically to a <strong>SINGLE <code>MUFU.TANH</code> (<code>tanh.approx.f32</code>, <code>15.99 op/cy</code> on BOTH dies)</strong>, cutting MUFU issue count in half:
+  </p>
+
+<pre><span class="cm">// STRAWMAN BASELINE (2 MUFU ops/elem): x * rcp(1 + exp2(-log2e * x)) -> 16 MUFU ops / 8 elems</span>
+/*0600*/ <span class="rd">MUFU.EX2</span>  R20, R29 ;  <span class="cm">/* B300: 31.95/cy, SM120: 15.99/cy */</span>
+/*0640*/ <span class="rd">MUFU.RCP</span>  R20, R28 ;  <span class="cm">/* B300: 15.99/cy (NOT doubled!), SM120: 15.99/cy */</span>
+
+<span class="cm">// OPTIMAL SINGLE-MUFU: SiLU(x) = fma(0.5x, tanh.approx.f32(0.5x), 0.5x) -> 8 MUFU ops / 8 elems!</span>
+/*0620*/ <span class="kw">MUFU.TANH</span> R21, R28 ;  <span class="cm">/* 15.99 op/cy on BOTH dies · 17.6x MORE accurate than 1 KiB TEX-LUT! */</span>
+<span class="cm">// Packed tanh.approx.bf16x2 / f16x2: 7.99 inst/cy = 15.98 el/cy (halves MUFU issue slots again!)</span></pre>
+
+  <figure class="fig">
+    <img src="../assets/figs/fig_mufu_tanh_and_sm120_rt_wall.png" alt="Panel A: Busting TEX-LUT for SiLU and GELU on full-chip random N(0,1) inputs. Optimal single-instruction MUFU.TANH reaches 8.10 / 6.75 Tel/s on SM120 and 4.52 / 4.08 Tel/s on B300, crushing the EX2+RCP hybrid strawman by 1.33x to 1.73x; adding 1 TEX on top of MUFU.TANH is strictly slower (0.76x-0.81x on B300, 0.84x-0.96x on SM120 with -329 to -396 MHz clock throttling). Panel B: SM120 4th-Gen RT Core 6.5 s steady-state power and SM clock showing Solo RT HIT (398.7 W) and MISS (399.0 W) slamming the 400 W TDP cap (+54.6 W hotter than 508.9 TF/s Solo HMMA at 344.1 W), refuting the 1-thread lockstep eta=0.840 artifact with clean 2-thread RT || HMMA eta = 1.109 (401.5 W / 2530 MHz), plus GigaThread 24/188-SM pile-up and OptiX 9.1.2 Green Context crash forensics.">
+    <figcaption><strong>Figure 2.</strong> (A) Full-chip random <code>N(0,1)</code> <code>SiLU</code> &amp; <code>GELU</code> myth-buster: optimal <code>MUFU.TANH</code> crushes the <code>EX2+RCP</code> hybrid strawman by <strong><code>1.33×–1.73×</code></strong>; adding <code>1 TEX</code> on top of <code>MUFU.TANH</code> is <strong>strictly slower everywhere</strong> (<code>0.76×–0.81×</code> B300; <code>0.84×–0.96×</code> SM120 due to <code>−329..−396 MHz</code> boost throttling). (B) SM120 4th-Gen RT Core <code>6.5 s</code> steady-state board power &amp; SM clock: even pure MISS rays slam the <code>400 W</code> TDP wall (<code>399.0 W</code>, <code>+55 W</code> hotter than <code>508.9 TF/s</code> BF16 <code>HMMA</code> at <code>344.1 W</code>); clean 2-thread <code>RT || HMMA</code> hits <strong><code>η = 1.109</code></strong> (<code>401.5 W / 2530 MHz</code>), refuting the single-thread lockstep <code>η = 0.840</code> artifact.</figcaption>
+  </figure>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Register Loop on Random <code>N(0,1)</code> Inputs (<code>0</code> NaN/Inf)</th>
+        <th class="num">SM120 1-SM</th>
+        <th class="num"><strong>SM120 Full (Tel/s)</strong></th>
+        <th class="num">SM120 Clk</th>
+        <th class="num">B300 1-SM</th>
+        <th class="num"><strong>B300 Full (Tel/s)</strong></th>
+        <th class="num">B300 Clk</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>SiLU</code> Strawman Base (<code>EX2+RCP</code>) / Hyb (<code>1T+7</code>)</td>
+        <td class="num"><code>7.79</code> / <code>8.83</code></td>
+        <td class="num"><code>4.166</code> / <code>4.693</code></td>
+        <td class="num"><code>2840 / 2821</code></td>
+        <td class="num"><code>10.17</code> / <code>11.34</code></td>
+        <td class="num"><code>3.040</code> / <code>3.385</code></td>
+        <td class="num"><code>2013 / 2009</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>SiLU</code> Optimal <code>MUFU.TANH</code> (<code>tanh.approx.f32</code>)</strong></td>
+        <td class="num"><strong><code>15.31</code></strong> (<code>1.96×</code>)</td>
+        <td class="num"><strong><code>8.098</code></strong> (<strong><code>1.73×</code> Hyb!</strong>)</td>
+        <td class="num"><code>2805 MHz</code></td>
+        <td class="num"><strong><code>15.13</code></strong> (<code>1.49×</code>)</td>
+        <td class="num"><strong><code>4.516</code></strong> (<strong><code>1.33×</code> Hyb!</strong>)</td>
+        <td class="num"><code>2008 MHz</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>SiLU</code> Hybrid <code>1 TEX + 7 TANH.f32</code></strong></td>
+        <td class="num"><code>17.10</code> (<code>1.12×</code>)</td>
+        <td class="num"><strong><code>7.770</code> (<code>0.96×</code> LOSS!)</strong></td>
+        <td class="num"><strong><code>2409 (−396!)</code></strong></td>
+        <td class="num"><strong><code>12.30</code> (<code>0.81×</code>)</strong></td>
+        <td class="num"><strong><code>3.670</code> (<code>0.81×</code> LOSS!)</strong></td>
+        <td class="num"><code>2006 MHz</code></td>
+      </tr>
+      <tr>
+        <td><code>SiLU</code> Packed <code>TANH.bf16x2</code> / <code>f16x2</code></td>
+        <td class="num"><code>15.49 / 15.50</code></td>
+        <td class="num"><strong><code>8.199 / 8.239</code></strong></td>
+        <td class="num"><code>2811 / 2824</code></td>
+        <td class="num"><code>15.54 / 15.51</code></td>
+        <td class="num"><strong><code>4.568 / 4.571</code></strong></td>
+        <td class="num"><code>1988 / 1990</code></td>
+      </tr>
+      <tr>
+        <td><code>GELU</code> Strawman Base (<code>EX2+RCP</code>) / Hyb (<code>1T+7</code>)</td>
+        <td class="num"><code>7.25</code> / <code>8.41</code></td>
+        <td class="num"><code>3.878</code> / <code>4.316</code></td>
+        <td class="num"><code>2843 / 2723</code></td>
+        <td class="num"><code>9.32</code> / <code>10.23</code></td>
+        <td class="num"><code>2.716</code> / <code>3.051</code></td>
+        <td class="num"><code>1964 / 2010</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>GELU</code> Optimal <code>MUFU.TANH</code> (<code>tanh.approx.f32</code>)</strong></td>
+        <td class="num"><strong><code>13.27</code></strong> (<code>1.83×</code>)</td>
+        <td class="num"><strong><code>6.746</code></strong> (<strong><code>1.56×</code> Hyb!</strong>)</td>
+        <td class="num"><code>2702 MHz</code></td>
+        <td class="num"><strong><code>13.80</code></strong> (<code>1.48×</code>)</td>
+        <td class="num"><strong><code>4.077</code></strong> (<strong><code>1.34×</code> Hyb!</strong>)</td>
+        <td class="num"><code>1986 MHz</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>GELU</code> Hybrid <code>1 TEX + 7 TANH.f32</code></strong></td>
+        <td class="num"><strong><code>12.69</code> (<code>0.96×</code>)</strong></td>
+        <td class="num"><strong><code>5.687</code> (<code>0.84×</code> LOSS!)</strong></td>
+        <td class="num"><strong><code>2373 (−329!)</code></strong></td>
+        <td class="num"><strong><code>10.45</code> (<code>0.76×</code>)</strong></td>
+        <td class="num"><strong><code>3.106</code> (<code>0.76×</code> LOSS!)</strong></td>
+        <td class="num"><code>2008 MHz</code></td>
+      </tr>
+      <tr>
+        <td><code>GELU</code> Packed <code>TANH.bf16x2</code> / <code>f16x2</code></td>
+        <td class="num"><code>15.28 / 15.29</code></td>
+        <td class="num"><strong><code>8.072 / 8.029</code></strong></td>
+        <td class="num"><code>2802 / 2787</code></td>
+        <td class="num"><code>15.34 / 15.33</code></td>
+        <td class="num"><strong><code>4.553 / 4.552</code></strong></td>
+        <td class="num"><code>2000 / 2000</code></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <ul>
+    <li><strong>Three physical reasons <code>1 TEX + 7 TANH</code> loses:</strong> (1) <em>Random-input cache-line divergence cliff:</em> sweeping LUT size on unsorted <code>N(0,1)</code> inputs collapses TMU throughput from <code>4.00 op/cy</code> down to <code>1.72 op/cy</code> (SM120) / <code>1.32 op/cy</code> (B300) at <code>1 KiB</code> (256 entries) and <code>1.25 / 1.14 op/cy</code> at <code>16 KiB</code> (4096 entries) — capping B300's <code>1-of-8</code> hybrid ceiling at <code>8 × 1.32..1.51 = 10.6–12.1 el/cy</code>, strictly below pure <code>MUFU.TANH</code> (<code>13.8–15.1 el/cy</code>)! (2) <em>SM120 full-chip power throttling:</em> even where 1-SM <code>SiLU</code> <code>1T+7TANH</code> gains <code>+12%</code> cycles (<code>17.10</code> vs <code>15.31</code>), firing TMUs + MUFU across all 188 SMs slashes boost clocks by <strong><code>−396 MHz</code> (<code>2805 → 2409 MHz</code>)</strong> (<code>−329 MHz</code> on <code>GELU</code>), turning a 1-SM cycle win into a <strong><code>−4.0%</code> to <code>−15.7%</code> full-chip wall-time LOSS</strong>! (3) <em>Accuracy:</em> across <code>100,001</code> points on <code>[−10, 10]</code>, <code>SiLU TANH.f32</code> achieves <code>max_abs = 1.025e−5</code> — <strong><code>17.6×</code> more accurate</strong> than a <code>1 KiB</code> <code>TEX</code> LUT (<code>1.807e−4</code>), while <code>GELU TANH.f32</code> (<code>4.741e−4</code>) matches <code>EX2+RCP</code> (<code>4.734e−4</code>).</li>
+    <li><strong>Real memory-backed &amp; fused-MMA workloads yield <code>0%</code> gain or regress:</strong> Streaming cold <code>512 MiB</code> DRAM tensors is completely bandwidth-bound (SM120 <code>OptTANH → OptHyb</code>: <code>220.2 → 220.9 Gel/s</code>, <strong><code>1.003×</code></strong> at <code>1,767 GB/s</code>; B300: <code>1.001×</code> matched / <code>1.041×</code> reg-count delta <code>40r vs 30r</code>). Inside fused <code>HMMA (BF16)</code> epilogues (<code>K = 64 / 256</code>), adding <code>1 TEX</code> is <strong>strictly slower on SM120 (<code>0.821×–0.958×</code>)</strong> and flat <strong><code>1.002×–1.006×</code> on B300</strong> (<code>K=256 GELU</code>: <code>1.348 → 1.340 ms</code>; <code>K=64 SiLU</code>: <code>1.621 → 1.617 ms</code>). Verdict: <strong>never use TMU LUTs for <code>SiLU</code>/<code>GELU</code>; emit single-instruction <code>tanh.approx.f32</code> (or <code>bf16x2/f16x2</code>)</strong>.</li>
+  </ul>
+
+  <h2><span class="idx">05</span> Myth-Buster #2: SM120's <code>399 W</code> 4th-Gen RT Core Wall, Clean 2-Thread <code>RT || HMMA</code> (<code>η = 1.109</code>), GigaThread <code>24/188</code>-SM Pile-Up &amp; Green Context Crash</h2>
+  <p>
+    What about Blackwell's <em>other</em> non-compute graphics unit — the <strong>4th-generation RT Core</strong> exclusive to workstation <code>GB202</code> (SM120)? Binding <code>/usr/lib/x86_64-linux-gnu/libnvoptix.so.1</code> (Driver <code>610.43.02</code>, supporting OptiX ABIs <code>18..121</code>, runtime <code>9.1.2</code>) with zero SDK headers confirms <strong><code>OPTIX_DEVICE_PROPERTY_RTCORE_VERSION = 40</code></strong> (<code>MaxPrims/GAS = 536.8M</code>, <code>MaxTraceDepth = 31</code>). Meanwhile, inspecting <code>blackwell-isa/sm120.json</code> and extracting all 4 <code>sm_120-rtc1</code> cubins from <code>optix7cache.db</code> confirms all 7 <code>TTU*</code> opcodes (<code>TTUCCTL</code>, <code>TTUCLOSE</code>, <code>TTUGO</code>, <code>TTULD</code>, <code>TTUMACROFUSE</code>, <code>TTUOPEN</code>, <code>TTUST</code>) remain proprietary driver-internal continuation code — OptiX is the only live path to SM120's RT Cores.
+  </p>
+  <p>
+    Building a <code>32,768</code>-triangle hardware GAS (<code>1.81 MiB</code>, <code>100.00%</code> verified hits <code>avg_t = 2.00000</code> and <code>100.00%</code> verified misses) and running <code>6.5-second</code> steady-state NVML energy sweeps on RTX PRO 6000 (<code>400 W</code> TDP) exposes an extraordinary power wall — and catches a subtle host-threading trap that fooled single-thread tests:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>SM120 <code>6.5 s</code> Steady-State RT Core Audit (RTX PRO 6000, 188 SMs, <code>400 W</code> TDP)</th>
+        <th class="num">RT (GRays/s)</th>
+        <th class="num">HMMA (TF/s)</th>
+        <th class="num">NVML PollW</th>
+        <th class="num"><strong>NVML EngW</strong></th>
+        <th class="num"><strong>SM Clk</strong></th>
+        <th class="num">Thr</th>
+        <th class="num"><strong>Combined η</strong></th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl2">
+        <td><strong>Solo RT Core (32k tris HIT, 188 SMs)</strong></td>
+        <td class="num"><strong><code>34.96</code></strong></td>
+        <td class="num"><code>0.0</code></td>
+        <td class="num"><code>397.0 W</code></td>
+        <td class="num"><strong><code>398.7 W</code></strong></td>
+        <td class="num"><code>2606 MHz</code></td>
+        <td class="num"><code>0x4</code></td>
+        <td class="num"><code>1.000</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>Solo RT Core (32k tris MISS, 188 SMs)</strong></td>
+        <td class="num"><strong><code>55.02</code></strong></td>
+        <td class="num"><code>0.0</code></td>
+        <td class="num"><code>400.0 W</code></td>
+        <td class="num"><strong><code>399.0 W</code></strong></td>
+        <td class="num"><code>2667 MHz</code></td>
+        <td class="num"><code>0x4</code></td>
+        <td class="num">—</td>
+      </tr>
+      <tr>
+        <td>Solo HMMA (<code>BF16 m16n8k16</code>, 376 blk)</td>
+        <td class="num"><code>0.00</code></td>
+        <td class="num"><strong><code>508.9</code></strong></td>
+        <td class="num"><code>345.0 W</code></td>
+        <td class="num"><strong><code>344.1 W</code></strong></td>
+        <td class="num"><code>2850 MHz</code></td>
+        <td class="num"><code>0x4</code></td>
+        <td class="num"><code>1.000</code></td>
+      </tr>
+      <tr>
+        <td><em>Refuted: 1-Thread Lockstep <code>RT || HMMA</code> (artifact!)</em></td>
+        <td class="num"><em><code>15.43 (44.0%)</code></em></td>
+        <td class="num"><em><code>203.9 (40.0%)</code></em></td>
+        <td class="num"><em><code>360.7 W</code></em></td>
+        <td class="num"><em><code>370.5 W</code></em></td>
+        <td class="num"><em><code>2855 MHz</code></em></td>
+        <td class="num">—</td>
+        <td class="num"><em><code>0.840</code></em></td>
+      </tr>
+      <tr class="hl">
+        <td><strong>Clean 2-Thread <code>RT || HMMA</code> (376 blk)</strong></td>
+        <td class="num"><strong><code>29.74 (85.1%)</code></strong></td>
+        <td class="num"><strong><code>131.5 (25.8%)</code></strong></td>
+        <td class="num"><code>388.2 W</code></td>
+        <td class="num"><strong><code>401.5 W</code></strong></td>
+        <td class="num"><strong><code>2530 MHz</code></strong></td>
+        <td class="num"><code>0x4</code></td>
+        <td class="num"><strong><code>1.109 (+10.9%)</code></strong></td>
+      </tr>
+      <tr>
+        <td>Clean 2-Thread <code>RT || HMMA</code> (94 blk / 47 blk)</td>
+        <td class="num"><code>33.22 / 33.70</code></td>
+        <td class="num"><code>36.9 / 21.6</code></td>
+        <td class="num"><code>383 / 385 W</code></td>
+        <td class="num"><code>399.8 / 400.6 W</code></td>
+        <td class="num"><code>2574 / 2572</code></td>
+        <td class="num"><code>0x4</code></td>
+        <td class="num"><code>1.023 / 1.007</code></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <strong>Three major hardware &amp; driver forensics uncovered on SM120:</strong>
+  </p>
+  <ol>
+    <li><strong>The <code>399 W</code> Solo RT TDP Wall (<code>+55 W</code> Hotter Than <code>509 TF/s</code> BF16 Tensor Cores):</strong> Even <strong>pure MISS rays</strong> burn <strong><code>399.0 W</code> (<code>2667 MHz</code>, <code>Thr = 0x4</code>)</strong> — identical to HIT rays (<code>398.7 W</code>, <code>2606 MHz</code>), proving 100% TDP saturation is intrinsic to 4th-gen BVH traversal + OptiX's megakernel frontend, not triangle-hit shading. Because RT alone consumes the entire <code>400 W</code> envelope (<code>+54.6 W</code> more than <code>508.9 TF/s</code> of BF16 <code>HMMA</code> at <code>344.1 W</code>!), fixing single-thread lockstep starvation (which artificially held power at <code>370.5 W</code> and gave <code>η = 0.840</code>) with two independent host threads raises steady-state concurrency to a modest <strong><code>η = 1.109</code> (<code>401.5 W</code>, <code>2530 MHz</code>)</strong> — nowhere near <code>2.0</code>.</li>
+    <li><strong>GigaThread Post-OptiX <code>24/188</code>-SM Pile-Up (<code>6.79 ms</code> Single-Burst Cliff):</strong> When <code>optixLaunch(1024²)</code> and <code>HMMA(94 blk)</code> are launched back-to-back on two non-blocking streams, solo <code>HMMA(94 blk)</code> takes <code>0.87 ms</code> (<code>94/94</code> unique SMs), yet following <code>RT</code> stretches <code>HMMA</code> to <strong><code>6.79 ms</code> (<code>5.19 ms</code> CTA span)</strong>! Per-CTA <code>%globaltimer + %smid</code> tracing catches Blackwell's GigaThread scheduler red-handed:</li>
+  </ol>
+
+<pre class="ascii-diagram">SM120 %globaltimer + %smid trace: optixLaunch(1024^2) -> HMMA(94 CTAs)   [188 SMs total]
+t (ms):  0.00                1.60  1.75                                           6.79
+         ├─────────────────────┼─────┼──────────────────────────────────────────────┤
+SMs  1..24  [████ OptiX RT ████][CTA1][CTA2][CTA3][CTA4][CTA5][CTA6]  <span class="rd">6 CTAs piled! (sm114, sm89: 14.9M cy)</span>
+SMs 25..188 [██████ OptiX RT ███████]...............................................  <span class="rd">164 / 188 SMs 100% IDLE!</span>
+         <span class="cm">▲ t=1.60 ms: first 24 SMs drain from OptiX -> GigaThread dumps ALL 94 HMMA CTAs onto those 24 SMs!</span>
+         <span class="cm">  (At 376 CTAs: all 376 pile onto just 68/188 SMs -> 6.92 ms wall, 5.20 ms max CTA span!)</span></pre>
+
+  <div class="callout amber">
+    <div class="callout-title">Forensic #3: OptiX <code>9.1.2</code> Breaks CUDA Green Context SM Partitioning (<code>SIGSEGV</code> &amp; <code>rc = 7001</code>)</div>
+    <p>
+      The textbook cure for GigaThread SM pile-up is spatial SM partitioning via <code>cuGreenCtxCreate</code>. Calling <code>cuDevSmResourceSplitByCount(minCount=88)</code> cleanly splits SM120 into two disjoint <code>88 + 88</code> SM partitions (+12 remainder), and our <code>HMMA</code> kernel executes cleanly on strictly <strong><code>88</code> unique SMs (<code>[2..187]</code>)</strong>. However, <strong>OptiX <code>9.1.2</code> is completely incompatible with CUDA Green Contexts</strong>:
+      (1) passing <code>cuCtxFromGreenCtx()</code> into <code>optixDeviceContextCreate</code> <strong>SEGFAULTS (<code>SIGSEGV</code>, exit 139)</strong> inside <code>libnvoptix.so.1</code>; and
+      (2) passing a Green Context stream (<code>cuGreenCtxStreamCreate</code>) into <code>optixLaunch</code> on a primary-context pipeline fails with <strong><code>OPTIX_ERROR_INVALID_VALUE</code> (<code>rc = 7001</code>)</strong>. Developers cannot spatially isolate OptiX RT workloads from Tensor Core kernels on SM120 today.
+    </p>
+  </div>
+
+  <h2><span class="idx">06</span> Prior-Art Delta &amp; Blackwell Non-Compute Harvestability Scorecard</h2>
+  <p>
+    Every surviving claim in this note fills a concrete empirical gap across 2025–2026 Blackwell and RT-compute literature:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Topic &amp; Closest Prior Art (2020–2026)</th>
+        <th>What Was Known</th>
+        <th>What Note #019 Establishes on Live Blackwell Silicon</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl">
+        <td><strong>Blackwell Microbenchmarks</strong><br><a href="https://arxiv.org/abs/2507.10789">2507.10789</a> · <a href="https://arxiv.org/abs/2512.02189">2512.02189</a> · <a href="https://arxiv.org/abs/2610.41919">2610.41919</a> · <a href="https://arxiv.org/abs/2608.11693">2608.11693</a></td>
+        <td>B200/B300 Tensor Cores, TMEM, HBM3e, INT8 spec audit, end-to-end power. <strong>Zero TMU coverage.</strong></td>
+        <td>First GB202 vs GB300 TMU census: B300's <code>128→64 B/cy</code> L1→TMU cut (<code>0.50×</code> <code>TLD/Point/TLD4</code>, <code>1.00×</code> <code>TEX.Lin</code>, <code>2×</code> narrow <code>t1dfetch</code>), <code>COMP_GENERIC=1</code> <code>TLD</code> preservation, and <code>tcgen05 || TEX</code> (<code>η = 1.9998</code> 1-SM vs <code>η<sub>wall</sub> = 1.629</code> @ <code>1100 W</code>, <code>−107..−137 MHz</code>).</td>
+      </tr>
+      <tr>
+        <td><strong>SFU Offload &amp; Texture LUTs</strong><br><a href="https://arxiv.org/abs/2603.05451">FA-4 2603.05451</a> · <a href="https://arxiv.org/abs/2611.13879">SFU-Sim 2611.13879</a> · <code>TFApprox</code></td>
+        <td>FA-4 uses FMA polynomials to offload <code>MUFU.EX2</code>; <code>tex1D</code> LUTs are classic MD/DNN prior art.</td>
+        <td>First Blackwell random-<code>N(0,1)</code> TMU cache-line divergence cliff (<code>4.00→1.14 op/cy</code>) and proof that optimal <code>MUFU.TANH</code> (<code>15.99/cy</code>) crushes <code>EX2+RCP</code> Hybrid by <code>1.33–1.73×</code> while <code>1T+7TANH</code> strictly loses (<code>0.76–0.96×</code>, <code>−396 MHz</code> SM120).</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>General-Purpose RT Cores</strong><br><a href="https://arxiv.org/abs/2603.28771">RT-Compute Survey 2603.28771</a> · <a href="https://arxiv.org/abs/2201.01366">RTNN</a> · <a href="https://arxiv.org/abs/2609.01975">RT-HiSS</a></td>
+        <td>Mapping kNN/DBSCAN/indexes onto OptiX RT cores; zero Blackwell 4th-gen board power or concurrency forensics.</td>
+        <td>First SM120 4th-gen RT Core steady-state power audit (<code>398.7 W</code> HIT / <code>399.0 W</code> MISS = <code>100%</code> TDP, <code>+55 W</code> &gt; <code>509 TF</code> HMMA), clean 2-thread <code>RT || HMMA</code> <code>η = 1.109</code>, GigaThread <code>24/188</code>-SM pile-up, and OptiX <code>9.1.2</code> GreenCtx breakage.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <strong>Bottom-line engineering scorecard for Blackwell AI kernels:</strong>
+    (1) <code>tcgen05 || TEX.2D</code> has <strong>zero cycle contention</strong> on B300 (<code>η = 1.9998</code>), making TMU bilinear interpolation genuinely harvestable on <em>power-headroom-available</em> workloads (e.g., memory-bound vision/coordinate sampling, sparse attention, or sub-TDP regimes), but on <code>1100 W</code>-saturated GEMMs every TMU Watt steals <code>−107..−137 MHz</code> from Tensor Cores.
+    (2) <strong>Do not</strong> use TMU LUTs for <code>SiLU</code>/<code>GELU</code> (use single-instruction <code>tanh.approx.f32</code> / <code>bf16x2</code>) or solo <code>t1dfetch</code> dequant (use <code>LDG.128 + F2FP/PRMT+FFMA2</code>, avoiding the <code>INT8 = −128</code> SNORM clamp; only consider <code>t1dfetch</code> inside hot-L1 FP32-<code>FFMA2</code>-saturated loops).
+    (3) <strong>Do not</strong> expect free background compute alongside SM120's 4th-gen RT Cores: RT traversal alone saturates all <code>400 W</code>, caps true 2-thread <code>RT || HMMA</code> at <code>η = 1.109</code>, triggers GigaThread <code>24/188</code>-SM tail pile-ups, and crashes CUDA Green Contexts.
+  </p>
+
+  <div class="post-nav">
+    <a href="b300-sm120-bit-exact-determinism-and-native-w4a8.html">← #015 bit-exact b300 == sm120 &amp; hw w4a8</a>
+    <a href="../index.html#posts">all field notes →</a>
+  </div>
+</article>
+
+<footer class="footer">
+  <div class="footer-inner">
+    <div>blackwellsmatter.com · #019 · 2026-12-12</div>
+    <div class="footer-links">
+      <a href="../index.html">notes</a>
+      <a href="../card.html?card=17">x-card</a>
+      <a href="https://github.com/kacper-daftcode/blackwell-isa">blackwell-isa</a>
+      <a href="https://github.com/kacper-daftcode/vLLM-Moet">vLLM-Moet</a>
+      <a href="mailto:kacper@daftcode.com">kacper@daftcode.com</a>
+    </div>
+  </div>
+</footer>
+<!--/email_off-->
+</body>
+</html>

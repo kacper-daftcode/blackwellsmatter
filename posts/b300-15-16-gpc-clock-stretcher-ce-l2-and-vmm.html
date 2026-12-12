@@ -1,0 +1,927 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>#016 B300's NVML-Invisible 15/16 Per-GPC Tensor-Core Clock-Stretcher, Copy Engine L2 Physics &amp; Zero-Stall Same-1GiB-PDE VMM — blackwellsmatter.com</title>
+<meta name="description" content="Bare-metal silicon characterization of NVIDIA B300 (sm_103a) and RTX PRO 6000 (sm_120a): exact 148-SM 8-GPC clock domain map and NVML-invisible 15/16 (-6.25%) per-GPC Tensor-Core clock-stretcher (triggered by tcgen05 + FP HMMA, bypassed by IMMA.16832.S8 &amp; DMMA.884), -6.20%/-6.26% E2E collateral damage, the exact two zero-leak cuGreenCtxCreate magic splits (40+108 &amp; 96+52), Copy Engine L2 bypass (H2D/D2H) vs eviction (D2D/Memset), debunking TMA||CE starvation via Little's-Law 50:50 parity, corrected COMP_GENERIC=1 D2D compression (1.80x B300 / 2.53x SM120), and 0.0 us live-kernel TLB shootdown under Same-1GiB-PDE VMM storms.">
+<link rel="stylesheet" href="../assets/style.css?v=3">
+<script src="../assets/site.js?v=3" defer></script>
+</head>
+<body>
+<!--email_off-->
+
+<header class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="../index.html">blackwellsmatter<span>.com</span></a>
+    <div class="nav-right">
+      <nav class="nav-links">
+        <a href="../index.html#posts" class="active">notes</a>
+        <a href="../index.html#tools">tools</a>
+        <a href="../card.html">cards</a>
+      </nav>
+      <div class="measured-pill"><span class="dot-live"></span>MEASURED</div>
+    </div>
+  </div>
+</header>
+
+<article class="article">
+  <div class="article-crumb"><a href="../index.html">← blackwellsmatter.com</a> / #016 · 2026-12-12</div>
+
+  <header class="article-head">
+    <div class="article-kicker">
+      <span>note #016 · b300 15/16 gpc clock-stretcher · greenctx 40+108 / 96+52 · ce l2 &amp; tma parity · vmm tlb</span>
+      <span>hgx b300 sm_103a (148 sm, 1100 w) · rtx pro 6000 sm_120a (188 sm, 400 w) · cuda 13.3</span>
+    </div>
+    <h1 class="article-title">B300's NVML-Invisible <code>15/16</code> Per-GPC Tensor-Core Clock-Stretcher (<code>40+108</code> / <code>96+52</code> GreenCtx Cure), Copy Engine L2 Physics &amp; Zero-Stall Same-<code>1 GiB</code>-PDE VMM</h1>
+    <p class="article-sub">Exact 148-SM 8-GPC domain map · tcgen05 + FP HMMA trigger 15/16 (1905.0 MHz) while IMMA &amp; DMMA bypass · −6.20%/−6.26% E2E sibling damage · only 40+108 &amp; 96+52 achieve 0/8 GPC fracture (+0.00%) · CE H2D/D2H 0% L2 evict vs 7.07× GDDR7 lat · debunking TMA||CE starvation (50:50 @ ≥96 KB/SM) · 0.0 µs live-kernel Same-1GiB-PDE VMM</p>
+    <div class="telemetry-grid">
+      <div><div class="t-val em">15/16 (−6.25%)</div><div class="t-lbl">B300 PER-GPC TC STRETCHER</div><div class="t-sub">1905.0 vs 2032.5 MHz · NVML blind (−5.7..−7.4%) · IMMA/DMMA bypass</div></div>
+      <div><div class="t-val">40+108 / 96+52</div><div class="t-lbl">ZERO-LEAK GREENCTX SPLITS</div><div class="t-sub">0/8 GPCs fractured (+0.00% leak) vs +6.47% on 15/17 splits</div></div>
+      <div><div class="t-val">6.55 TB/s · 7.07×</div><div class="t-lbl">CE L2 BYPASS &amp; DRAM LAT</div><div class="t-sub">H2D/D2H 0% evict · D2D 100% · 1.97× HBM3e · 50:50 TMA parity</div></div>
+      <div><div class="t-val">0.0 µs / 102×</div><div class="t-lbl">VMM TLB &amp; O(N_HANDLES)</div><div class="t-sub">Same-1GiB-PDE 0 spikes &gt;2× · 128×2M 75.4× B300 / 102.0× SM120</div></div>
+    </div>
+  </header>
+
+  <h2><span class="idx">01</span> B300's 8 Physical GPC Clock Domains &amp; the NVML-Invisible <code>15/16</code> Tensor-Core Clock-Stretcher</h2>
+  <p>
+    Per-GPC NAFLL / AVFS clocking has been part of NVIDIA's architecture since Pascal (<a href="https://images.nvidia.com/content/pdf/tesla/whitepaper/pascal-architecture-whitepaper.pdf">GP100 Whitepaper</a>; <a href="https://resources.nvidia.com/en-us-blackwell-architecture">Blackwell Technical Brief</a>), and instruction-triggered frequency downclocking even on all-zero operands is well known on x86 CPUs from Intel's AVX-512 license levels (<a href="https://travisdowns.github.io/blog/2020/08/19/icl-avx512-freq.html">Travis Downs, <em>Ice Lake AVX-512 Downclocking</em></a>). On datacenter <strong>B300 (<code>sm_103a</code>, 148 SMs, CUDA 13.3, driver <code>580.126.09</code>)</strong>, however, direct in-kernel <code>%clock64 / %globaltimer</code> telemetry uncovers a sharp, undocumented silicon law: <strong>executing even a single SM of all-zero <code>tcgen05.mma</code> or legacy FP <code>HMMA</code> immediately engages an exact <code>15/16</code> (<code>−6.25%</code>, <code>2,032.5 → 1,905.0 MHz</code>) hardware clock-stretcher across that SM's entire physical GPC — while NVML continues reporting <code>2,032 MHz</code>.</strong>
+  </p>
+  <p>
+    By probing unvisited SMs one by one with a 1-SM all-zero <code>tcgen05.mma BF16</code> kernel and recording which sibling SMs drop by exactly <code>127.5 MHz</code> (<code>±0.01 MHz</code>, zero power-cap noise), we recovered B300's complete, deterministic <strong><code>148 / 148</code> SMID-to-GPC hardware domain map</strong>. Zero GPCs cross the NV-HBI dual-die boundary from <a href="b300-rf-ports-tmem-dualdie-and-pcie-tma.html">Note #011</a>, and SMIDs interleave across the 8 GPCs in TPC pairs <code>(2g, 2g+1) + 16k</code>:
+  </p>
+
+<pre class="ascii-diagram"><span class="kw">B300 (sm_103a) 148-SM Dual-Die Physical GPC Clock-Domain Map</span> (100% deterministic via 1-SM TC5 probe):
+
+  <span class="hi">DIE 0 (76 SMs = 20 + 20 + 18 + 18)</span>                <span class="am">DIE 1 (72 SMs = 20 + 20 + 20 + 12)</span>
+  ┌──────────────────────────────────────┐          ┌──────────────────────────────────────┐
+  │ GPC 1 (18 SMs) · SM 2,3,18,19..123  │          │ GPC 0 (12 SMs) · SM 0,1,16,17..143  │
+  │ GPC 2 (18 SMs) · SM 4,5,20,21..125  │  NV-HBI  │ GPC 3 (20 SMs) · SM 6,7,22,23..145  │
+  │ GPC 6 (20 SMs) · SM 12,13,28..139   │◄════════►│ GPC 4 (20 SMs) · SM 8,9,24,25..147  │
+  │ GPC 7 (20 SMs) · SM 14,15,30..141   │  0 cross │ GPC 5 (20 SMs) · SM 10,11,26..137   │
+  └──────────────────────────────────────┘          └──────────────────────────────────────┘
+  <span class="cm">1 SM running tcgen05/HMMA (even ALL-ZERO) → drops ALL 12–20 SMs in THAT GPC to 15/16 (1905.0 MHz).</span>
+  <span class="cm">Other 7 GPCs stay locked at 16/16 (2032.5 MHz). NVML reports 2032 MHz throughout!</span></pre>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Physical GPC</th>
+        <th class="num">Die</th>
+        <th class="num">SMs</th>
+        <th>Exact Hardware SMIDs (<code>148 / 148</code> Verified)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>GPC 0</code></td>
+        <td class="num">Die 1</td>
+        <td class="num"><code>12</code></td>
+        <td><code>0, 1, 16, 17, 32, 33, 48, 49, 64, 65, 142, 143</code></td>
+      </tr>
+      <tr>
+        <td><code>GPC 1</code></td>
+        <td class="num">Die 0</td>
+        <td class="num"><code>18</code></td>
+        <td><code>2, 3, 18, 19, 34, 35, 50, 51, 66, 67, 80, 81, 94, 95, 108, 109, 122, 123</code></td>
+      </tr>
+      <tr>
+        <td><code>GPC 2</code></td>
+        <td class="num">Die 0</td>
+        <td class="num"><code>18</code></td>
+        <td><code>4, 5, 20, 21, 36, 37, 52, 53, 68, 69, 82, 83, 96, 97, 110, 111, 124, 125</code></td>
+      </tr>
+      <tr>
+        <td><code>GPC 3</code></td>
+        <td class="num">Die 1</td>
+        <td class="num"><code>20</code></td>
+        <td><code>6, 7, 22, 23, 38, 39, 54, 55, 70, 71, 84, 85, 98, 99, 112, 113, 126, 127, 144, 145</code></td>
+      </tr>
+      <tr>
+        <td><code>GPC 4</code></td>
+        <td class="num">Die 1</td>
+        <td class="num"><code>20</code></td>
+        <td><code>8, 9, 24, 25, 40, 41, 56, 57, 72, 73, 86, 87, 100, 101, 114, 115, 128, 129, 146, 147</code></td>
+      </tr>
+      <tr>
+        <td><code>GPC 5</code></td>
+        <td class="num">Die 1</td>
+        <td class="num"><code>20</code></td>
+        <td><code>10, 11, 26, 27, 42, 43, 58, 59, 74, 75, 88, 89, 102, 103, 116, 117, 130, 131, 136, 137</code></td>
+      </tr>
+      <tr>
+        <td><code>GPC 6</code></td>
+        <td class="num">Die 0</td>
+        <td class="num"><code>20</code></td>
+        <td><code>12, 13, 28, 29, 44, 45, 60, 61, 76, 77, 90, 91, 104, 105, 118, 119, 132, 133, 138, 139</code></td>
+      </tr>
+      <tr>
+        <td><code>GPC 7</code></td>
+        <td class="num">Die 0</td>
+        <td class="num"><code>20</code></td>
+        <td><code>14, 15, 30, 31, 46, 47, 62, 63, 78, 79, 92, 93, 106, 107, 120, 121, 134, 135, 140, 141</code></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <strong>Exact Opcode Trigger Boundary (13 Engines × <code>ZERO</code> &amp; <code>RAND</code>):</strong> Rather than firing uniformly on "all MMA instructions," our exhaustive sweep on <code>SM 2</code> (inside 18-SM <code>GPC 1</code>, verified via <code>cuobjdump -sass</code>, <code>0</code> spills, <code>0</code> memcheck errors) reveals a razor-sharp architectural boundary. Every 5th-gen <code>tcgen05</code> format and every legacy FP <code>HMMA</code> opcode triggers exact <code>15/16</code> (<code>1,905.000 MHz</code>) on both all-zero and random operands — whereas <strong>legacy <code>IMMA.16832.S8</code> and <code>DMMA.8x8x4</code> completely bypass the stretcher (<code>2,032.5 / 2,032.1 MHz</code>, <code>0 / 18</code> SMs dropped even when ALL 18 SMs of <code>GPC 1</code> hammer them simultaneously!)</strong>:
+  </p>
+
+  <figure class="fig">
+    <img src="../assets/figs/fig_b300_gpc_clock_stretcher.png" alt="Left A1: 13-engine B300 per-GPC clock-stretcher boundary showing all tcgen05 (BF16, TF32, FP8/MXFP8, NVFP4, 2:4 Sp NVFP4) and legacy FP HMMA dropping all 18 SMs of GPC 1 to 1905.0 MHz (15/16) while legacy IMMA.16832.S8 and DMMA.884 (even across all 18 SMs) plus FFMA, FFMA2, MUFU.EX2, and TEX.2D hold 2032.1-2032.5 MHz (16/16). Left A2: 1100 W steady-state NVML blindness (-5.72% to -7.36%) across BF16, MXFP8, NVFP4. Right B1: Real E2E wall-clock collateral damage (-6.20% Softmax+RMSNorm, -6.26% FFMA2+MUFU.EX2) on innocent sibling SM 3. Right B2: cuGreenCtxCreate leakage (+3.24% to +6.63% on fractured splits) vs +0.01%/-0.01% on magic splits 40+108 and 96+52.">
+    <figcaption><strong>Figure 1.</strong> (A1) Exhaustive B300 <code>sm_103a</code> engine trigger boundary (identical for <code>ALL-ZERO</code> and <code>RAND</code> operands): every <code>tcgen05</code> MMA and legacy FP <code>HMMA</code> engages exact <code>15/16</code> (<code>1,905.0 MHz</code>) across all 18 SMs of <code>GPC 1</code>, whereas <code>IMMA.16832.S8</code>, <code>DMMA.884</code> (even at 18/18 SMs), and all non-TC pipes hold full <code>16/16</code> (<code>2,032.1–2,032.5 MHz</code>). (A2) At the 1100 W steady-state wall (<code>≥6.0 s</code>), NVML stays blind by <code>5.72%–7.36%</code> across <code>BF16</code>, <code>MXFP8</code>, and <code>NVFP4</code>. (B1) Innocent sibling non-TC kernels on <code>SM 3</code> lose exact <code>−6.20% / −6.26%</code> wall-clock throughput in the same GPC (<code>0.00%</code> in another GPC). (B2) <code>cuDevSmResourceSplitByCount</code> fractures GPCs on <code>15/17</code> splits (<code>+3.24%..+6.63%</code> cross-context leakage) — only <code>40+108</code> and <code>96+52</code> achieve <code>0/8</code> fracture and <code>+0.00%</code> leakage.</figcaption>
+  </figure>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Engine / Precision (<code>SM 2</code> in 18-SM <code>GPC 1</code>)</th>
+        <th>Verified <code>sm_103a</code> SASS</th>
+        <th class="num"><code>SM 2</code> ZERO / RAND (MHz)</th>
+        <th class="num">Sibling <code>SM 3</code> (MHz)</th>
+        <th class="num">Other 7 GPCs (MHz)</th>
+        <th class="num">SMs <code>&lt;2000</code></th>
+        <th>Stretcher?</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>IDLE</code> Baseline</td>
+        <td>—</td>
+        <td class="num"><code>2031.985</code></td>
+        <td class="num"><code>2031.985</code></td>
+        <td class="num"><code>2031.840</code></td>
+        <td class="num"><code>0</code></td>
+        <td>NO</td>
+      </tr>
+      <tr class="hl2">
+        <td><code>tcgen05.mma</code> <strong><code>BF16</code></strong></td>
+        <td><code>UTCHMMA</code></td>
+        <td class="num"><strong><code>1904.988 / 1905.000</code></strong></td>
+        <td class="num"><code>1904.988 / 1905.000</code></td>
+        <td class="num"><code>2031.918 / 2032.070</code></td>
+        <td class="num"><strong><code>18</code></strong></td>
+        <td><strong>YES (<code>15/16</code>)</strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><code>tcgen05.mma</code> <strong><code>TF32</code></strong></td>
+        <td><code>UTCHMMA</code></td>
+        <td class="num"><strong><code>1905.000 / 1905.000</code></strong></td>
+        <td class="num"><code>1905.000 / 1905.000</code></td>
+        <td class="num"><code>2032.006 / 2032.009</code></td>
+        <td class="num"><strong><code>18</code></strong></td>
+        <td><strong>YES (<code>15/16</code>)</strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><code>tcgen05.mma</code> <strong><code>FP8</code> / <code>MXFP8</code></strong></td>
+        <td><code>UTCQMMA</code></td>
+        <td class="num"><strong><code>1905.000 / 1905.000</code></strong></td>
+        <td class="num"><code>1905.000 / 1905.000</code></td>
+        <td class="num"><code>2032.141 / 2032.071</code></td>
+        <td class="num"><strong><code>18</code></strong></td>
+        <td><strong>YES (<code>15/16</code>)</strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><code>tcgen05.mma</code> <strong><code>NVFP4</code></strong> (<code>E2M1</code>)</td>
+        <td><code>UTCOMMA.BLOCK16</code></td>
+        <td class="num"><strong><code>1904.977 / 1905.000</code></strong></td>
+        <td class="num"><code>1904.977 / 1905.000</code></td>
+        <td class="num"><code>2031.769 / 2032.142</code></td>
+        <td class="num"><strong><code>18</code></strong></td>
+        <td><strong>YES (<code>15/16</code>)</strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><code>tcgen05.mma.sp</code> <strong><code>2:4 Sp NVFP4</code></strong></td>
+        <td><code>UTCOMMA.BLOCK16</code> (sp)</td>
+        <td class="num"><strong><code>1904.986 / 1905.000</code></strong></td>
+        <td class="num"><code>1904.986 / 1905.000</code></td>
+        <td class="num"><code>2031.688 / 2032.113</code></td>
+        <td class="num"><strong><code>18</code></strong></td>
+        <td><strong>YES (<code>15/16</code>)</strong></td>
+      </tr>
+      <tr class="hl2">
+        <td>Legacy <strong><code>HMMA</code></strong> (<code>BF16</code> / <code>FP16</code> / <code>TF32</code>)</td>
+        <td><code>HMMA.168{16,8}.F32.*</code></td>
+        <td class="num"><strong><code>1905.000 / 1905.000</code></strong></td>
+        <td class="num"><code>1905.000 / 1905.000</code></td>
+        <td class="num"><code>2032.114 / 2032.135</code></td>
+        <td class="num"><strong><code>18</code></strong></td>
+        <td><strong>YES (<code>15/16</code>)</strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong>Legacy <code>IMMA.16832.S8</code> (1 &amp; ALL 18 SMs!)</strong></td>
+        <td><code>IMMA.16832.S8.S8</code></td>
+        <td class="num"><strong><code>2032.270 / 2032.497</code></strong></td>
+        <td class="num"><strong><code>2032.270 / 2032.497</code></strong></td>
+        <td class="num"><code>2032.009 / 2032.203</code></td>
+        <td class="num"><strong><code>0</code></strong></td>
+        <td><strong>NO (<code>16/16</code>!)</strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong>Legacy <code>DMMA.884</code> (1 &amp; ALL 18 SMs!)</strong></td>
+        <td><code>DMMA.8x8x4</code></td>
+        <td class="num"><strong><code>2030.986 / 2032.072</code></strong></td>
+        <td class="num"><strong><code>2030.986 / 2032.071</code></strong></td>
+        <td class="num"><code>2031.171 / 2031.913</code></td>
+        <td class="num"><strong><code>0</code></strong></td>
+        <td><strong>NO (<code>16/16</code>!)</strong></td>
+      </tr>
+      <tr>
+        <td>Non-TC <code>FFMA</code> / <code>FFMA2</code> / <code>MUFU.EX2</code> / <code>TEX.2D</code></td>
+        <td><code>FFMA* / MUFU.EX2 / TEX.LL</code></td>
+        <td class="num"><code>2031.742–2032.495</code></td>
+        <td class="num"><code>2031.742–2032.495</code></td>
+        <td class="num"><code>2031.708–2032.180</code></td>
+        <td class="num"><code>0</code></td>
+        <td>NO (<code>16/16</code>)</td>
+      </tr>
+    </tbody>
+  </table>
+  <p>
+    <em>Note:</em> <code>tcgen05.mma kind::i8</code> is rejected by <code>ptxas 13.3</code> on <code>sm_103a</code>, confirming why INT8 falls back to legacy <code>IMMA.16832.S8.S8</code> — which runs on the warp-level math datapath and never trips the <code>tcgen05</code>/FP-<code>HMMA</code> di/dt guardband. Representative verbatim <code>sm_103a</code> SASS from our sweep binary:
+  </p>
+
+<pre><span class="cm">// Triggers 15/16 per-GPC clock-stretcher (1905.000 MHz, 18/18 SMs in GPC 1):</span>
+<span class="rd">UTCHMMA</span>         gdesc[UR8], gdesc[UR12], tmem[UR14], tmem[UR6], idesc[UR7], UPT ;             <span class="cm">/* 0x00ff060c080075ea */</span>
+<span class="rd">UTCQMMA</span>         gdesc[UR8], gdesc[UR12], tmem[UR14], tmem[UR6], idesc[UR7], tmem[UR16], UPT ;  <span class="cm">/* 0x0010060c08009dea */</span>
+<span class="rd">UTCOMMA.BLOCK16</span> gdesc[UR8], gdesc[UR12], tmem[UR14], tmem[UR6], idesc[UR7], tmem[UR16], UPT ;  <span class="cm">/* 0x8010060c080015ea */</span>
+<span class="rd">HMMA.16816.F32.BF16</span> R12, R8, R4, R12 ;                                                         <span class="cm">/* 0x00000004080c723c */</span>
+
+<span class="cm">// Bypasses clock-stretcher completely (2032.5 / 2032.1 MHz, 0/18 SMs dropped even @ 18/18 SMs!):</span>
+<span class="hi">IMMA.16832.S8.S8</span>    R12, R8.ROW, R4.COL, R12 ;                                                 <span class="cm">/* 0x00000004080c7237 */</span>
+<span class="hi">DMMA.8x8x4</span>          R12, R16, R4, R12 ;                                                        <span class="cm">/* 0x00000004100c723f */</span></pre>
+
+  <p>
+    <strong>1100 W Steady-State NVML Blindness:</strong> Does the stretcher disappear once the board power governor takes over? Running full 148-SM steady-state workloads for <code>≥6.0 s</code> after <code>1.0 s</code> thermal/VRM warmup (<code>EngW ≈ PollW</code> within <code>±1.4%</code>, <code>0</code> NaNs) proves NVML stays systematically blind across all three <code>tcgen05</code> formats, over-reporting true SM clocks by <strong><code>+5.7%</code> to <code>+7.4%</code></strong>:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>148-SM <code>1100 W</code> Steady-State Format (<code>≥6.0 s</code>)</th>
+        <th class="num"><code>EngW</code> / <code>PollW</code></th>
+        <th class="num">NVML Clock</th>
+        <th class="num"><strong>Actual <code>%clock64</code> Mean [min..max]</strong></th>
+        <th class="num"><strong><code>Actual / NVML</code></strong></th>
+        <th class="num">TFLOPS</th>
+        <th class="num"><code>T_max</code></th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>tcgen05 BF16</code> (<code>UTCHMMA</code>)</td>
+        <td class="num"><code>1105.8 / 1090.9 W</code></td>
+        <td class="num"><code>1,862.0 MHz</code></td>
+        <td class="num"><strong><code>1,730.0 MHz</code></strong> <code>[1728.6..1733.4]</code></td>
+        <td class="num"><strong><code>0.9291 (−7.09%)</code></strong></td>
+        <td class="num"><code>1,839.1</code></td>
+        <td class="num"><code>55°C</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>tcgen05 MXFP8</code> (<code>UTCQMMA</code>)</strong></td>
+        <td class="num"><code>1093.6 / 1095.6 W</code></td>
+        <td class="num"><code>1,933.6 MHz</code></td>
+        <td class="num"><strong><code>1,791.3 MHz</code></strong> <code>[1787.0..1793.9]</code></td>
+        <td class="num"><strong><code>0.9264 (−7.36%)</code></strong></td>
+        <td class="num"><code>3,146.0</code></td>
+        <td class="num"><code>57°C</code></td>
+      </tr>
+      <tr>
+        <td><code>tcgen05 NVFP4</code> (<code>UTCOMMA</code>)</td>
+        <td class="num"><code>1087.3 / 1089.6 W</code></td>
+        <td class="num"><code>1,991.5 MHz</code></td>
+        <td class="num"><strong><code>1,877.6 MHz</code></strong> <code>[1871.1..1886.1]</code></td>
+        <td class="num"><strong><code>0.9428 (−5.72%)</code></strong></td>
+        <td class="num"><code>6,305.2</code></td>
+        <td class="num"><code>58°C</code></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="callout amber">
+    <div class="callout-title">Errata Cross-Link for Note #013: The "<code>2,032 MHz</code>" Port-B-Frozen Ceiling Was Actually <code>1,904 MHz</code></div>
+    <p>
+      In <a href="b300-tcgen05-port-b-acollector-and-governor.html">Note #013</a>, our Port-B-frozen symmetric <code>M128×N128</code> <code>tcgen05.mma</code> runs read <code>2,032 MHz</code> from NVML while delivering <code>2.309 PF BF16</code>, <code>4.617 PF MXFP8</code>, and <code>9.236 PF NVFP4</code>. Plugging those exact PFLOPS into <code>148 SMs × peak FLOP/cycle</code> yields <strong><code>1,904.0–1,904.5 MHz</code> — exact <code>15/16</code> of <code>2,032.5 MHz</code></strong>! NVML was fooled by the same <code>15/16</code> stretcher; Note #013's throughput numbers and Port-B relative gains (<code>+25.4%</code> / <code>+36.1%</code>) remain 100% intact, while the true unthrottled <code>tcgen05</code> silicon frequency ceiling on B300 is <code>1,905 MHz</code>, not <code>2,032 MHz</code>.
+    </p>
+  </div>
+
+  <h2><span class="idx">02</span> Real E2E Collateral Damage (<code>−6.20% / −6.26%</code>) &amp; the Only Two Zero-Leak <code>cuGreenCtxCreate</code> Splits</h2>
+  <p>
+    To verify that the <code>15/16</code> frequency drop translates into real wall-clock throughput loss — not a cycle-counter artifact — we measured two innocent non-TC FP32 kernels on <code>SM 3</code> (inside <code>GPC 1</code>) in <strong>wall-clock milliseconds via <code>%globaltimer</code></strong> across 3 interleaved cyclic rounds (<code>ABCA / BCAB / CABC</code>, numerical <code>max_err = 0.0</code>, <code>0</code> non-finite values):
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Innocent Non-TC Workload on <code>SM 3</code> (<code>GPC 1</code>)</th>
+        <th>Co-Scheduled Neighbor</th>
+        <th class="num">Median Wall Time (ms) <code>[R1/R2/R3]</code></th>
+        <th class="num">Wall Throughput</th>
+        <th class="num"><strong>Wall Ratio</strong></th>
+        <th class="num"><code>SM 3</code> Clock</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>FP32 Online Softmax + RMSNorm</strong></td>
+        <td><code>(A) SM 3 ALONE</code></td>
+        <td class="num"><code>16.633</code> <code>[16.430/16.635/16.633]</code></td>
+        <td class="num"><code>92.35 Gops/s</code></td>
+        <td class="num"><code>1.0000 (+0.00%)</code></td>
+        <td class="num"><code>2030.7 MHz</code></td>
+      </tr>
+      <tr class="hl2">
+        <td>(<code>ref=322.559, err=0</code>)</td>
+        <td><strong><code>(B) + SM 2 TC5 ZERO (SAME GPC)</code></strong></td>
+        <td class="num"><strong><code>17.733</code></strong> <code>[17.733/17.733/17.733]</code></td>
+        <td class="num"><strong><code>86.62 Gops/s</code></strong></td>
+        <td class="num"><strong><code>0.9380 (−6.20%)</code></strong></td>
+        <td class="num"><strong><code>1905.0 MHz</code></strong></td>
+      </tr>
+      <tr>
+        <td></td>
+        <td><code>(C) + SM 4 TC5 ZERO (DIFF GPC)</code></td>
+        <td class="num"><code>16.636</code> <code>[16.620/16.637/16.636]</code></td>
+        <td class="num"><code>92.33 Gops/s</code></td>
+        <td class="num"><code>0.9998 (−0.02%)</code></td>
+        <td class="num"><code>2030.5 MHz</code></td>
+      </tr>
+      <tr>
+        <td><strong>FP32 <code>FFMA2 + MUFU.EX2</code></strong></td>
+        <td><code>(A) SM 3 ALONE</code></td>
+        <td class="num"><code>85.620</code> <code>[85.620/85.620/85.609]</code></td>
+        <td class="num"><code>126.30 Gops/s</code></td>
+        <td class="num"><code>1.0000 (+0.00%)</code></td>
+        <td class="num"><code>2032.2 MHz</code></td>
+      </tr>
+      <tr class="hl2">
+        <td>(finite <code>ref=131.039, err=0</code>)</td>
+        <td><strong><code>(B) + SM 2 TC5 ZERO (SAME GPC)</code></strong></td>
+        <td class="num"><strong><code>91.339</code></strong> <code>[91.339/91.465/91.339]</code></td>
+        <td class="num"><strong><code>118.39 Gops/s</code></strong></td>
+        <td class="num"><strong><code>0.9374 (−6.26%)</code></strong></td>
+        <td class="num"><strong><code>1905.0 MHz</code></strong></td>
+      </tr>
+      <tr>
+        <td></td>
+        <td><code>(C) + SM 4 TC5 ZERO (DIFF GPC)</code></td>
+        <td class="num"><code>85.609</code> <code>[85.609/85.627/85.609]</code></td>
+        <td class="num"><code>126.31 Gops/s</code></td>
+        <td class="num"><code>1.0001 (+0.01%)</code></td>
+        <td class="num"><code>2032.5 MHz</code></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <strong>The <code>cuGreenCtxCreate</code> GPC-Fracturing Trap — and Its Exact Modular-Arithmetic Cure:</strong> Production serving stacks use CUDA Green Contexts (<code>cuDevSmResourceSplitByCount</code>) to isolate latency-critical non-TC communication or auxiliary kernels from Tensor-Core GEMMs. On driver <code>580.126.09</code> (which exports <code>cuDevSmResourceSplitByCount</code> with <code>minSmPartitionSize = 8</code>, <code>smCoscheduledAlignment = 8</code>; explicit <code>cuDevSmResourceSplit</code> is not yet exported), sweeping all <code>17</code> valid <code>MAX_POTENTIAL_CLUSTER_SIZE</code> splits (<code>minCount = 8..136</code> step <code>8</code>) plus <code>DEFAULT</code> and <code>IGNORE_COSCHED</code> exposes a brutal surprise: <strong><code>15 / 17</code> splits fracture at least one physical GPC and leak up to <code>+6.63%</code> E2E wall-clock slowdown across Green Contexts!</strong>
+  </p>
+
+<pre class="ascii-diagram"><span class="kw">Why ONLY 40+108 and 96+52 Isolate Physical GPCs on 148-SM B300:</span>
+
+  Driver alignment constraint:   <span class="hi">partition_size ≡ 0 (mod 8)</span>  (smCoscheduledAlignment = 8)
+  B300 physical GPC sizes:       <span class="rd">{20, 20, 20, 20, 20, 18, 18, 12}</span>  →  <span class="rd">ZERO individual GPCs are divisible by 8!</span>
+
+  MAX_POTENTIAL_CLUSTER_SIZE packs whole GPCs greedily in order:
+    G5(20) + G6(20)                                 =  <span class="kw">40 SMs</span>  (40 mod 8 == 0 → <span class="hi">0/8 fractured!</span>)
+    G5(20) + G6(20) + G7(20) + G1(18) + G2(18)      =  <span class="kw">96 SMs</span>  (96 mod 8 == 0 → <span class="hi">0/8 fractured!</span>)
+    Every other minCount ∈ {8..136} \ {40, 96}      →  splits G0(12), G1(18), G3(20), or G4(20) → <span class="rd">LEAKS +3.24..+6.63%!</span></pre>
+
+  <table>
+    <thead>
+      <tr>
+        <th><code>cuDevSmResourceSplitByCount</code> Config</th>
+        <th class="num">Actual Split</th>
+        <th>Part 0 Physical GPC Composition</th>
+        <th class="num">Fractured GPCs</th>
+        <th>Live Cross-GreenCtx B E2E Wall-Clock Leakage</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>min=20</code> / <code>18</code>, <code>DEFAULT</code> (<code>0x0</code>)</td>
+        <td class="num"><code>24 + 124</code></td>
+        <td><code>G0:8/12, G1:8/18, G2:8/18</code></td>
+        <td class="num"><strong><code>3 / 8</code></strong></td>
+        <td><code>24/124</code> SMs @ <code>1905 MHz</code> → <strong><code>+6.47%</code></strong> (<code>58.81 → 62.62 ms</code>)</td>
+      </tr>
+      <tr>
+        <td><code>min=18</code>, <code>IGNORE_COSCHED</code> (<code>0x1</code>)</td>
+        <td class="num"><code>18 + 130</code></td>
+        <td>Touches ALL 8 GPCs (<code>2–4</code> SMs/GPC)</td>
+        <td class="num"><strong><code>8 / 8</code></strong></td>
+        <td><code>8/130</code> SMs @ <code>1905 MHz</code> → <strong><code>+6.63%</code></strong> (<code>56.66 → 60.42 ms</code>)</td>
+      </tr>
+      <tr>
+        <td><code>min=76</code>, <code>MAX_CLUSTER</code> (<code>0x2</code>)</td>
+        <td class="num"><code>80 + 68</code></td>
+        <td><code>G0:2/12, G1:18, G5..G7:20</code></td>
+        <td class="num"><code>1 / 8</code></td>
+        <td><code>10/68</code> SMs @ <code>1905 MHz</code> → <strong><code>+6.61%</code></strong> (<code>56.68 → 60.43 ms</code>)</td>
+      </tr>
+      <tr>
+        <td><code>min=48</code>, <code>MAX_CLUSTER</code> (<code>0x2</code>)</td>
+        <td class="num"><code>48 + 100</code></td>
+        <td><code>G0:8/12, G5:20/20, G6:20/20</code></td>
+        <td class="num"><code>1 / 8</code></td>
+        <td><code>4/100</code> SMs slowed → <strong><code>+3.24%</code></strong> (<code>58.79 → 60.69 ms</code>)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>min=40</code>, <code>MAX_CLUSTER</code> [MAGIC #1]</strong></td>
+        <td class="num"><strong><code>40 + 108</code></strong></td>
+        <td><strong><code>G5:20/20 + G6:20/20</code> (intact!)</strong></td>
+        <td class="num"><strong><code>0 / 8</code></strong></td>
+        <td><strong><code>0/108</code> slowed (<code>2026–2030 MHz</code>) → <code>+0.01%</code> (<code>58.869 → 58.875 ms</code>)</strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>min=96</code>, <code>MAX_CLUSTER</code> [MAGIC #2]</strong></td>
+        <td class="num"><strong><code>96 + 52</code></strong></td>
+        <td><strong><code>G1:18, G2:18, G5:20, G6:20, G7:20</code></strong></td>
+        <td class="num"><strong><code>0 / 8</code></strong></td>
+        <td><strong><code>0/52</code> slowed (<code>2026–2030 MHz</code>) → <code>−0.01%</code> (<code>58.876 → 58.869 ms</code>)</strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2><span class="idx">03</span> Copy Engine L2 Physics: <code>H2D/D2H</code> Bypass vs <code>D2D/Memset</code> Eviction &amp; <code>7.07×</code> GDDR7 Latency Cliff</h2>
+  <p>
+    When offloading KV-cache blocks or MoE experts asynchronously via CUDA Copy Engines (CEs), a critical question left unspecified by the <a href="https://docs.nvidia.com/cuda/blackwell-tuning-guide/">Blackwell Tuning Guide</a> is whether CE traffic pollutes the L2 cache holding hot active weights. We pinned a <code>64 MiB</code> hot working set in L2 (<code>126.5 MiB</code> B300 / <code>128.0 MiB</code> SM120), blasted a disjoint <code>512 MiB</code> disturber across 3 <code>FWD/REV/FWD</code> rounds, and re-measured both 1-pass read bandwidth and per-line median latency.
+  </p>
+  <p>
+    Crucially, raw post-<code>H2D/D2H</code> read BW initially dipped from <code>6.554 TB/s</code> to <code>5.48–6.04 TB/s</code> — easily mistaken for partial L2 eviction. Inserting a <strong>zero-memory <code>0.5 ms</code> pure-ALU clock-rewake kernel</strong> between the disturber and the read probe eliminated the dip completely, restoring exact <strong><code>6.554–6.574 TB/s</code> (<code>100.0%</code>)</strong> on BOTH GPUs and proving that PCIe <code>H2D/D2H</code> causes <strong><code>0%</code> L2 eviction</strong> (the raw dip was purely GPU idle clock ramp-down during the PCIe transfer!):
+  </p>
+
+  <figure class="fig">
+    <img src="../assets/figs/fig_ce_l2_and_vmm_tlb.png" alt="Left A1: Copy Engine L2 bypass (CE H2D/D2H and LDG.cs/TMA.ef holding 6.55 TB/s on both B300 and SM120) vs full L2 eviction (CE D2D and CE Memset collapsing to 2.72-2.73 TB/s B300 and 1.72-1.73 TB/s SM120), alongside cold-DRAM pointer-chase latency explosion under CE D2D (1.97x B300 HBM3e vs 7.07x median / 8.11x R1 SM120 GDDR7). Left A2: Debunking TMA||CE starvation showing exact 50:50 parity at >=96 KB/SM zero-spill TMA on both B300 (3548||3549 GB/s) and SM120 (918||918 GB/s). Right B1: VMM O(N_handles) scaling (1x256 MiB 52.2/80.1 us vs 128x2 MiB 3934/8170 us = 75.4x B300 / 102.0x SM120; cuMemMap = 0.5 us userspace). Right B2: Same-1GiB-PDE interleaved 2 MiB-page live-kernel TLB torture across 4 GiB VA showing 0.0 us stall and 0 spikes >2x on both B300 and SM120.">
+    <figcaption><strong>Figure 2.</strong> (A1) Copy Engine L2 fate &amp; DRAM latency: after a zero-memory <code>0.5 ms</code> ALU clock-rewake, <code>CE H2D/D2H</code> preserve <code>100.0%</code> hot-L2 bandwidth (<code>6.55 TB/s</code>, <code>313–364 cyc</code>) just like <code>LDG.128.cs</code> and <code>TMA Load L2::evict_first</code>, whereas on-device <code>CE D2D</code> and <code>CE Memset</code> evict <code>100%</code> of L2 and inflate cold-DRAM pointer-chase latency by <code>1.97×</code> on B300 HBM3e vs <code>7.07×</code> median (<code>8.11×</code> R1) on SM120 GDDR7. (A2) Zero-spill pipelined TMA debunks <code>TMA || CE</code> starvation: reaching <code>≥96 KB/SM</code> restores exact <code>50.0 : 50.0</code> parity on both GPUs. (B1–B2) VMM <code>O(N_handles)</code> host scaling (<code>75.4× / 102.0×</code>) coexists with <code>0.0 µs</code> live-kernel TLB shootdown stall even on adjacent <code>+2 MiB</code> interleaved pages inside the exact same <code>1 GiB</code> PDEs.</figcaption>
+  </figure>
+
+  <table>
+    <thead>
+      <tr>
+        <th><code>512 MiB</code> Disjoint Disturber (<code>64 MiB</code> Hot L2)</th>
+        <th class="num">B300 Raw → <strong>ReWoke BW</strong></th>
+        <th class="num">B300 <code>p50</code> Lat</th>
+        <th class="num">SM120 Raw → <strong>ReWoke BW</strong></th>
+        <th class="num">SM120 <code>p50</code> Lat</th>
+        <th>L2 Fate Verdict</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>0. HOT_BASELINE</code> / <code>9 ms IDLE</code></td>
+        <td class="num"><code>6.554 / 6.150 → 6.554 TB/s</code></td>
+        <td class="num"><code>313 cyc</code></td>
+        <td class="num"><code>6.554 / 6.317 → 6.554 TB/s</code></td>
+        <td class="num"><code>363–364 cyc</code></td>
+        <td><code>0%</code> evict (clock-only dip)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>CE H2D</code> (PCIe Host → Device)</strong></td>
+        <td class="num"><code>6.044 →</code> <strong><code>6.574 TB/s</code></strong></td>
+        <td class="num"><strong><code>315 cyc</code></strong></td>
+        <td class="num"><code>5.476 →</code> <strong><code>6.554 TB/s</code></strong></td>
+        <td class="num"><strong><code>364 cyc</code></strong></td>
+        <td><strong><code>0%</code> L2 evict (bypasses!)</strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>CE D2H</code> (PCIe Device → Host)</strong></td>
+        <td class="num"><code>5.476 →</code> <strong><code>6.554 TB/s</code></strong></td>
+        <td class="num"><strong><code>313 cyc</code></strong></td>
+        <td class="num"><code>5.533 →</code> <strong><code>6.554 TB/s</code></strong></td>
+        <td class="num"><strong><code>364 cyc</code></strong></td>
+        <td><strong><code>0%</code> L2 evict (bypasses!)</strong></td>
+      </tr>
+      <tr>
+        <td><code>SM LDG.128.cs</code> / <code>TMA Load evict_first</code></td>
+        <td class="num"><code>6.554 → 6.554 TB/s</code></td>
+        <td class="num"><code>316–322 cyc</code></td>
+        <td class="num"><code>5.461–6.554 → 6.554 TB/s</code></td>
+        <td class="num"><code>363 cyc</code></td>
+        <td><code>~0%</code> L2 evict</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>CE D2D</code> (On-Device Copy)</strong></td>
+        <td class="num"><code>2.524 →</code> <strong><code>2.724 TB/s</code></strong></td>
+        <td class="num"><strong><code>971 cyc</code></strong></td>
+        <td class="num"><code>1.725 →</code> <strong><code>1.723 TB/s</code></strong></td>
+        <td class="num"><strong><code>857 cyc</code></strong></td>
+        <td><strong><code>100%</code> L2 eviction!</strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>CE Memset</code> (<code>cudaMemsetAsync</code>)</strong></td>
+        <td class="num"><code>2.724 →</code> <strong><code>2.731 TB/s</code></strong></td>
+        <td class="num"><strong><code>971 cyc</code></strong></td>
+        <td class="num"><code>1.638 →</code> <strong><code>1.725 TB/s</code></strong></td>
+        <td class="num"><strong><code>861 cyc</code></strong></td>
+        <td><strong><code>100%</code> L2 eviction!</strong></td>
+      </tr>
+      <tr>
+        <td><code>SM LDG.128</code> (default) / <code>TMA Store ef</code></td>
+        <td class="num"><code>3.277 / 2.975 TB/s</code></td>
+        <td class="num"><code>971 / 644 cyc</code></td>
+        <td class="num"><code>1.820 / 1.725 TB/s</code></td>
+        <td class="num"><code>855 / 829 cyc</code></td>
+        <td>Full / heavy L2 eviction</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <strong>HBM3e vs GDDR7 Cold-DRAM Latency Explosion under <code>CE D2D</code>:</strong> Running a single-warp <code>512 MiB</code> flushed-L2 pointer chase interleaved <code>ABABAB</code> with <code>100.0%</code>-verified-overlap <code>CE D2D</code> exposes the architectural chasm between HBM3e's massive channel parallelism and GDDR7's narrower bank queues:
+  </p>
+  <ul>
+    <li><strong>B300 (HBM3e):</strong> Solo <code>418.7 ns</code> (<code>849.8 cyc</code>) → <code>+CE D2D</code> <code>825.4 ns</code> (<code>1,676.5 cyc</code>) = <strong><code>1.97×</code></strong> (<code>R1–R3: 823.6 / 825.4 / 827.0 ns</code>).</li>
+    <li><strong>SM120 (GDDR7):</strong> Solo <code>296.0 ns</code> (<code>861.3 cyc</code>) → <code>+CE D2D</code> <strong><code>2,093.6 ns</code></strong> (<code>6,076.4 cyc</code>) = <strong><code>7.07×</code> median</strong> (<code>R1: 2,399.7 ns = 8.11×</code>; <code>R2: 2,093.6 ns</code>; <code>R3: 2,088.7 ns</code>). Never overlap latency-sensitive sparse decode or pointer-chasing kernels with on-device <code>CE D2D</code> on GDDR7!</li>
+  </ul>
+
+  <h2><span class="idx">04</span> Debunking <code>TMA || CE</code> Starvation (Little's-Law <code>50:50</code> Parity) &amp; Corrected <code>COMP_GENERIC=1</code> <code>CE D2D</code></h2>
+  <p>
+    <strong>Myth Busted — <code>CE D2D</code> Does NOT Have Hardware Arbitration Priority Over TMA:</strong> Early single-stage probes (<code>D=1</code>, <code>16 KB × 2 CTA/SM = 32 KB/SM</code> in flight) saw TMA drop to <code>20%–25%</code> bandwidth share alongside <code>CE D2D</code>, tempting the conclusion that Copy Engines out-prioritize TMA at the memory controller. That hypothesis is <strong>100% falsified</strong>. Two compounding software bottlenecks caused the mirage: (1) Little's Law under-provisioning (<code>32–64 KB/SM</code> cannot keep HBM3e/GDDR7 queues full against a saturating CE), and (2) storing per-stage mbarrier parities in a stack array <code>phase[DEPTH]</code> caused <code>ptxas</code> to emit <code>LDL/STL</code> local-memory spills inside the TMA producer loop, throttling <code>D=8</code> on SM120 down to <code>345.5 GB/s</code>!
+  </p>
+  <p>
+    Replacing <code>phase[DEPTH]</code> with a single-register bitmask (<code>uint32_t phase_mask</code>) eliminates every <code>LDL/STL</code> spill in <code>cuobjdump -sass</code> and immediately unlocks <strong>exact <code>50.0 : 50.0</code> parity</strong> at <code>≥96 KB/SM</code> on <strong>BOTH</strong> Blackwell silicon families (<code>100%</code> verified steady-state overlap, 3 rounds):
+  </p>
+
+<pre><span class="cm">// Zero-spill pipelined TMA inner loop (rt2b_sm120.sass / rt2b_b300.sass — 0 LDL, 0 STL!):</span>
+<span class="hi">SYNCS.PHASECHK.TRANS64.TRYWAIT</span> P0, [R3+UR41], R2 ;               <span class="cm">/* phase extracted from 1-reg phase_mask */</span>
+<span class="hi">SYNCS.ARRIVE.TRANS64</span>           RZ, [R3+UR41], R8 ;               <span class="cm">/* expect_tx bytes on slot mbarrier      */</span>
+<span class="hi">UBLKCP.S.G</span>                     [UR20], [UR10], UR22, desc[UR14] ; <span class="cm">/* async bulk 1D TMA GMEM → SMEM         */</span></pre>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Zero-Spill Configuration (<code>100%</code> Verified Overlap)</th>
+        <th class="num">B300 Solo</th>
+        <th class="num">B300 Conc <code>TMA || CE</code></th>
+        <th class="num"><strong>B300 Share</strong></th>
+        <th class="num">SM120 Solo</th>
+        <th class="num">SM120 Conc <code>TMA || CE</code></th>
+        <th class="num"><strong>SM120 Share</strong></th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Reference <code>SM_LDG256</code> (<code>4 CTA/SM</code>)</td>
+        <td class="num"><code>6,490.4</code></td>
+        <td class="num"><code>3,468.2 || 3,468.1</code></td>
+        <td class="num"><strong><code>50.0 : 50.0</code></strong></td>
+        <td class="num"><code>1,959.9</code></td>
+        <td class="num"><code>920.8 || 920.8</code></td>
+        <td class="num"><strong><code>50.0 : 50.0</code></strong></td>
+      </tr>
+      <tr>
+        <td>Non-pipelined Strawman (<code>D=1, 32 KB/SM</code>)</td>
+        <td class="num"><code>5,525.1</code></td>
+        <td class="num"><code>1,718.7 || 5,158.2</code></td>
+        <td class="num"><code>25.0 : 75.0</code></td>
+        <td class="num"><code>1,960.7</code></td>
+        <td class="num"><code>356.5 || 1,426.2</code></td>
+        <td class="num"><code>20.0 : 80.0</code></td>
+      </tr>
+      <tr>
+        <td><code>TMA_ZS D=1, 16KB×4 CTA (64 KB/SM)</code></td>
+        <td class="num"><code>6,905.1</code></td>
+        <td class="num"><code>2,297.3 || 4,595.9</code></td>
+        <td class="num"><code>33.3 : 66.7</code></td>
+        <td class="num"><code>1,964.4</code></td>
+        <td class="num"><code>602.5 || 1,205.0</code></td>
+        <td class="num"><code>33.3 : 66.7</code></td>
+      </tr>
+      <tr>
+        <td><code>TMA_ZS D=2, 12KB×4 CTA (96 KB/SM)</code></td>
+        <td class="num"><code>7,012.4</code></td>
+        <td class="num"><strong><code>3,529.9 || 3,533.5</code></strong></td>
+        <td class="num"><strong><code>50.0 : 50.0</code></strong></td>
+        <td class="num"><code>1,960.9</code></td>
+        <td class="num"><code>881.5 || 964.5</code></td>
+        <td class="num"><code>47.8 : 52.2</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>TMA_ZS D=4, 8KB×3 CTA (96 KB/SM)</code></strong></td>
+        <td class="num"><code>7,029.6</code></td>
+        <td class="num"><strong><code>3,504.0 || 3,560.5</code></strong></td>
+        <td class="num"><strong><code>49.6 : 50.4</code></strong></td>
+        <td class="num"><code>1,964.4</code></td>
+        <td class="num"><strong><code>917.3 || 917.3</code></strong></td>
+        <td class="num"><strong><code>50.0 : 50.0</code></strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>TMA_ZS D=8, 12KB×1 CTA (96 KB/SM)</code></strong></td>
+        <td class="num"><code>7,097.9</code></td>
+        <td class="num"><code>2,523.3 || 4,416.5</code></td>
+        <td class="num"><code>36.4 : 63.6</code></td>
+        <td class="num"><code>1,962.8</code></td>
+        <td class="num"><strong><code>917.6 || 917.6</code></strong></td>
+        <td class="num"><strong><code>50.0 : 50.0</code></strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>TMA_ZS D=4, 32KB×1 CTA (128 KB/SM)</code></strong></td>
+        <td class="num"><code>7,002.6</code></td>
+        <td class="num"><strong><code>3,547.9 || 3,548.9</code></strong></td>
+        <td class="num"><strong><code>50.0 : 50.0</code></strong></td>
+        <td class="num"><em>(&gt;100K SMEM)</em></td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+      </tr>
+      <tr>
+        <td><code>TMA_ZS D=8, 16KB×1 CTA (128 KB/SM)</code></td>
+        <td class="num"><code>7,024.0</code></td>
+        <td class="num"><strong><code>3,537.2 || 3,536.5</code></strong></td>
+        <td class="num"><strong><code>50.0 : 50.0</code></strong></td>
+        <td class="num"><em>(&gt;100K SMEM)</em></td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <strong><code>COMP_GENERIC=1</code> <code>CE D2D</code> Compression &amp; the SM120 Destination-Comptag Hysteresis Trap:</strong> In <a href="gb202-vs-gb300-l2-ts-mode-setmaxnreg-and-tma-p2p.html">Note #014</a> we saw that PCIe <code>H2D → comp</code> fails to compress on SM120 (<code>1.06–1.07×</code>) while compressing natively on B300 (<code>1.79×</code>). Does on-device <code>CE D2D</code> (<code>CU_MEM_ALLOCATION_COMP_GENERIC</code>, <a href="https://docs.nvidia.com/cuda/cuda-driver-api/group__CUDA__VA.html">CUDA VMM API</a>) engage Blackwell's L2-ROP DCC compressor on both architectures? Yes — verified byte-for-byte across <strong>100% of all <code>512 MiB</code> (<code>134,217,728</code> <code>uint32</code> words, <code>0</code> mismatches)</strong> — <em>with one critical SM120 benchmark hygiene trap we caught via 5-way destination ablation</em>:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Platform &amp; Destination State (<code>512 MiB ALL_ZERO</code>, <code>0</code> Full-Buffer Diffs)</th>
+        <th class="num"><code>CE D2D (c→c)</code> BW</th>
+        <th class="num">Speedup vs <code>u→u</code></th>
+        <th class="num">Post-CE <code>SM LDG128</code></th>
+        <th>Physical Interpretation</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl">
+        <td><strong>B300</strong> <code>c→c</code> into <strong>PRNG-dirty</strong> or SM-zeroed dst</td>
+        <td class="num"><strong><code>11,650.8 GB/s</code></strong></td>
+        <td class="num"><strong><code>1.80×</code></strong></td>
+        <td class="num"><code>7,943.8 GB/s (1.79×)</code></td>
+        <td>True steady-state (<code>R1=11,155 → R2/3=11,651</code>)</td>
+      </tr>
+      <tr>
+        <td>B300 <code>CONST_1.0f</code> <code>c→c</code> / <code>PRNG_RANDOM</code> control</td>
+        <td class="num"><code>10,485.8 / 6,472.7</code></td>
+        <td class="num"><code>1.62× / 1.00×</code></td>
+        <td class="num"><code>5,041–7,944 / 4,443</code></td>
+        <td><code>SM STG128</code> leaves partial state on <code>1.0f</code> (<code>1.12×</code> vs <code>H2D 1.76×</code>)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>SM120</strong> <code>c→c</code> into <strong>UNWRITTEN / fresh</strong> dst</td>
+        <td class="num"><strong><code>4,599.0–4,681.1 GB/s</code></strong></td>
+        <td class="num"><strong><code>2.51–2.55×</code></strong></td>
+        <td class="num"><code>5,699–5,825 GB/s</code></td>
+        <td><strong>True realistic SM120 <code>CE D2D</code> compression!</strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong>SM120</strong> <code>c→c</code> into <strong>PRNG-dirty / H2D non-zero</strong> dst</td>
+        <td class="num"><strong><code>4,639.7–4,681.1 GB/s</code></strong></td>
+        <td class="num"><strong><code>2.53–2.55×</code></strong></td>
+        <td class="num"><code>5,699–5,825 GB/s</code></td>
+        <td>Matches fresh dst (<code>CONST_1.0f = 2.52×</code>; <code>PRNG = 1.00×</code>)</td>
+      </tr>
+      <tr class="hl2">
+        <td>SM120 <code>c→c</code> into <strong>SM-pre-zeroed</strong> dst <em>(artifact!)</em></td>
+        <td class="num"><code>6,990.5–7,086.5 GB/s</code></td>
+        <td class="num"><code>3.81–3.85×</code></td>
+        <td class="num"><code>5,957.8 GB/s</code></td>
+        <td><strong>Inflated <code>+52%</code> by prior <code>SM STG.128(cB, 0)</code> comptags!</strong></td>
+      </tr>
+    </tbody>
+  </table>
+  <p>
+    <strong>Transparent takeaway:</strong> On SM120, pre-zeroing the destination buffer with an SM <code>STG.128</code> kernel right before timing <code>CE D2D</code> leaves Tier-0 zero-clear comptags pre-populated in destination memory, inflating apparent <code>CE D2D</code> speed by <code>+52%</code> (<code>3.85×</code>). Against realistic unwritten or dirty destinations, SM120 <code>CE D2D</code> delivers a genuine, reproducible <strong><code>2.51–2.55×</code> (<code>4.60–4.68 TB/s</code>)</strong> — still far superior to SM120's uncompressed <code>H2D → comp</code> path (<code>1.06–1.07×</code>) — while B300 holds exact <strong><code>1.80×</code> (<code>11,650.8 GB/s</code>)</strong> regardless of destination history.
+  </p>
+
+  <h2><span class="idx">05</span> CUDA VMM Dissection: <code>0.5 µs</code> <code>cuMemMap</code>, <code>O(N_handles)</code> Scaling &amp; <code>0.0 µs</code> Live-Kernel TLB Shootdown</h2>
+  <p>
+    Dynamic KV-cache allocators like <strong>vAttention</strong> (<a href="https://arxiv.org/abs/2405.04437">Prabhu et al., ASPLOS 2025</a>) highlighted CUDA's high per-<code>2 MiB</code>-page VMM remap latency as the motivation for custom kernel-driver extensions. Building on <a href="b300-rf-ports-tmem-dualdie-and-pcie-tma.html">Note #011</a>'s discovery of Blackwell's <code>2 MiB</code> PTE &amp; <code>≥32 GiB</code> L2 TLB reach, we dissected both sides of the VMM coin on B300 and SM120: <em>where</em> host remap latency lives, and <em>whether</em> live GPU kernels suffer stop-the-world TLB shootdown stalls during concurrent host remapping.
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th><code>256 MiB</code> Total Remap (Single Range <code>Unmap</code> / <code>SetAccess</code>)</th>
+        <th class="num"><code>cuMemUnmap</code></th>
+        <th class="num"><code>cuMemMap</code></th>
+        <th class="num"><code>cuMemSetAccess</code></th>
+        <th class="num"><strong>Total Latency</strong></th>
+        <th class="num"><strong>Scaling</strong></th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>B300</strong> · <code>1 handle × 256 MiB</code></td>
+        <td class="num"><code>20.0 µs</code></td>
+        <td class="num"><strong><code>0.5 µs</code></strong></td>
+        <td class="num"><code>31.7 µs</code></td>
+        <td class="num"><strong><code>52.2 µs</code></strong></td>
+        <td class="num"><code>1.0×</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>B300</strong> · <code>128 handles × 2 MiB</code></td>
+        <td class="num"><code>1,565.2 µs</code></td>
+        <td class="num"><code>50.7 µs</code></td>
+        <td class="num"><code>2,300.4 µs</code></td>
+        <td class="num"><strong><code>3,934.0 µs</code></strong></td>
+        <td class="num"><strong><code>75.4×</code></strong></td>
+      </tr>
+      <tr>
+        <td><strong>SM120</strong> · <code>1 handle × 256 MiB</code></td>
+        <td class="num"><code>27.2 µs</code></td>
+        <td class="num"><strong><code>0.5 µs</code></strong></td>
+        <td class="num"><code>52.6 µs</code></td>
+        <td class="num"><strong><code>80.1 µs</code></strong></td>
+        <td class="num"><code>1.0×</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>SM120</strong> · <code>128 handles × 2 MiB</code></td>
+        <td class="num"><code>2,877.3 µs</code></td>
+        <td class="num"><code>38.6 µs</code></td>
+        <td class="num"><code>5,251.0 µs</code></td>
+        <td class="num"><strong><code>8,169.5 µs</code></strong></td>
+        <td class="num"><strong><code>102.0×</code></strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <strong>Host Cost Anatomy:</strong> <code>cuMemMap</code> is a <strong><code>0.5 µs</code> pure userspace bookkeeping update</strong>; <code>99%</code> of the cost sits in kernel/GSP page-table commit inside <code>cuMemUnmap</code> and <code>cuMemSetAccess</code>, which scale strictly <strong><code>O(N_handles)</code></strong> (<code>75.4×</code> B300 / <code>102.0×</code> SM120 for <code>128×2 MiB</code> vs <code>1×256 MiB</code>) even when issued as a single contiguous VA range call.
+  </p>
+  <p>
+    <strong>Adversarial Same-<code>1 GiB</code>-PDE Interleaved <code>2 MiB</code>-Page Live-Kernel Torture:</strong> Does that <code>4–8 ms</code> host <code>cuMemUnmap</code> / <code>cuMemSetAccess</code> storm stall active GPU kernels via global TLB shootdown? To eliminate any easy escape where the MMU only flushes a disjoint <code>1 GiB</code> page directory, we allocated a single <strong><code>1 GiB</code>-aligned <code>2 GiB</code> / <code>4 GiB</code> VA span</strong> (<code>0x340000000</code> B300; <code>0x440000000</code> SM120) and interleaved active vs victim <code>2 MiB</code> pages inside the <strong>exact same <code>1 GiB</code> PDEs</strong>:
+  </p>
+
+<pre class="ascii-diagram"><span class="kw">Adversarial Same-1GiB-PDE Interleaved 2 MiB-Page VMM Shootdown Torture (4 GiB VA = 4 × 1 GiB PDEs):</span>
+
+  1 GiB PDE #0..3:  │<span class="hi"> P0 (EVEN) </span>│<span class="rd"> P1 (ODD)  </span>│<span class="hi"> P2 (EVEN) </span>│<span class="rd"> P3 (ODD)  </span>│ ... │<span class="hi"> P2046 </span>│<span class="rd"> P2047 </span>│
+                     ▲           ▲           ▲           ▲
+                     │           │           │           └─ Host storms 128 ODD pages (+2 MiB away!):
+                     │           │           │              P1: cuMemUnmap(128)     [6.3–6.6 ms]
+                     │           │           │              P2: cuMemMap+SetAcc(128)[5.7–7.8 ms]
+                     │           │           │              P3: Same-1G PingPong    [9.0–10.2 ms]
+                     └───────────┴───────────┴─ 32 Active SMs continuously hammer ALL 1,024 EVEN pages!
+  <span class="kw">Result on BOTH B300 &amp; SM120: 0.0 µs live-kernel stall · 0 spikes &gt;2× · MAX = 1.0–1.1× median!</span></pre>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Platform &amp; <code>1 GiB</code>-Aligned VA Span</th>
+        <th>Live Phase (Host Storm Duration)</th>
+        <th class="num">Median (µs)</th>
+        <th class="num">p99 (µs)</th>
+        <th class="num"><strong>MAX (µs)</strong></th>
+        <th class="num"><strong>Spikes <code>&gt;2×</code> / <code>&gt;5×</code></strong></th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>B300 <code>2 GiB</code></strong> (<code>0x340000000</code>, 512 even / 128 odd)</td>
+        <td><code>P0_BASELINE_EVEN</code></td>
+        <td class="num"><code>13.50</code></td>
+        <td class="num"><code>18.50</code></td>
+        <td class="num"><code>34.08</code></td>
+        <td class="num"><code>31 / 0</code></td>
+      </tr>
+      <tr class="hl">
+        <td></td>
+        <td><code>P1_UNMAP_128_ODD</code> (<code>6.56 ms</code>)</td>
+        <td class="num"><strong><code>13.31</code></strong></td>
+        <td class="num"><strong><code>13.98</code></strong></td>
+        <td class="num"><strong><code>14.66</code></strong></td>
+        <td class="num"><strong><code>0 / 0</code></strong></td>
+      </tr>
+      <tr class="hl">
+        <td></td>
+        <td><code>P2_MAP+ACC_128_ODD</code> (<code>5.65 ms</code>)</td>
+        <td class="num"><strong><code>13.31</code></strong></td>
+        <td class="num"><strong><code>13.95</code></strong></td>
+        <td class="num"><strong><code>14.66</code></strong></td>
+        <td class="num"><strong><code>0 / 0</code></strong></td>
+      </tr>
+      <tr class="hl">
+        <td></td>
+        <td><code>P3_SAME_1G_PINGPONG</code> (<code>8.99 ms</code>)</td>
+        <td class="num"><strong><code>13.31</code></strong></td>
+        <td class="num"><strong><code>14.02</code></strong></td>
+        <td class="num"><strong><code>14.69</code></strong></td>
+        <td class="num"><strong><code>0 / 0</code></strong></td>
+      </tr>
+      <tr>
+        <td><strong>B300 <code>4 GiB</code></strong> (<code>0x340000000</code>, 1024 even / 128 odd)</td>
+        <td><code>P0_BASELINE_EVEN</code></td>
+        <td class="num"><code>14.14</code></td>
+        <td class="num"><code>19.55</code></td>
+        <td class="num"><code>37.18</code></td>
+        <td class="num"><code>31 / 0</code></td>
+      </tr>
+      <tr class="hl">
+        <td></td>
+        <td><code>P1_UNMAP_128_ODD</code> (<code>6.61 ms</code>)</td>
+        <td class="num"><strong><code>13.38</code></strong></td>
+        <td class="num"><strong><code>14.05</code></strong></td>
+        <td class="num"><strong><code>14.43</code></strong></td>
+        <td class="num"><strong><code>0 / 0</code></strong></td>
+      </tr>
+      <tr class="hl">
+        <td></td>
+        <td><code>P2_MAP+ACC_128_ODD</code> (<code>5.71 ms</code>)</td>
+        <td class="num"><strong><code>13.38</code></strong></td>
+        <td class="num"><strong><code>14.18</code></strong></td>
+        <td class="num"><strong><code>15.04</code></strong></td>
+        <td class="num"><strong><code>0 / 0</code></strong></td>
+      </tr>
+      <tr class="hl">
+        <td></td>
+        <td><code>P3_SAME_1G_PINGPONG</code> (<code>9.08 ms</code>)</td>
+        <td class="num"><strong><code>13.38</code></strong></td>
+        <td class="num"><strong><code>14.14</code></strong></td>
+        <td class="num"><strong><code>14.56</code></strong></td>
+        <td class="num"><strong><code>0 / 0</code></strong></td>
+      </tr>
+      <tr>
+        <td><strong>SM120 <code>4 GiB</code></strong> (<code>0x440000000</code>, 1024 even / 128 odd)</td>
+        <td><code>P0_BASELINE_EVEN</code></td>
+        <td class="num"><code>10.11</code></td>
+        <td class="num"><code>12.74</code></td>
+        <td class="num"><code>22.50</code></td>
+        <td class="num"><code>24 / 0</code></td>
+      </tr>
+      <tr class="hl">
+        <td></td>
+        <td><code>P1_UNMAP_128_ODD</code> (<code>6.33 ms</code>)</td>
+        <td class="num"><strong><code>9.66</code></strong></td>
+        <td class="num"><strong><code>10.43</code></strong></td>
+        <td class="num"><strong><code>10.56</code></strong></td>
+        <td class="num"><strong><code>0 / 0</code></strong></td>
+      </tr>
+      <tr class="hl">
+        <td></td>
+        <td><code>P2_MAP+ACC_128_ODD</code> (<code>7.80 ms</code>)</td>
+        <td class="num"><strong><code>9.60</code></strong></td>
+        <td class="num"><strong><code>9.98</code></strong></td>
+        <td class="num"><strong><code>10.75</code></strong></td>
+        <td class="num"><strong><code>0 / 0</code></strong></td>
+      </tr>
+      <tr class="hl">
+        <td></td>
+        <td><code>P3_SAME_1G_PINGPONG</code> (<code>10.21 ms</code>)</td>
+        <td class="num"><strong><code>9.44</code></strong></td>
+        <td class="num"><strong><code>9.92</code></strong></td>
+        <td class="num"><strong><code>10.34</code></strong></td>
+        <td class="num"><strong><code>0 / 0</code></strong></td>
+      </tr>
+    </tbody>
+  </table>
+  <p>
+    <strong>Architectural conclusion:</strong> Blackwell's MMU executes fine-grained, non-blocking TLB invalidation with literally <strong><code>0.0 µs</code> live-kernel stall</strong> even when unmapping and remapping interleaved <code>+2 MiB</code> neighbor pages inside the exact same <code>1 GiB</code> PDEs. For serving engines like vAttention, background CPU threads can safely remap KV-cache slabs asynchronously while decode kernels run at full speed — provided physical slabs are sized coarse enough (e.g., <code>32–256 MiB</code> handles, or pre-mapped pools) to keep host-side <code>O(N_handles)</code> overhead off the critical path.
+  </p>
+
+  <h2><span class="idx">06</span> Engineering Landmines, Honest Limitations &amp; <code>compute-sanitizer</code> Audit</h2>
+  <p>
+    <strong>Production Landmine — <code>atomicAdd_system</code> Silent Data Loss When <code>nativeAtomic=0</code>:</strong> Per the <a href="https://docs.nvidia.com/cuda/cuda-c-programming-guide/index.html#atomic-functions">CUDA Atomic Programming Guide</a>, system-scope atomics (lowered by <code>ptxas</code> to <code>REDG.E.ADD.STRONG.SYS</code> / <code>ATOMG.E.ADD.STRONG.SYS</code>) require PCIe AtomicOp support (<code>cudaDevAttrHostNativeAtomicSupported=1</code> or <code>cudaDevP2PAttrNativeAtomicSupported=1</code>). What makes this a vicious production trap on PCIe servers where <code>nativeAtomic=0</code> is that <strong>single-GPU tests pass with <code>0</code> errors</strong> — while concurrent multi-actor writes silently drop <strong><code>20%–50%</code> of increments and still return <code>cudaSuccess</code>!</strong>
+  </p>
+
+<pre><span class="cm">// Verified SASS lowering (rt3_sm120.sass / B300 sm_103a) — silently non-atomic across PCIe when nativeAtomic=0!</span>
+<span class="rd">REDG.E.ADD.STRONG.SYS</span> desc[UR4][R2.64], R5 ;     <span class="cm">/* returns cudaSuccess while losing 19.5–50.0% under contention! */</span>
+<span class="hi">MEMBAR.SC.CTA</span> ;                                  <span class="cm">/* B300: 32.0 / 44.4 ns   · SM120: 22.0 / 22.0 ns  (clean / +STG) */</span>
+<span class="hi">MEMBAR.SC.GPU</span> ;                                  <span class="cm">/* B300: 149.5 / 326.9 ns · SM120: 111.2 / 192.0 ns */</span>
+<span class="hi">MEMBAR.SC.SYS</span> ;                                  <span class="cm">/* B300: 878.5 / 890.9 ns · SM120: 321.6 / 323.8 ns */</span></pre>
+
+  <ul>
+    <li><strong>Single-GPU 64-SM → Host DDR5 (<code>HostNativeAtomic=0</code>):</strong> <code>327,680 / 327,680</code> (<code>0</code> lost) on both B300 and SM120 — unit tests falsely pass!</li>
+    <li><strong>Concurrent GPU + 4 CPU <code>std::atomic</code>:</strong> B300 drops <strong><code>24.5%</code></strong> (<code>919,976 / 1,219,200</code>); SM120 drops <strong><code>19.5%</code></strong> (<code>981,990 / 1,219,200</code>) — both return <code>cudaSuccess</code>.</li>
+    <li><strong>Concurrent PCIe P2P (SM120 GPU 4 + GPU 5, <code>nativeAtomic=0</code>):</strong> Drops exactly <strong><code>50.0%</code></strong> (<code>409,600 / 819,200</code>) with <code>cudaSuccess</code>. Always gate system-scope atomics on hardware capability attributes and run <a href="https://docs.nvidia.com/compute-sanitizer/ComputeSanitizer/index.html"><code>compute-sanitizer</code></a>.</li>
+  </ul>
+
+  <div class="callout amber">
+    <div class="callout-title">Honest Limitations, Architectural Boundaries &amp; Sanitizer Matrix</div>
+    <p>
+      <strong>1. SM120 has NO Tensor-Core clock-stretcher:</strong> RTX PRO 6000 (<code>sm_120a</code>, 188 SMs, 12 GPCs) exhibits independent per-GPC NAFLL clocking and minor die-to-die silicon lottery (<code>+2.6–4.0 MHz</code> between local GPUs 4 &amp; 5), but does <em>not</em> apply B300's <code>15/16</code> TC clock-stretcher — making the stretcher a B300/<code>tcgen05</code>-specific silicon guardband.<br>
+      <strong>2. GreenCtx magic splits are SKU &amp; driver-specific:</strong> <code>40+108</code> and <code>96+52</code> are exact for 148-SM B300 SXM6 AC on driver <code>580.126.09</code> (<code>smCoscheduledAlignment=8</code>, GPCs <code>{20×5, 18×2, 12}</code>). Future drivers exporting explicit <code>cuDevSmResourceSplit</code> or differently binned Blackwell SKUs may alter GPC packing — probe SMID→GPC membership once at engine startup.<br>
+      <strong>3. VMM <code>0.0 µs</code> shootdown applies to disjoint live vs victim pages:</strong> Unmapping a <code>2 MiB</code> page actively dereferenced by a live kernel still faults as required by the CUDA memory model; our proof validates zero collateral TLB stall on surviving neighbors inside the exact same <code>1 GiB</code> PDE.<br>
+      <strong>4. Clean-room <code>compute-sanitizer --tool memcheck</code> audit (B300 CUDA 13.3):</strong> All 7 core B300 binaries (<code>rt1 gpc_map / sweep / collateral</code>, <code>rt2 l2 / comp / lat</code>, <code>rt3 --safe</code>) passed with <strong><code>0</code> memory errors</strong> (<code>rt1b</code> recorded <code>0</code> memory errors with 34 runtime-on-Driver-GreenCtx API warnings; <code>rt1c</code> runs natively in <code>1.06 s</code> via <code>cuLaunchKernel</code> but deadlocks under sanitizer's cross-stream serialization of persistent host-flag producer/consumer streams).
+    </p>
+  </div>
+
+  <div class="post-nav">
+    <a href="../index.html">← all notes</a>
+    <a href="b300-sm120-bit-exact-determinism-and-native-w4a8.html">#015 b300 × sm120 determinism &amp; hw w4a8 →</a>
+  </div>
+</article>
+
+<footer class="footer">
+  <div class="footer-inner">
+    <div>blackwellsmatter.com · #016 · 2026-12-12</div>
+    <div class="footer-links">
+      <a href="../index.html">notes</a>
+      <a href="../card.html?card=14">x-card</a>
+      <a href="https://github.com/kacper-daftcode/blackwell-isa">blackwell-isa</a>
+      <a href="https://github.com/kacper-daftcode/vLLM-Moet">vLLM-Moet</a>
+      <a href="mailto:kacper@daftcode.com">kacper@daftcode.com</a>
+    </div>
+  </div>
+</footer>
+<!--/email_off-->
+</body>
+</html>
