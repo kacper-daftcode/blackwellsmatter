@@ -1,0 +1,809 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>#024 Blackwell RF Banking, Universal Zero-Write-Snoop RFC, 128-Bit Quad URF Port, FFMA2 &amp; Real LDS.128 Audit — blackwellsmatter.com</title>
+<meta name="description" content="Bare-metal register-file, reuse-cache coherency, uniform-RF, and wide-operand characterization of NVIDIA HGX B300 (sm_103a, 148 SMs, CUDA 13.3) vs RTX PRO 6000 Blackwell (sm_120a, 188 SMs, CUDA 13.2): Blackwell confirmation of Huerta et al. (MICRO 2025) 2-bank R%2 / 1x1024b read port / 6-entry (3x2) RFC (resolving zartbot's 3-way self-contradiction), new deterministic 1-insn cross-bank overlap buffer, P2_C0(S=2) SM120-vs-B300 delta, universal zero-write-snoop RFC silent corruption across ALL execution pipes + self-overwrite poisoning &amp; commutative FADD read-eviction proof, SM120-vs-B300 MOV pipe-placement flip (4c vs 5c), Blackwell's true single 128-bit-aligned quad URF read port UR[4k:4k+3] (with Precision Errata for Note #020), B300 FFMA2 6-read port wall &amp; IMAD.WIDE.U32 5c penalty, and honest SMEM-backed LDS.128 anti-strawman + SM120 400 W TDP clock/energy audit (+14.14% iso-clock to +6.40% TDP, -5.99% pJ/op).">
+<link rel="stylesheet" href="../assets/style.css?v=3">
+<script src="../assets/site.js?v=3" defer></script>
+</head>
+<body>
+<!--email_off-->
+
+<header class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="../index.html">blackwellsmatter<span>.com</span></a>
+    <div class="nav-right">
+      <nav class="nav-links">
+        <a href="../index.html#posts" class="active">notes</a>
+        <a href="../index.html#tools">tools</a>
+        <a href="../card.html">cards</a>
+      </nav>
+      <div class="measured-pill"><span class="dot-live"></span>MEASURED</div>
+    </div>
+  </div>
+</header>
+
+<article class="article">
+  <div class="article-crumb"><a href="../index.html">← blackwellsmatter.com</a> / #024 · 2026-12-13</div>
+
+  <header class="article-head">
+    <div class="article-kicker">
+      <span>note #024 · 2-bank rf &amp; 1-insn overlap · zero write-snoop rfc · 128b urf quads (#020 errata) · ffma2 / imad.wide · lds.128 &amp; 400w tdp</span>
+      <span>hgx b300 sm_103a (148 sm, cuda 13.3) · rtx pro 6000 sm_120a (188 sm, cuda 13.2) · bare-metal sass</span>
+    </div>
+    <h1 class="article-title">Blackwell RF Banking, Universal Zero-Write-Snoop RFC, Single <code>128</code>-Bit Quad URF Port, <code>FFMA2</code> &amp; Real <code>LDS.128</code> Audit</h1>
+    <p class="article-sub">Confirms Huerta et al. (MICRO 2025) 2-bank R%2 / 1×1024b port / 6-entry (3×2) RFC on Blackwell (resolving zartbot's 3-way self-contradiction) · deterministic 1-insn cross-bank overlap max(1.50, (6k−4)/2k) · P2_C0(S=2) SM120 2.50c vs B300 2.00c @ W=1 (vanishes @ W=4) · universal ZERO write-snoop RFC hazard across ALL pipes (MOV/FADD/FFMA/INT/LDS/SHFL/MUFU + self-overwrite Rd, Rd.reuse) &amp; MOV FP32↔INT32 pipe flip · true single 128-bit-aligned quad URF read port UR[4k:4k+3] (Precision Errata for Note #020) · B300 FFMA2 6-read wall (3c→2c) &amp; IMAD.WIDE.U32 5c penalty · honest real LDS.128 anti-strawman (.reuse = +33.7–37.8%; opt vs ptxas collapses) &amp; SM120 400 W TDP audit (+14.14% iso-clock → +6.40% TDP, −5.99% pJ/FFMA)</p>
+    <div class="telemetry-grid">
+      <div><div class="t-val em">0 Write-Snoop</div><div class="t-lbl">UNIVERSAL RFC HAZARD</div><div class="t-sub">ALL pipes + self Rd.reuse return stale 11.0 @ S≥6 · h0 flushes @ W=1</div></div>
+      <div><div class="t-val">128b URF Quad</div><div class="t-lbl">SINGLE UR[4k:4k+3] PORT</div><div class="t-sub">II = max(II_ALU, |{UR&gt;&gt;2}|) · no banking / .reuse · #020 errata r_64→r_128</div></div>
+      <div><div class="t-val">3c→2c · 5c→4c</div><div class="t-lbl">FFMA2 &amp; IMAD.WIDE WALLS</div><div class="t-sub">B300 FFMA2 1 .reuse rescues 6-read wall · IMAD.WIDE EE/OO 5c (0 src2 dedup)</div></div>
+      <div><div class="t-val">+37.8% · −5.99%</div><div class="t-lbl">REAL LDS.128 &amp; 400W TDP</div><div class="t-sub">.reuse +33.7–37.8% real SMEM · reg-only +14.1% iso → +6.4% TDP (−5.99% pJ)</div></div>
+    </div>
+  </header>
+
+  <h2><span class="idx">01</span> Scalar RF Topology, Deterministic Cross-Bank Overlap &amp; SM120 vs B300 Delta #1</h2>
+  <p>
+    How do Blackwell's scalar register file (RF), register file cache (RFC / <code>.reuse</code>), uniform register file (URF), and wide-operand read ports actually behave under bare-metal SASS? For Ampere, Ada, and Hopper, <a href="https://arxiv.org/abs/2503.20481"><strong>Huerta et al. (MICRO 2025, <code>arXiv:2503.20481</code> / <code>10.1145/3725843.3756041</code>)</strong></a> established the modern baseline model: <strong>2 scalar RF banks indexed by <code>R % 2</code></strong>, <strong>1 × 1024-bit read port per bank</strong>, a <strong>6-entry (<code>3 ports × 2 banks</code>) per-port RFC</strong>, and <strong>no dynamic operand collector (OC)</strong> altering RAW latency. Subsequent informal Blackwell commentary from <strong><code>zartbot</code></strong> (2025–2026) produced a 3-way self-contradiction on Blackwell RF banking and <code>.reuse</code> behavior without clean-room dual-die SASS proofs.
+  </p>
+  <p>
+    Using clean-room bare-metal SASS microbenchmarks on both <strong>HGX B300 (<code>sm_103a</code>, <code>148 SMs</code>, <code>nvcc 13.3.73</code>)</strong> and <strong>RTX PRO 6000 Blackwell Workstation Edition (<code>sm_120a</code>, <code>188 SMs</code>, <code>nvcc 13.2.86</code>)</strong> — verified with <code>0 LDL/STL</code> spills, <code>0 nvdisasm</code> errors/warnings, and <strong><code>compute-sanitizer --tool memcheck = 0 errors</code></strong> on B300 — we confirm Huerta et al.'s exact <code>2</code>-bank / <code>1×1024b</code> / <code>6</code>-entry <code>(3×2)</code> RFC / no-OC baseline on both Blackwell silicon families (refuting <code>zartbot</code>), and uncover <strong>seven genuinely new Blackwell behaviors</strong> spanning cross-bank overlap, universal zero-write-snoop RFC corruption, <code>MOV</code> pipe-placement flips, a single <strong>128-bit-aligned quad URF port</strong> (upgrading our own <a href="b300-halved-l1-icache-udp-port-and-16-bssy.html">Note #020</a>), wide-operand <code>FFMA2</code>/<code>IMAD.WIDE.U32</code> banking walls, and an honest SMEM-backed <code>LDS.128</code> + <code>400 W</code> TDP audit.
+  </p>
+
+<pre class="ascii-diagram"><span class="kw">Certified Blackwell Scalar RF + RFC Architecture (SM120 sm_120a &amp; B300 sm_103a)</span>
+
+  Scalar GPRs (R0..R254)             2-Bank RF (Huerta et al. MICRO'25 confirmed on Blackwell)
+  ┌─────────────────────────┐        ┌──────────────────────────────────┐
+  │ Bank 0 : EVEN (R % 2=0) │───────▶│ 1 × 1024-bit read port / cycle   │──┐
+  │ Bank 1 : ODD  (R % 2=1) │───────▶│ 1 × 1024-bit read port / cycle   │──┤  <span class="hi">+ 1-Insn Opposite-Bank</span>
+  └─────────────────────────┘        └──────────────────────────────────┘  │  <span class="hi">  Overlap Buffer!</span>
+                                                                           ▼
+  Per-Port 6-Entry RFC (3 operand ports × 2 banks):                 ┌──────────────────────────┐
+    (p0, Bank0) (p0, Bank1)  │  <span class="rd">ZERO hardware write-snoop!</span>         │  FFMA EEE/OOO (k ≥ 2):   │
+    (p1, Bank0) (p1, Bank1)  │  <span class="am">Evicted ONLY by:</span>                   │    (6k − 4) / (2k)       │
+    (p2, Bank0) (p2, Bank1)  │   • read on same (port, R%2), OR    │  FFMA EEE/OOO (k = 1):   │
+                             │   • hi[45] = 0 yield (EVEN @ W=1!)  │    1.500 (1-bank floor)  │
+                                                                    │  FADD EE/OO (k ≥ 1):     │
+                                                                    │    (4k − 2) / (2k)       │
+                                                                    └──────────────────────────┘</pre>
+
+  <h3>Deterministic <code>1</code>-Instruction Cross-Bank Overlap Buffer</h3>
+  <p>
+    Alternating blocks of <code>k</code> consecutive Even-only instructions (<code>EEE</code> for <code>FFMA</code>, <code>EE</code> for <code>FADD</code>) against <code>k</code> consecutive Odd-only instructions (<code>OOO</code> / <code>OO</code>) in clean-room <code>rt_loop_96r</code> (calibrated net of <code>NOP</code> loop overhead) proves Blackwell implements a <strong>deterministic 1-instruction opposite-bank lookahead / overlap buffer</strong>. Every block transition overlaps up to <code>2</code> cycles of opposite-bank reads (<code>FADD</code> overlaps <code>1</code> cycle per transition), clamped at <code>k = 1</code> by the single-bank 3-read floor (<code>3/2 = 1.500</code> for <code>FFMA</code>). Both SM120 and B300 match the closed-form laws to <strong><code>≤ 0.005 cyc/insn</code></strong>:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Alternating E/O Pattern (<code>rt_loop_96r</code>, <code>cal_nop</code> net)</th>
+        <th class="num">Run Length <code>k</code></th>
+        <th class="num">Exact Analytic Law</th>
+        <th class="num">SM120 Net (cyc/insn)</th>
+        <th class="num">B300 Net (cyc/insn)</th>
+        <th>Silicon Mechanism</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl2">
+        <td><code>FFMA EEE</code> alt <code>OOO</code></td>
+        <td class="num"><code>k = 1</code></td>
+        <td class="num"><strong><code>1.500</code></strong> (<code>3 / 2</code> bank floor)</td>
+        <td class="num"><code>1.495</code></td>
+        <td class="num"><code>1.496</code></td>
+        <td>Bank 0 holds 3 reads; Bank 1 overlaps inside</td>
+      </tr>
+      <tr>
+        <td><code>FFMA EEE</code> alt <code>OOO</code></td>
+        <td class="num"><code>k = 2</code></td>
+        <td class="num"><code>(6k−4)/(2k) = </code><strong><code>2.000</code></strong></td>
+        <td class="num"><code>1.999</code></td>
+        <td class="num"><code>2.000</code></td>
+        <td><code>2×(3k − 2) = 8</code> cycles / <code>4</code> insns</td>
+      </tr>
+      <tr>
+        <td><code>FFMA EEE</code> alt <code>OOO</code></td>
+        <td class="num"><code>k = 4</code></td>
+        <td class="num"><code>(6k−4)/(2k) = </code><strong><code>2.500</code></strong></td>
+        <td class="num"><code>2.499</code></td>
+        <td class="num"><code>2.500</code></td>
+        <td><code>20</code> cycles / <code>8</code> insns (<code>2</code> saved / flip)</td>
+      </tr>
+      <tr>
+        <td><code>FFMA EEE</code> alt <code>OOO</code></td>
+        <td class="num"><code>k = 8</code></td>
+        <td class="num"><code>(6k−4)/(2k) = </code><strong><code>2.750</code></strong></td>
+        <td class="num"><code>2.749</code></td>
+        <td class="num"><code>2.750</code></td>
+        <td>Asymptote <code>k → ∞</code> approaches <code>3.000</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><code>FADD EE</code> alt <code>OO</code></td>
+        <td class="num"><code>k = 1</code></td>
+        <td class="num"><code>(4k−2)/(2k) = </code><strong><code>1.000</code></strong></td>
+        <td class="num"><strong><code>1.000</code></strong></td>
+        <td class="num"><strong><code>1.000</code></strong></td>
+        <td>Full <code>1.00 op/cy</code> via 1-insn lookahead!</td>
+      </tr>
+      <tr>
+        <td><code>FADD EE</code> alt <code>OO</code></td>
+        <td class="num"><code>k = 2</code></td>
+        <td class="num"><code>(4k−2)/(2k) = </code><strong><code>1.500</code></strong></td>
+        <td class="num"><code>1.499</code></td>
+        <td class="num"><code>1.500</code></td>
+        <td><code>6</code> cycles / <code>4</code> insns; asymptote <code>2.000</code></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>Hardware Delta #1: <code>P2_C0(S=2)</code> Dependent Read-Port Bubble on SM120 vs B300</h3>
+  <p>
+    When a 3-same-bank producer <code>P2_EEE</code> with stall count <code>S = 2</code> feeds a dependent <code>C0_EO</code> consumer (<code>S = 2</code>), SM120 incurs an extra <strong><code>+0.50 cyc/insn</code> bubble</strong> that B300 eliminates completely. Clean-room verification across <strong>5 independent encodings</strong> (<code>orig_dep</code>, <code>odd_mirror OOO→OE</code>, <code>src1_dep</code>, <code>ffma_cons</code>, and <code>rot_regs</code>) reproduced <strong>SM120 = <code>2.5724</code> raw (<code>2.495 ≈ 2.50</code> net)</strong> vs <strong>B300 = <code>2.0763</code> raw (<code>2.000</code> net)</strong>, while the independent control (<code>orig_indep</code>) measured an identical <code>2.0763</code> on both chips. <strong>Important occupancy caveat:</strong> the delta is strictly a single-warp (<code>W = 1</code>) SMSP issue bubble and <strong>disappears completely at <code>W = 4</code></strong> (<code>SM120 2.0165 == B300 2.0160</code>).
+  </p>
+
+  <h2><span class="idx">02</span> Universal Zero-Write-Snoop RFC Hazard Across ALL Pipes &amp; <code>MOV</code> Pipe Flip</h2>
+  <p>
+    Blackwell's 6-entry <code>(3 ports × 2 banks)</code> RFC has a <strong>P0 hardware soundness landmine</strong> that any custom SASS assembler or post-link scheduler (<code>cubit</code>, <code>sasskit</code>) must respect: <strong>the RFC implements ZERO hardware write-snoop invalidation across EVERY execution pipe in the SM</strong>.
+  </p>
+  <p>
+    To prove this cleanly without hidden operand-eviction confounds, we constructed a clean-room <code>rt_verify_smem</code> testbench (prologue barriers drained via <code>wt=0x3f</code>, legal <code>S01..S11</code>, <code>0 nvdisasm</code> errors, B300 <code>memcheck = 0</code>) with initial RF values <code>R16 = 2.0f</code>, <code>R18 = 3.0f</code>, <code>R20 = 5.0f</code> (Even / Bank 0), <code>R21 = 7.0f</code>, <code>R23 = 11.0f</code>, <code>R25 = 13.0f</code> (Odd / Bank 1), and <code>SMEM[0] = 20.0f</code>. A loader instruction <code>FFMA R22, R16.reuse, R18, R20</code> caches <code>R16 = 2.0f</code> in RFC slot <code>(p0, Bank0)</code>. Next, an overwriter writes a brand-new value into <code>R16</code> while avoiding Bank 0 on <code>src0</code>, followed by consumer <code>FFMA R26, R16, R18, R20</code> (which computes <code>11.00</code> if it reads stale <code>R16 = 2.0f</code>, vs <code>R16_new × 3 + 5</code> if fresh).
+  </p>
+
+  <figure>
+    <img src="../assets/figs/fig_rf_crossbank_and_zero_snoop_rfc.png" alt="Blackwell 1-instruction cross-bank overlap curves, SM120 vs B300 P2_C0 and MOV pipe-flip deltas, and universal zero-write-snoop RFC coherency matrix across all execution pipes">
+    <figcaption><strong>Figure 1.</strong> <em>Top-Left (A):</em> Clean-room <code>rt_loop_96r</code> measurements on SM120 and B300 matching Blackwell's deterministic 1-instruction cross-bank overlap buffer laws (<code>FFMA EEE/OOO = max(1.50, (6k−4)/(2k))</code>; <code>FADD EE/OO = (4k−2)/(2k)</code>) to <code>≤ 0.005 cyc</code>. <em>Bottom-Left (B):</em> Certified SM120 vs B300 silicon deltas: Delta #1 <code>P2_C0(S=2)</code> (<code>2.50</code> vs <code>2.00</code> net at <code>W=1</code> across 5 encodings, vanishing at <code>W=4</code>) and Delta #2 standalone <code>MOV</code> pipe-placement flip (<code>MOV→FFMA = 4c/5c</code> mirrored by <code>MOV→IADD3 = 5c/4c</code>). <em>Right (C):</em> Universal zero-write-snoop RFC coherency matrix across <strong>every</strong> execution pipe (<code>MOV</code>, <code>FADD</code>, <code>FFMA</code>, <code>IADD3</code>, <code>IMAD</code>, <code>LDS</code>, <code>SHFL.IDX</code>, <code>MUFU.RCP</code>, and self-overwriting <code>FFMA R16, R16.reuse</code>) returning silent <strong><code>STALE 11.0</code></strong> at <code>S ≥ 6</code> on both SM120 and B300 unless evicted by a read on <code>(p0, Bank0)</code> (proven by commutative <code>FADD R16, R18, R21</code> vs <code>FADD R16, R21, R18</code>) or flushed via <code>hi[45] = 0</code> (even at <code>W = 1</code>!).</figcaption>
+  </figure>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Overwriter Writing <code>R16</code></th>
+        <th>Touches <code>(p0, Bank0)</code> on Read?</th>
+        <th class="num"><code>h1, S=4</code> (<code>120 / 103</code>)</th>
+        <th class="num"><code>h1, S=5</code> (<code>120 / 103</code>)</th>
+        <th class="num"><strong><code>h1, S=6, 8, 11</code> (<code>120 / 103</code>)</strong></th>
+        <th class="num"><code>h0, S=8</code> (<code>120 / 103</code>)</th>
+        <th>Certified Hardware Verdict</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl">
+        <td><code>MOV R16, 10.0f</code></td>
+        <td>No</td>
+        <td class="num"><code>35.0 / 38.0*</code></td>
+        <td class="num"><code>35.0 / 35.0</code></td>
+        <td class="num"><strong><code>11.0 / 11.0</code> (STALE!)</strong></td>
+        <td class="num"><code>35.0 / 35.0</code> (FRESH)</td>
+        <td>No write-snoop; <code>h0</code> flushes @ <code>W=1</code></td>
+      </tr>
+      <tr class="hl">
+        <td><code>MOV R16, R21(O)</code></td>
+        <td>No</td>
+        <td class="num"><code>26.0 / 38.0*</code></td>
+        <td class="num"><code>26.0 / 26.0</code></td>
+        <td class="num"><strong><code>11.0 / 11.0</code> (STALE!)</strong></td>
+        <td class="num"><code>26.0 / 26.0</code> (FRESH)</td>
+        <td>No write-snoop on reg-reg <code>MOV</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>FADD R16, R21(O), R23(O)</code></strong></td>
+        <td><strong>No</strong></td>
+        <td class="num"><code>59.0 / 59.0</code></td>
+        <td class="num"><code>59.0 / 59.0</code></td>
+        <td class="num"><strong><code>11.0 / 11.0</code> (STALE!)</strong></td>
+        <td class="num"><code>59.0 / 59.0</code> (FRESH)</td>
+        <td><strong>FP32 <code>FADD</code> has ZERO write-snoop!</strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>FFMA R16, R21(O), R23(O), RZ</code></strong></td>
+        <td><strong>No</strong></td>
+        <td class="num"><code>236.0 / 236.0</code></td>
+        <td class="num"><code>236.0 / 236.0</code></td>
+        <td class="num"><strong><code>11.0 / 11.0</code> (STALE!)</strong></td>
+        <td class="num"><code>236.0 / 236.0</code> (FRESH)</td>
+        <td><strong>FP32 <code>FFMA</code> has ZERO write-snoop!</strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>FFMA R16, R21(O), R23(O), R25(O)</code></strong></td>
+        <td><strong>No</strong></td>
+        <td class="num"><code>275.0 / 275.0</code></td>
+        <td class="num"><code>275.0 / 275.0</code></td>
+        <td class="num"><strong><code>11.0 / 11.0</code> (STALE!)</strong></td>
+        <td class="num"><code>275.0 / 275.0</code> (FRESH)</td>
+        <td>3-source Odd <code>FFMA</code> → 100% STALE</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>IADD3 R16, R21(O), 0x800000, RZ</code></strong></td>
+        <td><strong>No</strong></td>
+        <td class="num"><code>38.0* / 38.0*</code></td>
+        <td class="num"><code>47.0 / 47.0</code></td>
+        <td class="num"><strong><code>11.0 / 11.0</code> (STALE!)</strong></td>
+        <td class="num"><code>47.0 / 47.0</code> (FRESH)</td>
+        <td>INT32 ALU has ZERO write-snoop</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>IMAD R16, R21(O), 0x1, R29(O)</code></strong></td>
+        <td><strong>No</strong></td>
+        <td class="num"><code>47.0 / 47.0</code></td>
+        <td class="num"><code>47.0 / 47.0</code></td>
+        <td class="num"><strong><code>11.0 / 11.0</code> (STALE!)</strong></td>
+        <td class="num"><code>47.0 / 47.0</code> (FRESH)</td>
+        <td><code>IMAD</code> pipe has ZERO write-snoop</td>
+      </tr>
+      <tr class="hl">
+        <td><code>IADD3 / IMAD(O,O)</code> → <code>IADD3</code> int cons</td>
+        <td>No</td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td class="num"><strong><code>0x0a / 0x0a</code> (STALE!)</strong></td>
+        <td class="num"><code>0x1a / 0x55</code> (FRESH)</td>
+        <td>INT32 consumers corrupted identically!</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>LDS R16, [RZ]</code></strong> (<code>44c</code> fixed, <code>r0 vs r1</code>)</td>
+        <td><strong>No</strong></td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td class="num"><code>r0=65.0</code> vs <strong><code>r1=11.0</code></strong></td>
+        <td class="num">—</td>
+        <td>LSU memory pipe has ZERO write-snoop!</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>SHFL.IDX R16, R21(O)</code></strong> (<code>44c</code>, <code>r0 vs r1</code>)</td>
+        <td><strong>No</strong></td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td class="num"><code>r0=26.0</code> vs <strong><code>r1=11.0</code></strong></td>
+        <td class="num">—</td>
+        <td>Warp shuffle pipe has ZERO write-snoop!</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>MUFU.RCP R16, R21(O)</code></strong> (<code>44c</code>, <code>r0 vs r1</code>)</td>
+        <td><strong>No</strong></td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td class="num"><code>r0=5.43</code> vs <strong><code>r1=11.0</code></strong></td>
+        <td class="num">—</td>
+        <td>SFU pipe has ZERO write-snoop!</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>FADD R16, R18(E), R21(O)</code> (A/B Ctrl)</strong></td>
+        <td><strong>YES (<code>R18</code> on <code>s0</code>)</strong></td>
+        <td class="num"><code>35.0 / 35.0</code></td>
+        <td class="num"><code>35.0 / 35.0</code></td>
+        <td class="num"><strong><code>35.0 / 35.0</code> (FRESH)</strong></td>
+        <td class="num"><code>35.0 / 35.0</code></td>
+        <td><strong>Read-eviction proof (<code>R18</code> clears <code>p0,B0</code>)</strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>FADD R16, R21(O), R18(E)</code> (A/B Flip!)</strong></td>
+        <td><strong>NO (<code>R18</code> on <code>s1</code>)</strong></td>
+        <td class="num"><code>35.0 / 35.0</code></td>
+        <td class="num"><code>35.0 / 35.0</code></td>
+        <td class="num"><strong><code>11.0 / 11.0</code> (STALE!)</strong></td>
+        <td class="num"><code>35.0 / 35.0</code></td>
+        <td><strong>Commutative operand flip → STALE!</strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><code>FFMA R16, R16, R21, R23</code> (<code>ru=0</code>)</td>
+        <td>YES (<code>ru=0</code> clears)</td>
+        <td class="num"><code>80.0 / 80.0</code></td>
+        <td class="num"><code>80.0 / 80.0</code></td>
+        <td class="num"><strong><code>80.0 / 80.0</code> (FRESH)</strong></td>
+        <td class="num"><code>80.0 / 80.0</code></td>
+        <td>Non-reuse read clears RFC valid bit</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>FFMA R16, R16.reuse, R21, R23</code> (<code>ru=1</code>)</strong></td>
+        <td><strong>Re-caches OLD <code>R16</code>!</strong></td>
+        <td class="num"><code>80.0 / 80.0</code></td>
+        <td class="num"><code>80.0 / 80.0</code></td>
+        <td class="num"><strong><code>11.0 / 11.0</code> (STALE!)</strong></td>
+        <td class="num">—</td>
+        <td><strong>Self-overwrite poisoning!</strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <strong>Why <code>S = 4, 5</code> look fresh while <code>S ≥ 6</code> silently corrupts:</strong> At <code>S = 4..5</code>, the consumer grabs the overwriter's fresh result straight off the execution-pipe bypass/forwarding network before it falls back to reading RFC/RF. At <code>S ≥ 6</code>, the bypass window has closed, so the consumer reads RFC slot <code>(p0, Bank0)</code> — which STILL holds stale <code>R16 = 2.0f</code> with its valid bit set! Identical silent corruption was confirmed on <strong><code>src1</code></strong> (<code>11.0</code> vs <code>59.0 / 236.0</code>) and <strong><code>src2</code></strong> (<code>17.0</code> vs <code>33.0 / 92.0</code>) for both <code>FADD(O,O)</code> and <code>FFMA(O,O,RZ)</code>. Flipping two commutative operands on <code>FADD</code> (<code>FADD R16, R18, R21</code> → <code>FADD R16, R21, R18</code>) flips <code>35.0</code> (<code>FRESH</code>) to <code>11.0</code> (<code>STALE</code>) instantaneously — proving that any apparent "freshness" from an earlier writer was strictly accidental <code>(port, R%2)</code> <strong>read-eviction</strong>, never write-snooping. Finally, flipping yield bit <strong><code>hi[45] = 0</code> unconditionally flushes the entire RFC even at <code>W = 1</code></strong> (1 warp on the SMSP with no peer warp to switch to!), restoring <code>100%</code> fresh results across every single overwriter.
+  </p>
+
+<pre><span class="cm">// Bare-metal Blackwell SASS — Universal Zero-Write-Snoop RFC Hazard (SM120 &amp; B300):</span>
+[B------:R-:W-:Y:S06] FFMA R22, <span class="am">R16.reuse</span>, R18, R20 ;   <span class="cm">/* caches R16=2.0f in RFC(p0, Bank0) [hi[45]=1] */</span>
+[B------:R-:W-:Y:S08] <span class="rd">FADD R16, R21, R18</span> ;              <span class="cm">/* R21=Odd on s0, R18=Even on s1: NO (p0,B0) evict! */</span>
+[B------:R-:W-:Y:S06] FFMA R26, <span class="rd">R16</span>, R18, R20 ;         <span class="cm">/* BUG @ S&gt;=6: bypass closed → silently reads STALE 2.0f (11.0)! */</span>
+
+<span class="cm">// Even self-overwriting with .reuse poisons its OWN later reader at S &gt;= 6:</span>
+[B------:R-:W-:Y:S08] <span class="rd">FFMA R16, R16.reuse, R21, R23</span> ;   <span class="cm">/* re-caches OLD R16=2.0f in (p0,B0) while writing 80.0f! */</span>
+[B------:R-:W-:Y:S06] FFMA R26, <span class="rd">R16</span>, R18, R20 ;         <span class="cm">/* SILENTLY RETURNS 11.0 (STALE!) instead of 80.0*3+5! */</span>
+
+<span class="cm">// SAFE cures: (a) hi[45]=0 flushes RFC even @ W=1, (b) evict (p0,B0) via non-reuse read, or (c) omit .reuse:</span>
+[B------:R-:W-:<span class="hi">-</span>:S08] <span class="hi">FADD R16, R21, R18</span> ;              <span class="cm">/* hi[45]=0 ('-') unconditionally flushes RFC → FRESH 35.0! */</span></pre>
+
+  <h3>Hardware Delta #2: Standalone <code>MOV</code> Pipe-Placement Flip (<code>FP32</code> on SM120 vs <code>INT32</code> on B300)</h3>
+  <p>
+    Isolating standalone <code>MOV</code> RAW latency with a clean <code>NOP S11 → MOV → consumer</code> sequence (<code>ru = 0</code>, eliminating forwarding-bus leakage from prior <code>FFMA R22 = 11.0</code> that produced <code>38.0*</code> at <code>S = 4</code> in the table above) reveals an exact mirror pipe flip between workstation and datacenter Blackwell:
+  </p>
+  <ul>
+    <li><strong><code>MOV_RI / MOV_RR → FFMA</code>:</strong> <strong>SM120 <code>S_min = 4</code></strong> (<code>35.0 / 26.0</code> fresh at <code>S = 4</code>) vs <strong>B300 <code>S_min = 5</code></strong> (at <code>S = 4</code>, B300 reads <code>0.0 → 5.00</code>; fresh <code>35.0 / 26.0</code> at <code>S = 5</code>).</li>
+    <li><strong><code>MOV_RI → IADD3</code>:</strong> <strong>SM120 <code>S_min = 5</code></strong> (stale <code>0x3f808000</code> at <code>S = 4</code>; fresh <code>0x41200000</code> at <code>S = 5</code>) vs <strong>B300 <code>S_min = 4</code></strong> (fresh <code>0x41200000</code> at <code>S = 4</code>), while <code>IADD3 → FFMA = 5c</code> on both chips.</li>
+    <li><strong>Architectural deduction:</strong> <code>MOV</code> executes on the <strong>FP32/FMA pipe on SM120</strong> (<code>4c→FFMA</code>, <code>5c→IADD3</code>) and on the <strong>INT32/ALU pipe on B300</strong> (<code>4c→IADD3</code>, <code>5c→FFMA</code>).</li>
+  </ul>
+
+  <h2><span class="idx">03</span> Blackwell's Single <code>128</code>-Bit-Aligned Quad URF Read Port &amp; Note <code>#020</code> Precision Errata</h2>
+  <p>
+    In <a href="b300-halved-l1-icache-udp-port-and-16-bssy.html">Note #020</a>, we discovered that Blackwell's Uniform Register File (URF) limits multi-register uniform ALU ops on SM120 from <code>1.00 op/cy</code> down to <code>0.50</code> and <code>0.33 op/cy</code>, initially modeling the read port granularity as 64-bit aligned pairs (<code>UR[2k]:UR[2k+1]</code>). Clean-room sweeps across <strong><code>74</code> URF operand configurations</strong> spanning <code>UIADD3</code>, <code>UIMAD</code>, and <code>ULOP3</code> at both <code>W = 1</code> and <code>W = 4</code> on SM120 and B300 now collapse every single measurement onto a sharper, <strong>zero-error silicon law</strong>: Blackwell's URF implements a <strong>SINGLE 128-bit-aligned QUAD read port (<code>UR[4k : 4k+3]</code>, indexed by <code>Q = UR &gt;&gt; 2</code>)</strong> — <code>1</code> quad read per cycle, <strong>ZERO banking</strong> (ruling out both pair banking and quad banking as well as 256-bit octets), <strong>ZERO <code>.reuse</code> effect</strong>, and <strong>ZERO cross-instruction overlap</strong>!
+  </p>
+
+<pre class="ascii-diagram"><span class="kw">Exact Certified Blackwell URF &amp; UDP Throughput Law</span> (74 configs, <code>UIADD3 / UIMAD / ULOP3 / ULEA</code>, <code>W = 1 &amp; 4</code>):
+
+  <span class="hi">II_UDP</span> = max( <span class="am">II_ALU</span> ,  <span class="hi">|{ UR_i &gt;&gt; 2  |  src_i != URZ }|</span> )
+
+  where:
+    <span class="hi">Q = UR &gt;&gt; 2</span>  : 128-bit aligned quad  (Q0={UR0..3}, Q1={UR4..7}, Q2={UR8..11}, Q3={UR12..15}, ...)
+    <span class="am">II_ALU</span>       : 1.0 cyc (SM120) vs 2.0 cyc (B300) for UIADD3 / UIMAD / ULOP3 / ULEA
+                   1.0 cyc on BOTH chips for UMOV (imm &amp; reg-reg, Note #020)
+    Properties   : <span class="rd">1 quad read/cycle · NO banking · NO .reuse (no-op) · NO cross-instruction overlap</span></pre>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Operands <code>(src0, src1, src2)</code></th>
+        <th>64b Pairs (<code>UR&gt;&gt;1</code>)</th>
+        <th>Pair Parity</th>
+        <th><strong>128b Quads (<code>UR&gt;&gt;2</code>)</strong></th>
+        <th class="num"><code>#Quads</code></th>
+        <th class="num">SM120 <code>W1 / W4</code> (net)</th>
+        <th class="num">B300 <code>W1 / W4</code> (net)</th>
+        <th class="num"><code>UIMAD / ULOP3</code> SM120</th>
+        <th>Clean-Room Discriminator</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl2">
+        <td><strong><code>(UR4, UR6, UR4)</code></strong></td>
+        <td><code>p2, p3</code> (<code>2</code>)</td>
+        <td><code>E, O</code></td>
+        <td><strong><code>Q1, Q1, Q1</code></strong></td>
+        <td class="num"><strong><code>1</code></strong></td>
+        <td class="num"><strong><code>1.000 / 1.000</code></strong></td>
+        <td class="num"><strong><code>1.996 / 2.004</code></strong></td>
+        <td class="num"><code>1.000 / 1.000</code></td>
+        <td><strong>2 pairs in 1 quad = <code>1.00c</code> (upgrades <code>#020</code>!)</strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><code>(UR4, UR6, UR7)</code> / <code>(8,10,11)</code></td>
+        <td><code>2</code> pairs</td>
+        <td>mixed</td>
+        <td><strong><code>1</code> quad</strong></td>
+        <td class="num"><strong><code>1</code></strong></td>
+        <td class="num"><strong><code>1.000</code></strong></td>
+        <td class="num"><strong><code>1.996</code></strong></td>
+        <td class="num"><code>1.000</code></td>
+        <td>3 distinct URs in 1 quad = 1 read!</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>(UR10, UR12, UR10)</code></strong></td>
+        <td><code>p5, p6</code> (<code>2</code>)</td>
+        <td><strong><code>O, E</code></strong></td>
+        <td><strong><code>Q2, Q3, Q2</code></strong></td>
+        <td class="num"><strong><code>2</code></strong></td>
+        <td class="num"><strong><code>1.984 / 1.990</code></strong></td>
+        <td class="num"><strong><code>1.996 / 2.004</code></strong></td>
+        <td class="num"><code>1.984 / 1.984</code></td>
+        <td><strong>Rules out pair banking (mixed parity = <code>2.00c</code>)!</strong></td>
+      </tr>
+      <tr>
+        <td><code>(UR6, UR8, UR6)</code> / <code>(UR4, UR8, UR4)</code></td>
+        <td><code>2</code> pairs</td>
+        <td><code>O,E</code> / <code>E,E</code></td>
+        <td><strong><code>Q1, Q2</code></strong> (mixed Q)</td>
+        <td class="num"><strong><code>2</code></strong></td>
+        <td class="num"><code>1.984</code></td>
+        <td class="num"><code>1.996</code></td>
+        <td class="num"><code>1.984</code></td>
+        <td>Rules out quad banking too!</td>
+      </tr>
+      <tr>
+        <td><code>(UR8, UR12, UR8)</code> (same 256b octet)</td>
+        <td><code>p4, p6</code></td>
+        <td><code>E, E</code></td>
+        <td><strong><code>Q2, Q3</code></strong></td>
+        <td class="num"><strong><code>2</code></strong></td>
+        <td class="num"><code>1.984</code></td>
+        <td class="num"><code>1.996</code></td>
+        <td class="num"><code>1.984</code></td>
+        <td>Rules out 256-bit octets!</td>
+      </tr>
+      <tr>
+        <td><code>(UR10, UR12, UR14)</code></td>
+        <td><code>p5, p6, p7</code> (<code>3</code>)</td>
+        <td><code>O, E, O</code></td>
+        <td><strong><code>Q2, Q3, Q3</code></strong></td>
+        <td class="num"><strong><code>2</code></strong></td>
+        <td class="num"><code>1.984 / 1.990</code></td>
+        <td class="num"><code>1.996 / 2.004</code></td>
+        <td class="num"><code>1.984 / 1.984</code></td>
+        <td><code>UR12</code> &amp; <code>UR14</code> share <code>Q3</code> → only 2 reads!</td>
+      </tr>
+      <tr>
+        <td><code>(UR4, UR6, UR8)</code> / <code>(UR4, UR6, UR10)</code></td>
+        <td><code>3</code> pairs</td>
+        <td>mixed</td>
+        <td><strong><code>Q1, Q1, Q2</code></strong></td>
+        <td class="num"><strong><code>2</code></strong></td>
+        <td class="num"><code>1.984</code></td>
+        <td class="num"><code>1.996</code></td>
+        <td class="num"><code>1.984</code></td>
+        <td>Order-invariant (<code>12,14,10</code> == <code>14,10,12</code> = <code>2.00c</code>)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>(UR4, UR9, UR14)</code></strong> (<em>Note #020</em>)</td>
+        <td><code>p2, p4, p7</code> (<code>3</code>)</td>
+        <td><strong><code>E, E, O</code></strong></td>
+        <td><strong><code>Q1, Q2, Q3</code></strong></td>
+        <td class="num"><strong><code>3</code></strong></td>
+        <td class="num"><strong><code>2.984 / 2.990</code></strong></td>
+        <td class="num"><strong><code>2.988 / 2.997</code></strong></td>
+        <td class="num"><code>2.984 / 2.984</code></td>
+        <td><strong>Unbanked 3-quad wall on BOTH chips!</strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>(UR4, UR10, UR12)</code></strong> / <code>(6,8,14)</code></td>
+        <td><code>3</code> pairs</td>
+        <td><strong>mixed</strong></td>
+        <td><strong><code>Q1, Q2, Q3</code></strong></td>
+        <td class="num"><strong><code>3</code></strong></td>
+        <td class="num"><strong><code>2.984 / 2.990</code></strong></td>
+        <td class="num"><strong><code>2.988 / 2.998</code></strong></td>
+        <td class="num"><code>2.984 / 2.984</code></td>
+        <td>Every 3-quad combo = <code>3.00c</code> regardless of parity</td>
+      </tr>
+      <tr>
+        <td><code>(4,8,12)</code> / <code>(10,14,18)</code> / <code>(12,16,28)</code></td>
+        <td><code>3</code> pairs</td>
+        <td>same</td>
+        <td><strong><code>3</code> quads</strong></td>
+        <td class="num"><strong><code>3</code></strong></td>
+        <td class="num"><code>2.984 / 2.990</code></td>
+        <td class="num"><code>2.988 / 2.997</code></td>
+        <td class="num"><code>2.984</code></td>
+        <td>Identical rate to mixed-parity 3-quad!</td>
+      </tr>
+      <tr>
+        <td><code>alt_q3</code> (<code>Q1,2,3</code> alt <code>Q4,5,6</code>) / <code>r7</code></td>
+        <td>—</td>
+        <td>—</td>
+        <td><code>3</code> quads</td>
+        <td class="num"><strong><code>3</code></strong></td>
+        <td class="num"><code>2.984</code></td>
+        <td class="num"><code>2.988</code></td>
+        <td class="num">—</td>
+        <td>Zero cross-insn overlap &amp; <code>.reuse</code> = no-op</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="callout amber">
+    <div class="callout-title">Precision Errata for Published Note #020 — Upgrading URF Port Granularity from 64-Bit Pairs (<code>r_64</code>) to 128-Bit Quads (<code>r_128</code>)</div>
+    <p>
+      In <a href="b300-halved-l1-icache-udp-port-and-16-bssy.html">Note #020 (§02)</a>, our SMSP uniform cost model parameterized URF read cycles via <code>r_64(i)</code> ("distinct 64-bit aligned pairs <code>UR[2k]:UR[2k+1]</code>"). Clean-room sweeps here prove the physical read-port width is <strong>twice as wide — 128-bit aligned quads <code>UR[4k : 4k+3]</code> (<code>r_128(i) = |{UR_i &gt;&gt; 2}|</code>)</strong>: <code>(UR4, UR6, UR4)</code> and <code>(UR4, UR6, UR7)</code> span two 64-bit pairs inside quad <code>Q1 = {UR4..UR7}</code> yet execute in <strong><code>1.000 cyc/op</code></strong> on SM120! <strong>All raw measurements in Note #020 remain <code>100%</code> valid</strong> — every 2-pair probe published in Note #020 (<code>UR4+UR9</code>, <code>UR4+UR10</code>, <code>UR4+UR8</code>, <code>UR4+UR12</code>) crossed from <code>Q1</code> into <code>Q2/Q3</code>, and Note #020's own raw <code>rt4_surgical_sm120.log</code> already recorded <code>urf_crosspair = 1.50 cyc</code> (<code>(5,6),(9,10)</code> intra-quad <code>1c</code>; <code>(7,8),(11,12)</code> cross-quad <code>2c</code>) and <code>urf_chain8 = 1.25 cyc</code> (<code>6/8</code> intra-quad, <code>2/8</code> cross-quad). Replacing <code>r_64(i)</code> with <code>r_128(i)</code> unifies both datasets with zero residual error and doubles the coalescing window available to <code>cubit</code> schedulers (4 cooperating URs per quad instead of 2).
+    </p>
+  </div>
+
+  <h2><span class="idx">04</span> Wide-Operand Port Walls: Datacenter B300 <code>FFMA2</code> &amp; <code>IMAD.WIDE.U32</code></h2>
+  <p>
+    Extending <a href="b300-rf-ports-tmem-dualdie-and-pcie-tma.html">Note #011</a>'s initial B300 <code>FFMA2</code> observations with exhaustive pair-parity, <code>.reuse</code>, <code>UR</code>, and <code>hi[45]</code> controls — and auditing 64-bit-accumulator <code>IMAD.WIDE.U32</code> across both chips — exposes two crisp wide-operand register-file port walls:
+  </p>
+  <ol>
+    <li><strong>B300 <code>FFMA2</code> <code>6</code>-Read Port Wall (<code>3.00 → 2.00 cyc</code>):</strong> A single <code>FFMA2</code> instruction reads <strong><code>3</code> aligned 64-bit register pairs = <code>6</code> scalar registers</strong> (<code>3</code> from Bank 0 + <code>3</code> from Bank 1), regardless of pair alignment (<code>p000</code>, <code>p111</code>, <code>p010</code> all measure identical <strong><code>3.0685 cyc</code> at <code>W = 1</code> / <code>3.0183 cyc</code> at <code>W = 4</code></strong> — proving <strong>zero mod-4 pair banking</strong>). Because <code>FFMA2</code>'s ALU throughput is <code>2.00 cyc/op</code>, reading <code>6</code> uncached GPRs creates a mandatory <code>+50%</code> port stall (<code>3.00 cyc</code>). Removing <em>even ONE</em> pair from scalar RF reads — via <strong>any single <code>.reuse</code> bit</strong> (<code>r001</code>, <code>r010</code>, <code>r100</code>, or <code>r111</code>), a <strong>uniform register <code>UR10</code></strong> on <code>src1</code> or <code>src2</code>, or a <strong>duplicate operand</strong> — immediately drops the bank load from <code>3</code> to <code>2</code> per bank and restores full <strong><code>2.00 cyc/op</code></strong> (<code>2.0724–2.0763</code> at <code>W = 1</code>; <code>2.0265–2.0330</code> at <code>W = 4</code>). Clearing yield bit <code>hi[45] = 0</code> (<code>r111_h0</code>) flushes the RFC and throws <code>FFMA2</code> straight back onto the <code>3.0685</code> (<code>W1</code>) / <code>3.0143</code> (<code>W4</code>) wall!</li>
+    <li><strong><code>IMAD.WIDE.U32</code> Same-Parity <code>+25%</code> Penalty (<code>4.00 → 5.00 cyc</code>, SM120 == B300):</strong> <code>IMAD.WIDE.U32</code> reads two 32-bit multipliers (<code>src0</code>, <code>src1</code>) plus one 64-bit aligned accumulator pair (<code>src2</code> = 1 Even + 1 Odd). When <code>(src0, src1)</code> have opposite parity (<code>EO + pair</code> = 2 Even + 2 Odd), it runs at its <code>4.00 cyc</code> baseline (<code>4.0724</code> at <code>W = 1</code>, <code>4.009</code> at <code>W = 4</code>). When <code>(src0, src1)</code> share a bank (<code>EE</code> or <code>OO + pair</code> = 3 reads on one bank), throughput regresses <code>+25%</code> to <strong><code>5.00 cyc/op</code></strong> (<code>5.0685</code> at <code>W = 1</code>, <code>5.013–5.015</code> at <code>W = 4</code>). Hardware deduplicates identical 32-bit sources (<code>dup(16,16,24) = 4.0724</code>), but performs <strong>ZERO deduplication against either half of the 64-bit <code>src2</code> pair</strong> (<code>ovl_lo(24,20,24) = 5.0685 / 5.0841</code>, <code>ovl_hi(25,21,24) = 5.0685</code>)! Setting any 1 <code>.reuse</code> bit (<code>r001 / r010 / r100</code>), substituting <code>UR10</code>, or alternating <code>EE/OO</code> at <code>k = 1</code> (<code>alt_k1</code>) restores full <code>4.00 cyc/op</code> (<code>4.0724–4.0763</code> at <code>W1</code>, <code>4.025–4.029</code> at <code>W4</code>; <code>alt_k2 = 4.5724</code>).</li>
+  </ol>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Wide-Operand Kernel (Clean-Room, <code>memcheck = 0</code>)</th>
+        <th>Variant / Control</th>
+        <th class="num"><code>W = 1</code> Raw (cyc/op)</th>
+        <th class="num"><code>W = 4</code> Raw (cyc/op)</th>
+        <th>Certified Hardware Law</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl">
+        <td><strong>B300 <code>FFMA2</code></strong> (<code>sm_103a</code>)</td>
+        <td><code>p000 / p111 / p010</code> (6 fresh GPRs)</td>
+        <td class="num"><strong><code>3.0685</code></strong></td>
+        <td class="num"><strong><code>3.0183</code></strong></td>
+        <td>6-read port wall; <strong>zero mod-4 pair banking</strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>B300 <code>FFMA2</code></strong> (<code>sm_103a</code>)</td>
+        <td><code>dup / r001 / r010 / r100 / r111 / UR10(s1,s2)</code></td>
+        <td class="num"><strong><code>2.0724–2.0763</code></strong></td>
+        <td class="num"><strong><code>2.0265–2.0330</code></strong></td>
+        <td><strong>Any 1 <code>.reuse</code> / <code>UR</code> / dup restores <code>2.00c</code>!</strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong>B300 <code>FFMA2</code></strong> (<code>sm_103a</code>)</td>
+        <td><code>r111_h0</code> (<code>hi[45] = 0</code> yield)</td>
+        <td class="num"><strong><code>3.0685</code></strong></td>
+        <td class="num"><strong><code>3.0143</code></strong></td>
+        <td><code>hi[45] = 0</code> flushes RFC and kills <code>.reuse</code>!</td>
+      </tr>
+      <tr>
+        <td><strong><code>IMAD.WIDE.U32</code></strong> (SM120 &amp; B300)</td>
+        <td><code>EO + pair</code> (opposite parity)</td>
+        <td class="num"><code>4.0724</code></td>
+        <td class="num"><code>4.009</code></td>
+        <td>Balanced 2E + 2O baseline (<code>4.00c</code>)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>IMAD.WIDE.U32</code></strong> (SM120 &amp; B300)</td>
+        <td><code>EE + pair</code> / <code>OO + pair</code></td>
+        <td class="num"><strong><code>5.0685</code></strong></td>
+        <td class="num"><strong><code>5.013–5.015</code></strong></td>
+        <td><strong>3-on-1 bank conflict → <code>+25%</code> (<code>5.00c</code>)</strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>IMAD.WIDE.U32</code></strong> (SM120 &amp; B300)</td>
+        <td><code>dup(16, 16, 24)</code> (<code>src0 == src1</code>)</td>
+        <td class="num"><strong><code>4.0724</code></strong></td>
+        <td class="num">—</td>
+        <td>Hardware dedups 32b <code>src0 == src1</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>IMAD.WIDE.U32</code></strong> (SM120 &amp; B300)</td>
+        <td><code>ovl_lo(24,20,24)</code> / <code>ovl_hi(25,21,24)</code></td>
+        <td class="num"><strong><code>5.0685 / 5.0841</code></strong></td>
+        <td class="num">—</td>
+        <td><strong>ZERO dedup against 64-bit <code>src2</code> pair!</strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>IMAD.WIDE.U32</code></strong> (SM120 &amp; B300)</td>
+        <td><code>r001 / r010 / r100 / alt_k1 / UR10</code></td>
+        <td class="num"><strong><code>4.0724–4.0763</code></strong></td>
+        <td class="num"><strong><code>4.025–4.029</code></strong></td>
+        <td>1 <code>.reuse</code> / <code>k=1</code> alt / <code>UR</code> restores <code>4.00c</code> (<code>alt_k2 = 4.5724</code>)</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2><span class="idx">05</span> Anti-Strawman Audit: Register-Only vs Real SMEM-Backed <code>LDS.128</code> &amp; SM120 <code>400 W</code> TDP</h2>
+  <p>
+    How much of these register-file and <code>.reuse</code> laws actually translates into end-to-end kernel throughput and energy efficiency — and where do synthetic register-only micro-kernels mislead engineers? We audited <strong>both</strong> pure register-resident compute loops (<code>0 LDS</code> inside the inner <code>k_iters = 4096</code> loop: <code>expk_sgemm_tile8x8</code>, <code>expk_b300_ffma2_tile</code>, and <code>expk_bigint256_comba</code>) <strong>and</strong> clean-room <strong>real SMEM-backed <code>LDS.128</code> mainloops</strong> (<code>rt_sgemm_lds128</code> executing <code>4×LDS.128 + 64 FFMA</code> per K-step; <code>rt_ffma2_lds128</code> executing <code>6×LDS.128 + 32 FFMA2</code> per K-step; <code>0</code> spills, <code>0</code> byte mismatches, B300 <code>memcheck = 0</code>).
+  </p>
+
+  <figure>
+    <img src="../assets/figs/fig_urf_quads_ffma2_and_lds128_audit.png" alt="Blackwell 128-bit quad URF read port law, B300 FFMA2 and IMAD.WIDE port walls, anti-strawman register-only vs real SMEM-backed LDS.128 speedup comparison, and SM120 400 W TDP steady-state clock and energy audit">
+    <figcaption><strong>Figure 2.</strong> <em>Top-Left (A):</em> Clean-room <code>UIADD3</code> URF discriminator sweep proving Blackwell's single 128-bit-aligned quad read port (<code>UR[4k:4k+3]</code>, <code>UR &gt;&gt; 2</code>): <code>(4,6,4)</code> and <code>(4,6,7)</code> coalesce into <code>1.00c</code> on SM120 (upgrading Note #020), while mixed-parity <code>(10,12,10)</code> costs <code>2.00c</code> and <code>(4,9,14) / (4,10,12)</code> hit the unbanked <code>3.00c</code> wall on both GPUs. <em>Bottom-Left (B):</em> Wide-operand port walls on B300 <code>FFMA2</code> (<code>3.07 → 2.07c</code> via 1 <code>.reuse</code>/<code>UR</code>/dup; <code>hi[45]=0</code> reverts to <code>3.07c</code>) and <code>IMAD.WIDE.U32</code> (<code>4.07 → 5.07c</code> for <code>EE/OO</code> &amp; <code>src2</code> overlap; 1 <code>.reuse</code>/<code>alt_k1</code>/<code>UR</code> restores <code>4.07c</code>). <em>Top-Right (C):</em> Anti-strawman throughput audit: <code>.reuse</code> itself remains huge on real <code>LDS.128</code> mainloops (<code>+33.66%</code> SM120 burst, <code>+21.25%</code> TDP, <code>+37.77%</code> B300 SGEMM; <code>+15.14%</code> B300 <code>FFMA2</code>), whereas beating <code>ptxas 13.2/13.3</code> (<code>+11.79–14.75%</code> on reg-only loops) collapses on real <code>LDS.128</code> where <code>ptxas</code> already hits <code>54/64</code> <code>.reuse</code> — and naive <code>h0→h1</code> patching on B300 <code>FFMA2+LDS.128</code> <strong>regresses <code>−3.7%</code></strong>! <em>Bottom-Right (D):</em> SM120 <code>400 W</code> TDP steady-state NVML audit (<code>SW_POWER_CAP 0x4</code>) proving why reg-only <code>opt</code>'s <code>+14.14%</code> iso-clock speedup drops to <code>+6.40%</code> TDP throughput and <strong><code>−5.99%</code> pJ/FFMA</strong> as SM clocks throttle <code>2429.4 → 2093.0 → 1950.9 MHz</code>.</figcaption>
+  </figure>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Chip &amp; Workload (Loop Type)</th>
+        <th>Variant</th>
+        <th class="num"><code>.reuse</code> Hits</th>
+        <th class="num">Burst AB/BA Median</th>
+        <th class="num">SM120 7.2s TDP (<code>ms</code>)</th>
+        <th class="num">SM120 Clock</th>
+        <th class="num">NVML <code>EngW / PollW</code></th>
+        <th class="num">Energy (<code>pJ/FFMA</code>)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>SM120</strong> · <code>expk_sgemm_tile8x8</code> (<em>reg-only, 0 LDS</em>)</td>
+        <td><code>worst</code></td>
+        <td class="num"><code>0 / 64</code></td>
+        <td class="num"><code>0.7082 ms</code> (<code>0.710×</code>)</td>
+        <td class="num"><code>8,541</code> (<code>0.8431</code>)</td>
+        <td class="num"><code>2429.4 MHz</code></td>
+        <td class="num"><code>399.62 / 399.99 W</code></td>
+        <td class="num"><code>13.352</code> (<code>+21.7%</code>)</td>
+      </tr>
+      <tr>
+        <td>↳ <code>expk_sgemm_tile8x8</code> (<em>reg-only, 0 LDS</em>)</td>
+        <td><code>ptxas 13.2</code></td>
+        <td class="num"><code>36 / 64</code></td>
+        <td class="num"><code>0.5029 ms</code> (<code>1.000×</code>)</td>
+        <td class="num"><code>10,379</code> (<code>0.6937</code>)</td>
+        <td class="num"><code>2093.0 MHz</code></td>
+        <td class="num"><code>399.19 / 400.00 W</code></td>
+        <td class="num"><code>10.975</code> (<code>0.00%</code>)</td>
+      </tr>
+      <tr class="hl2">
+        <td>↳ <code>expk_sgemm_tile8x8</code> (<em>reg-only, 0 LDS</em>)</td>
+        <td><strong><code>opt</code></strong></td>
+        <td class="num"><strong><code>56 / 64</code></strong></td>
+        <td class="num"><strong><code>0.4499 ms</code> (<code>+11.79%</code>)</strong></td>
+        <td class="num"><strong><code>11,043</code> (<code>+6.40%</code>)</strong></td>
+        <td class="num"><strong><code>1950.9 MHz</code></strong></td>
+        <td class="num"><code>399.28 / 399.99 W</code></td>
+        <td class="num"><strong><code>10.318</code> (<code>−5.99%</code>)</strong></td>
+      </tr>
+      <tr>
+        <td><strong>SM120</strong> · <code>expk_bigint256_comba</code> (<em>reg-only</em>)</td>
+        <td><code>ptxas / worst / opt</code></td>
+        <td class="num"><code>2 / 0 / 56</code></td>
+        <td class="num"><code>0.9060 / 0.8922 / </code><strong><code>0.8446 ms</code> (<code>+7.27%</code>)</strong></td>
+        <td class="num">—</td>
+        <td class="num"><code>1950 MHz</code></td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+      </tr>
+      <tr>
+        <td><strong>SM120</strong> · <strong><code>rt_sgemm_lds128</code> (<em>REAL 4×LDS.128</em>)</strong></td>
+        <td><code>worst</code></td>
+        <td class="num"><code>0 / 64</code></td>
+        <td class="num"><code>0.7728 ms</code> (<code>0.748×</code>)</td>
+        <td class="num"><code>7,260</code> (<code>0.9918</code>)</td>
+        <td class="num"><code>2243.5 MHz</code></td>
+        <td class="num"><code>399.42 / 400.00 W</code></td>
+        <td class="num"><code>15.700</code> (<code>+19.7%</code>)</td>
+      </tr>
+      <tr class="hl2">
+        <td>↳ <code>rt_sgemm_lds128</code> (<em>REAL 4×LDS.128</em>)</td>
+        <td><strong><code>ptxas 13.2</code></strong></td>
+        <td class="num"><strong><code>54 / 64</code></strong></td>
+        <td class="num"><strong><code>0.5782 ms</code> (<code>+33.66%</code> vs <code>worst</code>)</strong></td>
+        <td class="num"><strong><code>8,803</code> (<code>+21.25%</code>)</strong></td>
+        <td class="num"><code>1984.7 MHz</code></td>
+        <td class="num"><code>404.51 / 399.97 W</code></td>
+        <td class="num"><strong><code>13.112</code> (<code>−16.48%</code>)</strong></td>
+      </tr>
+      <tr>
+        <td>↳ <code>rt_sgemm_lds128</code> (<em>REAL 4×LDS.128</em>)</td>
+        <td><code>opt</code></td>
+        <td class="num"><code>56 / 64</code></td>
+        <td class="num"><code>0.5637 ms</code> (<code>+2.58%</code> vs <code>ptxas</code>)</td>
+        <td class="num"><code>8,739</code> (<code>−0.73%</code>)</td>
+        <td class="num"><code>1916.2 MHz</code></td>
+        <td class="num"><code>399.11 / 399.99 W</code></td>
+        <td class="num"><code>13.032</code> (<code>−0.61%</code>)</td>
+      </tr>
+      <tr>
+        <td><strong>B300</strong> · <code>expk_sgemm_tile8x8</code> (<em>reg-only, 0 LDS</em>)</td>
+        <td><code>worst / ptxas / opt</code></td>
+        <td class="num"><code>0 / 36 / 56</code></td>
+        <td class="num"><code>1.0126 / 0.7218 / </code><strong><code>0.6336 ms</code> (<code>+13.92%</code>)</strong></td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+      </tr>
+      <tr>
+        <td><strong>B300</strong> · <code>expk_b300_ffma2_tile</code> (<em>reg-only, 0 LDS</em>)</td>
+        <td><code>worst / ptxas / h1r / grp8</code></td>
+        <td class="num"><code>0 / 19 / 24 / 28</code></td>
+        <td class="num"><code>0.9365 / 0.7974 / 0.7585 (+5.13%) / </code><strong><code>0.6949 (+14.75%)</code></strong></td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>B300</strong> · <strong><code>rt_sgemm_lds128</code> (<em>REAL 4×LDS.128</em>)</strong></td>
+        <td><code>worst / ptxas / opt</code></td>
+        <td class="num"><code>0 / 54 / 56</code></td>
+        <td class="num"><code>1.1210 / </code><strong><code>0.8137 (+37.77%)</code></strong><code> / 0.8405 (−3.2%)</code></td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>B300</strong> · <strong><code>rt_ffma2_lds128</code> (<em>REAL 6×LDS.128</em>)</strong></td>
+        <td><code>worst / ptxas</code></td>
+        <td class="num"><code>0 / 18</code></td>
+        <td class="num"><code>0.9796 / </code><strong><code>0.8508 ms</code> (<code>+15.14%</code> vs <code>worst</code>)</strong></td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+      </tr>
+      <tr class="hl">
+        <td>↳ <code>rt_ffma2_lds128</code> (<em>naive SASS patch</em>)</td>
+        <td><code>h1r / keep_stalls / bnd_h0 / grp8</code></td>
+        <td class="num"><code>21 / 21 / 21 / 28</code></td>
+        <td class="num"><strong><code>0.8836 (−3.7%) / 0.8833 (−3.7%) / 0.8860 (−4.0%) / 0.9225 (−7.6%)</code></strong></td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+      </tr>
+      <tr>
+        <td>↳ <code>rt_ffma2_lds128</code> (<em>clean C-source</em>)</td>
+        <td><code>bj_outer_ptxas</code></td>
+        <td class="num"><code>22 / 32</code></td>
+        <td class="num"><code>0.8462 ms</code> (<strong><code>+0.55%</code></strong> vs <code>ai_outer 0.8509</code>)</td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>Two Critical Takeaways From the Real <code>LDS.128</code> &amp; <code>400 W</code> TDP Audit</h3>
+  <ul>
+    <li><strong><code>.reuse</code> itself is massive on real SMEM-backed mainloops — but <code>ptxas 13.2/13.3</code> is already strong there:</strong> Adding <code>4×LDS.128</code> or <code>6×LDS.128</code> per K-step does <em>not</em> mask register-file bank conflicts: disabling <code>.reuse</code> (<code>worst</code>) costs <strong><code>+33.66%</code> SM120 burst / <code>+21.25%</code> TDP (<code>−16.48%</code> pJ/op)</strong> and <strong><code>+37.77%</code> B300</strong> on <code>rt_sgemm_lds128</code>, plus <strong><code>+15.14%</code> B300</strong> on <code>rt_ffma2_lds128</code>. However, in the register-only inner loops, loop-invariant <code>b[j]</code> provoked a <code>ptxas</code> <code>src0↔src1</code> operand-swap quirk that capped <code>ptxas</code> at <code>36/64</code> hits (leaving <code>+11.79%</code> SM120 / <code>+13.92%</code> B300 / <code>+14.75%</code> B300 <code>FFMA2</code> on the table). Once real <code>LDS.128</code> streams refresh both <code>a[]</code> and <code>b[]</code> every K-step, <code>ptxas</code> automatically achieves <strong><code>54/64</code> <code>.reuse</code> hits + <code>100%</code> C-parity coloring</strong> on <code>rt_sgemm_lds128</code> (collapsing manual <code>opt</code> to <code>+2.58%</code> SM120 burst, <code>−0.73%</code> TDP, and <code>−3.2%</code> B300). Even more tellingly, on B300 <code>rt_ffma2_lds128</code>, blindly stripping <code>hi[45] = 0</code> yield hints (<code>h1r</code>, <code>keep_stalls</code>, <code>bnd_h0</code>, <code>grp8</code>) <strong>regresses throughput by <code>−3.7%</code> to <code>−7.6%</code></strong> by starving multi-warp <code>LDS.128</code> latency hiding — whereas clean C-source <code>b[j]</code>-outer ordering (<code>22/32</code> hits) yields a modest <code>+0.55%</code> gain.</li>
+    <li><strong>Why SM120's <code>+14.14%</code> iso-clock cycle win compresses to <code>+6.40%</code> at <code>400 W</code> TDP:</strong> Direct NVML <code>SM_CLOCK</code> telemetry under steady-state 7.2 s runs (<code>SW_POWER_CAP = 0x4</code>, <code>|PollW − EngW| ≤ 0.20%</code> on all three reg-only variants) exposes the exact power-roofline mechanics: eliminating RF bank conflicts raises instruction issue density and active FMA power per clock, forcing the <code>400 W</code> governor to throttle steady clocks from <strong><code>2429.4 MHz</code> (<code>worst</code>) → <code>2093.0 MHz</code> (<code>ptxas</code>) → <code>1950.9 MHz</code> (<code>opt</code>)</strong>. The ratio of iso-clock cycle counts confirms a true <strong><code>+14.14%</code> architectural cycle speedup</strong> (<code>1.4519 / 1.2720 M cyc</code>), which the <code>1950.9 / 2093.0</code> clock drop compresses to <strong><code>+6.40%</code> sustained wall-clock throughput</strong> and <strong><code>−5.99%</code> energy per FFMA</strong> (<code>10.975 → 10.318 pJ/op</code>, matching <code>1 − 1/1.0640 = −6.01%</code> at constant <code>400 W</code>!).</li>
+  </ul>
+
+  <h2><span class="idx">06</span> Prior-Art Attribution &amp; Actionable Engineering Rules for <code>cubit</code> &amp; <code>sasskit</code></h2>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Subsystem</th>
+        <th>Prior Art (<a href="https://arxiv.org/abs/2503.20481">Huerta et al., MICRO'25</a> · <code>zartbot</code> · <a href="b300-halved-l1-icache-udp-port-and-16-bssy.html">Note #020</a>)</th>
+        <th>What Note #024 Proves New or Refines</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Scalar RF &amp; RFC Topology</strong></td>
+        <td><strong>Huerta et al. (MICRO 2025, <code>arXiv:2503.20481</code>)</strong> first established 2-bank <code>R%2</code>, <code>1×1024b</code>/bank, 6-entry <code>(3×2)</code> RFC, and no dynamic OC on Ampere–Hopper; <code>zartbot</code> (2025–2026) self-contradicted 3 ways on Blackwell.</td>
+        <td><strong>Blackwell dual-die confirmation</strong> refuting <code>zartbot</code> + <strong>NEW deterministic 1-insn cross-bank overlap buffer</strong> (<code>max(1.50, (6k−4)/2k)</code>, <code>(4k−2)/2k</code>) + <strong>NEW <code>P2_C0(S=2)</code> SM120-vs-B300 delta</strong> (<code>2.50</code> vs <code>2.00c</code> @ <code>W=1</code>, vanishes @ <code>W=4</code>).</td>
+      </tr>
+      <tr>
+        <td><strong>RFC Coherency &amp; <code>MOV</code> Pipe</strong></td>
+        <td>Not characterized on Blackwell silicon; prior work did not isolate per-pipe write-snooping vs read-eviction or SM120↔B300 <code>MOV</code> pipe flips.</td>
+        <td><strong>NEW universal zero write-snoop across ALL pipes</strong> (<code>MOV/FADD/FFMA/IADD3/IMAD/LDS/SHFL/MUFU</code> + self <code>Rd, Rd.reuse</code>), commutative <code>FADD</code> read-eviction proof, <code>hi[45]=0</code> unconditional flush @ <code>W=1</code>, and <strong><code>MOV</code> pipe flip</strong> (<code>4c/5c ↔ 5c/4c</code>).</td>
+      </tr>
+      <tr>
+        <td><strong>URF Read Port</strong></td>
+        <td><a href="b300-halved-l1-icache-udp-port-and-16-bssy.html">Note #020</a> discovered Blackwell's unbanked URF port limit and approximated granularity as 64-bit pairs (<code>r_64</code>).</td>
+        <td><strong>NEW exact 128-bit-aligned quad law (<code>r_128 = |{UR &gt;&gt; 2}|</code>)</strong> across 74 configs (<code>UIADD3/UIMAD/ULOP3</code>, <code>W=1 &amp; 4</code>), ruling out all banking and issuing Precision Errata for Note #020.</td>
+      </tr>
+      <tr>
+        <td><strong>Wide Operands &amp; Real Workloads</strong></td>
+        <td><a href="b300-rf-ports-tmem-dualdie-and-pcie-tma.html">Note #011</a> observed baseline B300 <code>FFMA2</code> throughput; <code>IMAD.WIDE.U32</code> banking and real <code>LDS.128</code> vs TDP audits were unmeasured.</td>
+        <td><strong>NEW B300 <code>FFMA2</code> 6-read proof</strong> (0 mod-4 banking, 1 <code>.reuse</code>/<code>UR</code>/dup rescues <code>3c→2c</code>), <strong><code>IMAD.WIDE</code> <code>5c</code> wall &amp; 0 <code>src2</code> dedup</strong>, and honest <strong>real <code>LDS.128</code> + SM120 <code>400 W</code> TDP audit</strong>.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <ul>
+    <li><strong>P0 Correctness Invariant for <a href="https://github.com/kacper-daftcode/cubit"><code>cubit</code></a> &amp; <code>sasskit</code> (Zero-Write-Snoop RFC Lint):</strong> Never emit <em>any</em> instruction writing <code>Rd</code> while RFC slot <code>(p, Rd % 2)</code> holds <code>Rd</code> valid unless either (a) <code>hi[45] = 0</code> is set on or before the writer, (b) the writer or an intervening op reads <code>Bank(Rd % 2)</code> on port <code>p</code> with <code>reuse = 0</code>, or (c) <code>.reuse</code> was not set on the previous read of <code>Rd</code> on port <code>p</code>. <strong>NEVER emit <code>FFMA Rd, Rd.reuse, ...</code></strong> if any subsequent reader of <code>Rd</code> on port <code>p</code> can issue at <code>S ≥ 6</code>!</li>
+    <li><strong>Upgrade URF Scheduler Cost Model (<code>blackwell-isa</code> &amp; <code>cubit</code>):</strong> Replace <code>r_64</code> with exact 128-bit quad count <code>r_128 = |{UR_i &gt;&gt; 2 | src_i != URZ}|</code> (1 quad read/cycle, no banking, no <code>.reuse</code>, no cross-instruction overlap). Co-locate cooperating uniform operands inside the same 4-register block <code>UR[4k : 4k+3]</code> to sustain <code>1.00 cyc/op</code> on SM120 and avoid the <code>3.00 cyc/op</code> wall on both GPUs.</li>
+    <li><strong>Scalar RF, Cross-Bank Overlap &amp; Pipe-Flip Latency Tables:</strong> Model <code>max(#E_miss, #O_miss)</code> with the 6-entry <code>(port, R%2)</code> RFC plus 1-instruction opposite-bank lookahead (<code>max(1.50, (6k−4)/(2k))</code>). Encode exact chip-specific <code>MOV</code> RAW latencies: <strong><code>MOV→FFMA = 4c (SM120) / 5c (B300)</code></strong> and <strong><code>MOV→IADD3 = 5c (SM120) / 4c (B300)</code></strong>, plus <code>IADD3→FFMA = 5c</code> on both.</li>
+    <li><strong>B300 <code>FFMA2</code> + <code>LDS.128</code> Yield Pacing &amp; <code>IMAD.WIDE.U32</code> Coloring:</strong> In <code>LDS.128</code>-heavy B300 <code>FFMA2</code> mainloops, <em>never</em> blindly strip <code>hi[45] = 0</code> yields (<code>−3.7%</code> to <code>−7.6%</code> regression) — place <code>hi[45] = 0</code> strictly at <code>.reuse</code>-chain boundaries while preserving <code>FFMA2</code>'s 2-cycle UDP shadow (<a href="b300-halved-l1-icache-udp-port-and-16-bssy.html">Note #020</a>). For 256-bit Comba / Montgomery <code>IMAD.WIDE.U32</code> loops (<code>+7.27%</code> on SM120), avoid same-parity <code>(src0, src1)</code> (<code>EE/OO + pair = 5.00c</code>, no <code>src2</code> dedup); color <code>EO</code>, alternate <code>EE/OO</code> at <code>k = 1</code>, or set 1 <code>.reuse</code> bit to hold <code>4.00 cyc/op</code>.</li>
+  </ul>
+
+  <h2><span class="idx">07</span> Clean-Room Verification, Honest Boundaries &amp; Sanitizer Matrix</h2>
+  <div class="callout amber">
+    <div class="callout-title">Independent Adversarial Audit Summary &amp; Honest Scope Boundaries</div>
+    <p>
+      <strong>1. Zero spills, zero disassembly warnings, zero sanitizer errors:</strong> Every certified cubin across SM120 (<code>nvcc 13.2.86</code>) and B300 (<code>nvcc 13.3.73</code>) passed with <code>0 LDL/STL</code> spills, <code>0 nvdisasm</code> errors/warnings, <code>0 byte_mismatches</code> across every kernel variant, and <strong><a href="https://docs.nvidia.com/compute-sanitizer/ComputeSanitizer/index.html"><code>compute-sanitizer --tool memcheck</code></a> = <code>0 errors</code></strong> on B300 across all <code>9</code> flagship microbenchmark cubins, all <code>7</code> register-only compute cubins, and all <code>10</code> real SMEM-backed <code>LDS.128</code> cubins.<br>
+      <strong>2. Scope of register-only vs SMEM-backed speedups:</strong> The <code>+11.79%</code> (SM120 burst) / <code>+13.92%</code> (B300) SGEMM and <code>+14.75%</code> (B300 <code>FFMA2</code>) speedups over <code>ptxas</code> occur strictly in <strong>register-resident inner loops</strong> (<code>0 LDS</code> inside the K-loop) where loop-invariant operands trigger <code>ptxas</code> operand-swap misses; on realistic SMEM-backed <code>LDS.128</code> mainloops, <code>.reuse</code> itself remains worth <code>+15.1–37.8%</code>, while manual SASS beats <code>ptxas 13.2/13.3</code> by at most <code>+0.55–2.58%</code> burst (<code>−0.73%</code> TDP SM120, <code>−3.2%</code> B300).<br>
+      <strong>3. Occupancy &amp; power-cap boundaries:</strong> Hardware Delta #1 (<code>P2_C0(S=2)</code> <code>+0.50c</code> on SM120) disappears at <code>W = 4</code> (<code>2.0165 == 2.0160</code>). On TDP-clamped workstation GPUs (SM120 <code>400 W</code> <code>SW_POWER_CAP</code>), iso-clock cycle gains (<code>+14.14%</code>) always compress via DVFS clock throttling (<code>2093 → 1951 MHz</code>) to smaller sustained wall-clock (<code>+6.40%</code>) and energy (<code>−5.99%</code> pJ/op) gains.
+    </p>
+  </div>
+
+  <div class="post-nav">
+    <a href="../index.html">← all notes</a>
+    <a href="b300-halved-l1-icache-udp-port-and-16-bssy.html">#020 b300 halved l1 i$, urf &amp; 16 bssy (errata companion) →</a>
+  </div>
+</article>
+
+<footer class="footer">
+  <div class="footer-inner">
+    <div>blackwellsmatter.com · #024 · 2026-12-13</div>
+    <div class="footer-links">
+      <a href="../index.html">notes</a>
+      <a href="../card.html?card=22">x-card</a>
+      <a href="https://github.com/kacper-daftcode/cubit">cubit</a>
+      <a href="https://github.com/kacper-daftcode/blackwell-isa">blackwell-isa</a>
+      <a href="https://github.com/kacper-daftcode/vLLM-Moet">vLLM-Moet</a>
+      <a href="mailto:kacper@daftcode.com">kacper@daftcode.com</a>
+    </div>
+  </div>
+</footer>
+<!--/email_off-->
+</body>
+</html>

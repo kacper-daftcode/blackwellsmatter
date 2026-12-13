@@ -458,6 +458,20 @@
     <span class="am">r_64(i)</span>   ∈ {1, 2, 3} distinct non-cached 64-bit aligned UR pairs UR[2k]:UR[2k+1] read by op i
     <span class="hi">II_V</span>      = 1.0 (FFMA) · 2.0 (B300 FFMA2) · 4.0 (B300 MUFU.EX2) vs 8.0 (SM120 MUFU.EX2)</pre>
 
+  <div class="callout amber">
+    <div class="callout-title">Precision Errata (2026-12-13 · See <a href="blackwell-rf-banking-zero-snoop-rfc-urf-quads-and-ffma2.html">Note #024</a>): URF Read-Port Granularity Is <code>128</code>-Bit Aligned Quads (<code>UR[4k : 4k+3]</code>), Not <code>64</code>-Bit Pairs</div>
+    <p>
+      In <a href="blackwell-rf-banking-zero-snoop-rfc-urf-quads-and-ffma2.html">Note #024</a>, a 74-config clean-room sweep across <code>UIADD3</code>, <code>UIMAD</code>, and <code>ULOP3</code> proved that pairs in the <em>same</em> 128-bit aligned quad (e.g., <code>UR4+UR6</code>, <code>UR4+UR6+UR7</code> inside <code>Q1 = {UR4..UR7}</code>) also execute at full <strong><code>1.00 op/cy</code> on SM120</strong>! Every measurement in Note #020's table below remains <strong><code>100%</code> valid</strong> (all cross-pair tests above happened to cross 128-bit quad boundaries, and Note #020's own <code>urf_crosspair = 1.50</code> / <code>urf_chain8 = 1.25</code> logs already reflect quad coalescing) — simply replace <code>r_64(i)</code> with <strong><code>r_128(i) = |{UR_j &gt;&gt; 2}| ∈ {1, 2, 3}</code></strong> distinct non-<code>URZ</code> <strong>128-bit aligned quads <code>UR[4k : 4k+3]</code></strong>.
+    </p>
+  </div>
+
+  <div class="callout amber">
+    <div class="callout-title">Precision Errata (2026-12-13 · See <a href="blackwell-rf-banking-zero-snoop-rfc-urf-quads-and-ffma2.html">Note #024</a>): URF Read-Port Granularity Is <code>128</code>-Bit Aligned Quads (<code>UR[4k : 4k+3]</code>), Not <code>64</code>-Bit Pairs</div>
+    <p>
+      In <a href="blackwell-rf-banking-zero-snoop-rfc-urf-quads-and-ffma2.html">Note #024</a>, a 74-config clean-room sweep across <code>UIADD3</code>, <code>UIMAD</code>, and <code>ULOP3</code> proved that pairs in the <em>same</em> 128-bit aligned quad (e.g., <code>UR4+UR6</code>, <code>UR4+UR6+UR7</code> inside <code>Q1 = {UR4..UR7}</code>) also execute at full <strong><code>1.00 op/cy</code> on SM120</strong>! Every measurement in Note #020's table below remains <strong><code>100%</code> valid</strong> (all cross-pair tests above happened to cross 128-bit quad boundaries, and Note #020's own <code>urf_crosspair = 1.50</code> / <code>urf_chain8 = 1.25</code> logs already reflect quad coalescing) — simply replace <code>r_64(i)</code> with <strong><code>r_128(i) = |{UR_j &gt;&gt; 2}| ∈ {1, 2, 3}</code></strong> distinct non-<code>URZ</code> <strong>128-bit aligned quads <code>UR[4k : 4k+3]</code></strong>.
+    </p>
+  </div>
+
   <table>
     <thead>
       <tr>

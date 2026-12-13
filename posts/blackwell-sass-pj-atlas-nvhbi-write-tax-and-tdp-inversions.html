@@ -1,0 +1,796 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>#027 Blackwell SASS Per-Pipe Energy Atlas, Dual B300 NV-HBI Write Tax, Shadow-Compute Power Theft &amp; Certified TDP-Wall Inversions — blackwellsmatter.com</title>
+<meta name="description" content="Calibrated >=6.8 s read-only NVML per-pipe SASS energy characterization of NVIDIA B300 (sm_103a, 148 SMs, 1,100 W TDP) vs RTX PRO 6000 Blackwell (sm_120a, 188 SMs, 400 W TDP): strict iso-clock pJ_dyn (B300 2,031 MHz; SM120 12-SM FFMA 11.68 pJ/op matching B300 11.80 pJ/op to 1.0%) vs TDP-throttled pJ_total quantifying 1.60x B300 TC_BF16 &amp; 1.89x-2.13x SM120 FFMA V^2f boost-subtraction bias; Dual B300 NV-HBI Law (clean peer-L2 shadow replication <=32 MiB/die at 21.96 TB/s &amp; +0.48 pJ/B vs ATOMG-certified 76+72 SM cross-die STG.CG writes slashing BW 1.72x, surging +99.01 W, and costing +39.78 pJ/B dyn / +63.98 pJ/B tot, verified by RW50 +19.54 pJ/B); I2 recomputation energy crossovers; I3 0.00%-cycle shadow-compute power theft (-9.03% / -162.4 TF on B300 tcgen05 via FFMA; -21.67% / -95.7 TF on SM120 HMMA via MUFU_TANH); and 3 surviving certified cycle-slower to wall-clock-faster TDP inversions (SM120 C3A_UDP_UIMAD +4.82% vs USTRIDE at +21.27% more cycles, SM120 C2_RECOMP_R2 +23.97% at +4.08% more cycles, SM120 C1_POLY_FFMA +8.00% at +11.55% more cycles) alongside honest cycle-optimal boundaries.">
+<link rel="stylesheet" href="../assets/style.css?v=3">
+<script src="../assets/site.js?v=3" defer></script>
+</head>
+<body>
+<!--email_off-->
+
+<header class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="../index.html">blackwellsmatter<span>.com</span></a>
+    <div class="nav-right">
+      <nav class="nav-links">
+        <a href="../index.html#posts" class="active">notes</a>
+        <a href="../index.html#tools">tools</a>
+        <a href="../card.html">cards</a>
+      </nav>
+      <div class="measured-pill"><span class="dot-live"></span>MEASURED</div>
+    </div>
+  </div>
+</header>
+
+<article class="article">
+  <div class="article-crumb"><a href="../index.html">← blackwellsmatter.com</a> / #027 · 2026-12-13</div>
+
+  <header class="article-head">
+    <div class="article-kicker">
+      <span>note #027 · sass pj energy atlas · dual b300 nv-hbi law · shadow power theft · tdp-wall inversions</span>
+      <span>hgx b300 sm_103a (148 sm, 1,100 w, cuda 13.3) · rtx pro 6000 sm_120a (188 sm, 400 w, cuda 13.2) · read-only nvml</span>
+    </div>
+    <h1 class="article-title">Blackwell SASS <code>pJ</code> Atlas, Dual B300 NV-HBI Write Tax (<code>+39.8 pJ/B</code>), <code>0%</code>-Cycle Power Theft &amp; Certified TDP Inversions</h1>
+    <p class="article-sub">Calibrated ≥6.8 s read-only NVML per-pipe energy atlas strictly separating iso-clock pJ_dyn (SM120 12-SM FFMA 11.68 ≈ B300 11.80 pJ/op to 1.0%; exposing 1.60× B300 TC_BF16 &amp; 1.89–2.13× SM120 FFMA V²f boost-subtraction bias) from TDP-throttled pJ_total · Dual B300 NV-HBI Law: clean reads ≤32 MiB/die hit peer-L2 shadow cache (21.96 TB/s, +0.48 pJ/B) while ATOMG-certified 76+72 SM cross-die STG.CG writes cut BW 1.72×, surge +99.01 W &amp; cost +39.78 pJ/B dyn / +63.98 pJ/B tot (RW50 +19.54 pJ/B = 0.491×) · 0.00%-cycle shadow power theft (−9.03% / −162.4 TF B300 tcgen05 via FFMA; −21.67% / −95.7 TF SM120 HMMA via MUFU_TANH) · 3 surviving certified cycle-slower → wall-clock-faster TDP inversions (SM120 UDP_UIMAD +4.82% @ +21.27% cyc, RECOMP_R2 +23.97% @ +4.08% cyc, POLY_FFMA +8.00% @ +11.55% cyc) + honest boundaries</p>
+    <div class="telemetry-grid">
+      <div><div class="t-val em">11.7 vs 11.8 pJ</div><div class="t-lbl">ISO-CLOCK SASS ATLAS</div><div class="t-sub">SM120 12-SM ≈ B300 FFMA (1.0%) · 1.60× / 1.89–2.13× V²f bias separated</div></div>
+      <div><div class="t-val">+39.8 pJ/B dyn</div><div class="t-lbl">DUAL B300 NV-HBI LAW</div><div class="t-sub">STG XDIE +64.0 tot (2.08×, +99 W) · warm clean LDG peer-L2 +0.48 pJ/B</div></div>
+      <div><div class="t-val">−9.0% · −21.7%</div><div class="t-lbl">SHADOW POWER THEFT</div><div class="t-sub">B300 FFMA −162.4 TF @ 0.00% cyc · SM120 MUFU_TANH −95.7 TF @ +1.14%</div></div>
+      <div><div class="t-val">+21% cyc → +4.8%</div><div class="t-lbl">3 TDP-WALL INVERSIONS</div><div class="t-sub">SM120 UIMAD (+4.8%), RECOMP_R2 (+24.0%), POLY (+8.0%) · B300 UIMAD +4.0%</div></div>
+    </div>
+  </header>
+
+  <h2><span class="idx">01</span> Calibrated <code>≥6.8 s</code> NVML SASS Energy Atlas &amp; Strict Iso-Clock <code>pJ_dyn</code> vs <code>V²f</code> Separation</h2>
+  <p>
+    Recent macro-level power studies — specifically <a href="https://arxiv.org/html/2611.32440v1"><strong><code>Joule is FLOP</code></strong> (<code>arXiv:2611.32440v1</code>, Nov 2026)</a> and <a href="https://jovans2.github.io/files/Power_Roofline_MICRO.pdf"><strong><code>Power Roofline</code></strong> (MICRO 2026)</a> — established the fundamental power-capped throughput law (<code>runtime ≈ Energy / P_cap</code>) and nonlinear voltage-frequency scaling <em>v</em><sub>d</sub>(<em>f</em><sub>d</sub>)<sup>2</sup> at the GEMM-tile, HBM, and L2 level on Hopper, B200, and RTX PRO 6000. Earlier profiling suites such as <a href="https://dl.acm.org/doi/full/10.1145/3712285.3759815"><strong>SC'25</strong> (<code>10.1145/3712285.3759815</code>)</a> and <a href="https://dlnext.acm.org/doi/10.1145/3797905.3800514"><strong><code>Wattchmen</code></strong> (ICS'26, A100/H100/GH200/MI300A)</a> did not profile Blackwell silicon, while <a href="https://zartbot.github.io/micro_arch/nvidia/sm_120/"><strong><code>zartbot</code> §8</strong></a> reported only three crude sub-TDP workstation points with zero datacenter B300 measurements. What has remained missing is the <strong>instruction-level SASS substrate</strong> below macro GEMM tiles: exact picojoules per SASS execution pipe, true cross-die NV-HBI write vs clean-read energy, warp-specialized shadow-compute power theft, and verified SASS substitutions that win wall-clock time under real TDP caps.
+  </p>
+  <p>
+    We characterized both datacenter <strong>HGX B300 SXM6 AC (<code>sm_103a</code>, <code>148</code> SMs: <code>Die 0 = 76</code>, <code>Die 1 = 72</code>, <code>126.5 MiB</code> dual-die L2, <code>288 GB</code> HBM3e, <code>1,100 W</code> TDP, CUDA <code>13.3</code>)</strong> and workstation <strong>RTX PRO 6000 Blackwell (<code>sm_120a</code>, <code>188</code> SMs, <code>128.0 MiB</code> L2, <code>96 GB</code> GDDR7, <code>400 W</code> TDP, CUDA <code>13.2</code>)</strong> using a <strong><code>100%</code> read-only NVML energy-integration harness</strong> (zero clock locks, zero power-cap mutations, steady-state windows <code>≥ 6.85 s</code>, re-verified at <code>≥ 7.29–7.38 s</code>, energy-counter vs polling agreement <code>|PollW − EngW| ≤ 1.5%</code> and <code>≤ 0.45–0.61%</code> across all certified points, <code>0 LDL/STL</code> spills via <code>cuobjdump</code>, and <code>0</code> B300 <code>compute-sanitizer --tool memcheck</code> errors).
+  </p>
+
+  <h3>Mandatory Methodological Law: Never Subtract Boost-Clock <code>P_nop</code> From TDP-Throttled Pipes</h3>
+  <p>
+    A pervasive trap in GPU microbenchmark power accounting is subtracting a single boost-clock active baseline <code>P_nop_active</code> (<code>270.04–272.26 W @ 2,031–2,032 MHz</code> on B300; <code>181.43 W @ 2,878 MHz</code> on SM120) across all pipes to compute dynamic energy <code>pJ_dyn = (EngW − P_nop_active) / rate</code>. That subtraction is <strong>exact only on iso-clock uncapped pipes</strong> (<code>35/39</code> B300 pipes running at locked boost <code>~2,031 MHz</code>, and uncapped SM120 pipes / partial-SM controls). The moment a workload hits the TDP cap (<code>throttle = 0x4</code>: <code>TC_BF16/FP8/NVFP4</code> on B300, and <strong><code>19/30</code> active pipes on <code>400 W</code> SM120</strong> — explicitly including full-chip SM120 <strong><code>L2_LOCAL</code> at <code>398.5 W / 2,124 MHz</code></strong> and <strong><code>LDS128_0WAY</code> at <code>395.6 W / 2,717 MHz</code></strong>!), hardware DVFS lowers both clock <em>f</em> and supply voltage <em>V</em>(<em>f</em>). Two compounding biases corrupt naive subtraction: true active cell switching drops as <em>V</em>(<em>f</em>)<sup>2</sup>, and the true baseline power <em>P</em><sub>nop</sub>(<em>f</em><sub>low</sub>) &lt;&lt; <em>P</em><sub>nop</sub>(<em>f</em><sub>max</sub>) is wildly over-subtracted.
+  </p>
+  <p>
+    We proved and quantified this exact bias empirically using <strong>zero-mutation read-only partial-SM controls</strong> that keep the GPU strictly uncapped (<code>throttle = 0x0</code>, <em>V</em><sub>max</sub>):
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Arch &amp; Pipe</th>
+        <th>Operating Regime (100% Read-Only NVML)</th>
+        <th class="num">Active SMs</th>
+        <th class="num">Silicon MHz</th>
+        <th class="num">EngW (<code>W</code>)</th>
+        <th class="num">Throughput</th>
+        <th class="num"><strong><code>pJ_tot</code></strong> (Exact)</th>
+        <th class="num"><strong>True Iso-Clock <code>pJ_dyn</code></strong></th>
+        <th>Quantified <code>V²f</code> + Boost-<code>P_nop</code> Bias</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl2">
+        <td><strong>B300 <code>TC_BF16</code></strong></td>
+        <td>Uncapped <code>37→74 SM</code> diff (<code>0x0</code>, <em>V</em><sub>max</sub>)</td>
+        <td class="num"><code>37 → 74</code></td>
+        <td class="num"><strong><code>1,904.3</code></strong></td>
+        <td class="num"><code>603.2 → 1,031.7</code></td>
+        <td class="num"><code>577 → 1,153 TF</code></td>
+        <td class="num"><code>1.045 / 0.895</code></td>
+        <td class="num"><strong><code>0.722 pJ/F</code></strong></td>
+        <td>True <em>V</em><sub>max</sub> cell energy (<code>0.744</code> incl. SM clock tree)</td>
+      </tr>
+      <tr>
+        <td><strong>B300 <code>TC_BF16</code></strong></td>
+        <td>Full-Chip TDP-Capped (<code>0x4</code>)</td>
+        <td class="num"><code>148</code></td>
+        <td class="num"><code>1,492.2</code></td>
+        <td class="num"><code>1,091.2</code></td>
+        <td class="num"><code>1,795 TF</code></td>
+        <td class="num"><strong><code>0.608 pJ/F</code></strong></td>
+        <td class="num"><em>(lower V<sup>2</sup>)</em></td>
+        <td><strong><code>1.60×</code> below iso-clock</strong> if boost-<code>P_nop</code> subtracted (<code>0.452</code>)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>SM120 <code>FFMA</code></strong></td>
+        <td>Uncapped <code>12 SM</code> vs <code>NOP_12C</code> (<code>0x0</code>)</td>
+        <td class="num"><code>12</code></td>
+        <td class="num"><strong><code>2,872.1</code></strong></td>
+        <td class="num"><code>212.4 vs 122.7</code></td>
+        <td class="num"><code>7.681 TO/s</code></td>
+        <td class="num">—</td>
+        <td class="num"><strong><code>11.68 pJ/op</code></strong></td>
+        <td><strong>Matches B300 <code>11.80 pJ/op</code> TSMC 4NP cell to <code>1.0%</code>!</strong> (<code>12→24 SM</code>: <code>13.12</code>)</td>
+      </tr>
+      <tr>
+        <td><strong>SM120 <code>FFMA</code></strong></td>
+        <td>Full-Chip TDP-Capped (<code>0x4</code>)</td>
+        <td class="num"><code>188</code></td>
+        <td class="num"><code>1,675.1</code></td>
+        <td class="num"><code>398.4</code></td>
+        <td class="num"><code>34.88 TO/s</code></td>
+        <td class="num"><strong><code>11.42 pJ/op</code></strong></td>
+        <td class="num"><em>(lower V<sup>2</sup>)</em></td>
+        <td><strong><code>1.89×–2.13×</code> below iso-clock</strong> if boost-<code>P_nop</code> subtracted (<code>6.17</code>)</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <strong>Remarkable silicon verification:</strong> Once evaluated at true iso-clock uncapped voltage, SM120's FP32 <code>FFMA</code> dynamic cell energy (<strong><code>11.68 pJ/op</code></strong> at <code>12 SMs / 2,872 MHz</code>) matches datacenter B300's iso-clock <code>FFMA</code> cell energy (<strong><code>11.78–11.80 pJ/op</code></strong> at <code>148 SMs / 2,031 MHz</code>) to <strong><code>1.0%</code></strong> — confirming shared TSMC 4NP FP32 datapath silicon physics across GB202 and GB300 while demonstrating why naive TDP-capped <code>P_nop</code> subtraction misleads by <code>1.60×–2.13×</code>. Accordingly, every table below strictly reserves <strong><code>pJ_dyn</code></strong> for verified <strong>iso-clock uncapped pipes</strong> and reports exact <strong><code>pJ_total = EngW / rate</code></strong> everywhere.
+  </p>
+
+  <figure>
+    <img src="../assets/figs/fig_blackwell_sass_pj_atlas_and_nvhbi.png" alt="Calibrated Blackwell SASS per-pipe energy atlas separating iso-clock pJ_dyn from TDP-throttled pJ_total alongside Dual B300 NV-HBI peer-L2 shadow read and cross-die STG write energy measurements">
+    <figcaption><strong>Figure 1.</strong> <em>Left (A):</em> Calibrated Blackwell SASS &amp; memory energy atlas (log scale, <code>pJ/FLOP</code> or <code>pJ/op</code> for compute; <code>pJ/B</code> for memory), strictly separating exact <code>pJ_total</code> from true iso-clock <code>pJ_dyn</code> and proving <code>1.0%</code> TSMC 4NP <code>FFMA</code> cell-energy parity between uncapped SM120 (<code>11.68 pJ/op</code> @ <code>12 SM</code>) and B300 (<code>11.78 pJ/op</code> @ <code>2,031 MHz</code>) alongside the <code>1.60×</code> B300 <code>TC_BF16</code> and <code>1.89×–2.13×</code> SM120 <code>FFMA</code> <code>V²f</code> boost-subtraction biases. <em>Right (B):</em> Dual B300 NV-HBI energy physics on ground-truth <code>ATOMG.ADD</code> die maps (<code>76+72</code> SMs, <code>+407.4 cyc</code>, <code>0%</code> HBM3e, <code>2,031.3 MHz</code> iso-clock): clean warm reads replicate in local peer-L2 (<code>+0.48 pJ/B</code> dyn), whereas <code>100%</code> cross-die home-die writes (<code>STG.E.CG.128</code>) slash BW <code>1.72×</code>, surge <code>+99.01 W</code>, and cost <code>+39.78 pJ/B</code> dyn (<code>2.54×</code>) / <code>+63.98 pJ/B</code> tot (<code>2.08×</code>, <code>76.5%</code> of HBM3e!), verified to <code>1.8%</code> linearity by <code>RW50</code> (<code>+19.54 pJ/B</code> = <code>0.491×</code>).</figcaption>
+  </figure>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Certified Pipe / Tier (<code>dt ≥ 7.38 s</code>, <code>|Δ| ≤ 0.61%</code>)</th>
+        <th>Arch &amp; Regime</th>
+        <th class="num">EngW (<code>W</code>)</th>
+        <th class="num">Measured Rate</th>
+        <th class="num"><strong><code>pJ_tot</code></strong></th>
+        <th class="num"><strong>Iso-Clock <code>pJ_dyn</code></strong></th>
+        <th>Architectural Note</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>NOP_ACTIVE</code> (issue floor)</td>
+        <td>B300 · Iso <code>2,031 MHz</code></td>
+        <td class="num"><code>270.04</code></td>
+        <td class="num"><code>3.85 /cy</code> active</td>
+        <td class="num"><code>233.5 pJ/w</code></td>
+        <td class="num"><em>baseline</em></td>
+        <td><code>+31 W</code> above idle; valid baseline ONLY at full issue &amp; iso-clock</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>TC_NVFP4</code></strong> / <strong><code>OMMA_NVFP4</code></strong></td>
+        <td>B300 / SM120 · TDP <code>0x4</code></td>
+        <td class="num">TDP cap</td>
+        <td class="num">Peak FP4 TC</td>
+        <td class="num"><strong><code>0.133 / 0.218 /F</code></strong></td>
+        <td class="num">— <em>(TDP)</em></td>
+        <td>B300 <code>1.64×</code> better total J/FLOP than SM120</td>
+      </tr>
+      <tr>
+        <td><strong><code>TC_BF16</code></strong></td>
+        <td>B300 · TDP / <code>37→74 SM</code></td>
+        <td class="num"><code>1,091.2</code></td>
+        <td class="num"><code>1,795 TF</code></td>
+        <td class="num"><strong><code>0.608 /F</code></strong></td>
+        <td class="num"><strong><code>0.722 /F</code></strong></td>
+        <td><code>pJ_dyn</code> strictly from uncapped <code>37→74 SM @ 1,904 MHz</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>UDP_UIADD3</code></strong> (uniform ALU)</td>
+        <td>B300 · Iso <code>2,031 MHz</code></td>
+        <td class="num"><code>+13.1 W</code></td>
+        <td class="num">Uniform pipe</td>
+        <td class="num">—</td>
+        <td class="num"><strong><code>24.4–31.0 pJ/w</code></strong></td>
+        <td><code>24.4</code> indep / <code>31.0</code> dep = <strong><code>12–15×</code> &lt; vector <code>IADD3</code>/<code>IMAD</code>!</strong></td>
+      </tr>
+      <tr>
+        <td><strong><code>FFMA</code></strong> (FP32 FMA)</td>
+        <td>B300 · Iso <code>2,031 MHz</code></td>
+        <td class="num"><code>653.89</code></td>
+        <td class="num">Full FP32 pipe</td>
+        <td class="num"><strong><code>20.08 /op</code></strong></td>
+        <td class="num"><strong><code>11.78 /op</code></strong></td>
+        <td>Matches SM120 uncapped <code>12 SM</code> (<code>11.68 pJ/op</code>) to <code>1.0%</code></td>
+      </tr>
+      <tr>
+        <td><strong><code>FFMA</code></strong> (FP32 FMA)</td>
+        <td>SM120 · TDP / <code>12 SM</code></td>
+        <td class="num"><code>398.4</code></td>
+        <td class="num"><code>34.88 TO/s</code></td>
+        <td class="num"><strong><code>11.42 /op</code></strong></td>
+        <td class="num"><strong><code>11.68 /op</code></strong></td>
+        <td><code>pJ_dyn</code> from uncapped <code>12 SM @ 2,872 MHz</code> (<code>12→24</code>: <code>13.12</code>)</td>
+      </tr>
+      <tr>
+        <td><strong><code>MUFU_EX2</code></strong> (SFU <code>exp2</code>)</td>
+        <td>B300 · Iso <code>2,031 MHz</code></td>
+        <td class="num"><code>351.03</code></td>
+        <td class="num"><code>31.8 op/cy/SM</code></td>
+        <td class="num"><strong><code>36.71 /op</code></strong></td>
+        <td class="num"><strong><code>8.47 /op</code></strong></td>
+        <td>Confirms B300's doubled <code>2×</code> SFU throughput (<a href="b300-sm103a-execution-map.html">Note #007</a>)</td>
+      </tr>
+      <tr>
+        <td><strong><code>MUFU_TANH</code></strong> (SFU <code>tanh</code>)</td>
+        <td>B300 · Iso <code>2,031 MHz</code></td>
+        <td class="num"><code>317.61</code></td>
+        <td class="num">HW tanh pipe</td>
+        <td class="num"><strong><code>66.17 /op</code></strong></td>
+        <td class="num"><strong><code>9.91 /op</code></strong></td>
+        <td>Low dynamic cell cost drives SiLU wall-clock dominance (§05)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>LDS128_0WAY</code></strong> (0-way SMEM)</td>
+        <td>B300 · Iso <code>2,031 MHz</code></td>
+        <td class="num"><code>408.88</code></td>
+        <td class="num"><strong><code>38.43 TB/s</code></strong></td>
+        <td class="num"><strong><code>10.64 /B</code></strong></td>
+        <td class="num"><strong><code>3.61 /B</code></strong></td>
+        <td><code>4.34 pJ/B</code> above idle; cheapest on-chip operand storage</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>LDS128_32WAY</code></strong> (32-way conflict)</td>
+        <td>B300 · Iso <code>2,031 MHz</code></td>
+        <td class="num"><code>282.87</code></td>
+        <td class="num"><code>4.805 TB/s</code></td>
+        <td class="num"><strong><code>58.87 /B</code></strong></td>
+        <td class="num"><em>stall*</em></td>
+        <td><strong><code>5.53×</code> worse total pJ/B!</strong> Issue stalls <code>96%</code> → <code>EngW−P_idle = 8.76 pJ/B</code> (<strong><code>2.02×</code></strong>)*</td>
+      </tr>
+      <tr>
+        <td><strong><code>HBM3E_READ</code></strong> / <strong><code>GDDR7_READ</code></strong></td>
+        <td>B300 / SM120 · DRAM</td>
+        <td class="num"><code>MemW 318.4</code> / TDP</td>
+        <td class="num"><code>6.752 / 2.027 TB/s</code></td>
+        <td class="num"><strong><code>161.07 / 197.66 /B</code></strong></td>
+        <td class="num">— <em>(DRAM)</em></td>
+        <td>Off-package DRAM floor; B300 HBM3e saves <code>18.5%</code> pJ/B vs GDDR7</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <strong>*Resolving the <code>LDS128_32WAY</code> Scheduler-Stall Paradox:</strong> Naively applying <code>(EngW − P_nop_active) / BW</code> to <code>LDS128_32WAY</code> yields an apparent <code>2.29–2.67 pJ/B</code> — seemingly <em>lower</em> than <code>LDS128_0WAY</code>'s <code>3.53–3.61 pJ/B</code> despite burning <strong><code>5.53×</code> more total energy per byte (<code>58.87</code> vs <code>10.64 pJ/B</code>)</strong>! The cause is front-end gating: 32-way bank serialization stalls the warp-issue stage <strong><code>96%</code> of cycles</strong>, so the SM stops dissipating full-rate <code>3.85/cy</code> <code>NOP_ACTIVE</code> issue power (<code>+31 W</code> above idle). Subtracting idle power instead gives <strong><code>EngW − P_idle = 8.76 pJ/B</code></strong> vs <strong><code>4.34 pJ/B</code></strong> for 0-way SMEM — an unambiguous <strong><code>2.02×</code> dynamic energy penalty</strong> from 32-way serialization.
+  </p>
+
+  <h2><span class="idx">02</span> The Dual B300 NV-HBI Law: Free Peer-L2 Clean Replication vs <code>+39.8 pJ/B</code> Home-Die Write Tax</h2>
+  <p>
+    GB300 packages two compute dies bridged by NV-HBI (<code>10 TB/s</code> aggregate link). Extending dual-die topology mapping (<a href="b300-rf-ports-tmem-dualdie-and-pcie-tma.html">Note #011</a>, Note #022, and <code>LeetCUDA Ch. 30</code>) into calibrated silicon energy uncovered a <strong>sharp asymmetry</strong> that completely dictates how kernels must be placed on B300 — and explains why naive read-only pointer-chase probes fail to see NV-HBI at all.
+  </p>
+  <p>
+    First, ground-truth <strong><code>ATOMG.ADD</code></strong> round-trip latency maps B300's exact physical die split with zero ambiguity: <strong><code>Die 0 = 76 SMs</code></strong>, <strong><code>Die 1 = 72 SMs</code></strong>, <strong><code>24,576 + 24,576</code></strong> exact <code>50/50</code> L2 blocks (<code>0</code> unclassified), separated by a clean <strong><code>+407.4 cyc</code></strong> latency cliff (<code>312.4</code> vs <code>719.8 cyc</code>; range <code>+396.0..+407.4 cyc</code>). Second, probing clean cross-die loads against those certified home-die blocks revealed <strong>full clean-line peer-L2 shadow caching across NV-HBI</strong>: the <em>first</em> cross-die read after a dirty write pays the full NV-HBI round-trip (<strong><code>673.9 cyc</code></strong>, <code>+378.9 cyc</code> above same-die <code>295.1 cyc</code>), but every subsequent warm cross-die read hits a local peer-L2 replica at <strong><code>292.5 cyc</code> (<code>−2.6 cyc</code>)</strong> — holding across <strong>all <code>7</code> clean load modifiers</strong> (<code>cg</code>, <code>cv</code>, <code>lu</code>, <code>relaxed.gpu</code>, <code>acquire.gpu</code>, <code>relaxed.sys</code>, and <code>L2::evict_first</code>) up to <strong><code>32 MiB/die</code></strong>!
+  </p>
+
+<pre class="ascii-diagram"><span class="kw">Dual B300 NV-HBI Energy Law</span> (ATOMG-Certified <code>76 Die-0 + 72 Die-1</code> SMs · Iso-Clock <code>2,031.3 MHz</code> · <code>0%</code> HBM3e):
+
+  <span class="hi">LAW A · Clean Read-Only Lines (&lt;= 32 MiB/die)</span>                 <span class="rd">LAW B · Home-Die Writes (STG.E.CG.128) &amp; Coherence</span>
+  ┌───────────────────────────────────────────────┐             ┌──────────────────────────────────────────────────┐
+  │ 1st read after dirty : 673.9 cyc (+378.9c)    │             │ Home-die write : MUST traverse NV-HBI 100%!      │
+  │ Warm steady-state    : 292.5 cyc (−2.6c!)     │             │ Bandwidth      : 8.065 → 4.682 TB/s (<span class="rd">1.72× drop</span>) │
+  │ Peer-L2 shadow cache : ALL 7 load modifiers   │             │ Chip Power     : 478.05 → 577.06 W  (<span class="rd">+99.01 W!</span>)  │
+  │ Warm LDG.E.CG.128 BW : 21.88 vs 21.96 TB/s    │             │ Dynamic Energy : 25.79 → 65.57 pJ/B (<span class="rd">+39.78, 2.54×</span>)│
+  │ Steady NV-HBI Tax    : <span class="hi">+0.48 pJ/B dyn (~0%!)</span>  │             │ Total Energy   : 59.27 → 123.25 pJ/B (<span class="rd">+63.98, 2.08×</span>)│
+  └───────────────────────────────────────────────┘             └──────────────────────────────────────────────────┘
+  <span class="cm">SELF-CONSISTENCY CHECK (RW50 = 50% STG + 50% LDG): +19.54 pJ/B dyn = 0.491 × 39.78 pJ/B (1.8% exact match!)</span></pre>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Traffic Pattern (<code>2 MiB/die</code>, 100% L2-Hot, <code>dt ≥ 7.29 s</code>)</th>
+        <th>Mode</th>
+        <th>RTT / Behavior</th>
+        <th class="num">BW (<code>TB/s</code>)</th>
+        <th class="num">EngW (<code>W</code>)</th>
+        <th class="num"><code>|Δ|%</code></th>
+        <th class="num">MemW (<code>W</code>)</th>
+        <th class="num"><strong><code>pJ_tot / B</code></strong></th>
+        <th class="num"><strong><code>pJ_dyn / B</code></strong></th>
+        <th>True NV-HBI Hop Tax</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong><code>LDG.E.CG.128</code></strong> (Clean Read, Warm)</td>
+        <td>Same-Die <code>LOC</code></td>
+        <td><code>295.1 cyc</code></td>
+        <td class="num"><code>21.88</code></td>
+        <td class="num"><code>1,031.11</code></td>
+        <td class="num"><code>0.45</code></td>
+        <td class="num"><code>37.1</code></td>
+        <td class="num"><strong><code>47.12</code></strong></td>
+        <td class="num"><strong><code>34.78</code></strong></td>
+        <td>Baseline clean L2 read</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>LDG.E.CG.128</code></strong> (Clean Read, Warm)</td>
+        <td>Cross-Die <code>XDIE</code></td>
+        <td><code>673.9c</code> 1st → <strong><code>292.5c</code> warm</strong></td>
+        <td class="num"><strong><code>21.96</code></strong></td>
+        <td class="num"><code>1,044.43</code></td>
+        <td class="num"><code>0.32</code></td>
+        <td class="num"><code>36.8</code></td>
+        <td class="num"><strong><code>47.56</code></strong></td>
+        <td class="num"><strong><code>35.26</code></strong></td>
+        <td><strong><code>+0.48 pJ/B</code> dyn (<code>~0%</code> NV-HBI: peer-L2 cached!)</strong></td>
+      </tr>
+      <tr>
+        <td><strong><code>STG.E.CG.128</code></strong> (100% Home-Die Write)</td>
+        <td>Same-Die <code>LOC</code></td>
+        <td>Local L2 slice</td>
+        <td class="num"><strong><code>8.065</code></strong></td>
+        <td class="num"><code>478.05</code></td>
+        <td class="num"><code>0.12</code></td>
+        <td class="num"><code>37.7</code></td>
+        <td class="num"><strong><code>59.27</code></strong></td>
+        <td class="num"><strong><code>25.79</code></strong></td>
+        <td>Baseline same-die L2 write</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>STG.E.CG.128</code></strong> (100% Home-Die Write)</td>
+        <td><strong>Cross-Die <code>XDIE</code></strong></td>
+        <td><strong>100% NV-HBI</strong></td>
+        <td class="num"><strong><code>4.682</code></strong> (<code>−42.0%</code>)</td>
+        <td class="num"><strong><code>577.06</code></strong> (<code>+99.0 W</code>)</td>
+        <td class="num"><code>0.23</code></td>
+        <td class="num"><code>37.9</code></td>
+        <td class="num"><strong><code>123.25</code></strong></td>
+        <td class="num"><strong><code>65.57</code></strong></td>
+        <td><strong><code>+39.78 pJ/B</code> dyn (<code>2.54×</code>) / <code>+63.98</code> tot (<code>2.08×</code>)!</strong></td>
+      </tr>
+      <tr>
+        <td><strong><code>RW50</code></strong> (50% <code>STG.CG</code> + 50% <code>LDG.CG</code>)</td>
+        <td>Same-Die <code>LOC</code></td>
+        <td>Local L2</td>
+        <td class="num"><code>12.62</code></td>
+        <td class="num"><code>765.27</code></td>
+        <td class="num"><code>0.36</code></td>
+        <td class="num"><code>37.3</code></td>
+        <td class="num"><strong><code>60.64</code></strong></td>
+        <td class="num"><strong><code>39.24</code></strong></td>
+        <td>Baseline 50/50 L2 R/W</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>RW50</code></strong> (50% <code>STG.CG</code> + 50% <code>LDG.CG</code>)</td>
+        <td><strong>Cross-Die <code>XDIE</code></strong></td>
+        <td><strong>50% NV-HBI writes</strong></td>
+        <td class="num"><strong><code>9.100</code></strong> (<code>−27.9%</code>)</td>
+        <td class="num"><strong><code>804.93</code></strong> (<code>+39.7 W</code>)</td>
+        <td class="num"><code>0.35</code></td>
+        <td class="num"><code>37.7</code></td>
+        <td class="num"><strong><code>88.45</code></strong></td>
+        <td class="num"><strong><code>58.78</code></strong></td>
+        <td><strong><code>+19.54 pJ/B</code> dyn (<code>0.491×</code> of <code>STG</code> — exact!)</strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <strong>Why this matters for Blackwell systems:</strong> Every <code>MemW</code> reading stayed pinned at idle HBM3e standby (<code>36.8–37.9 W</code> = <code>0%</code> off-package DRAM traffic), yet forcing L2 writes across NV-HBI drove total energy per byte to <strong><code>123.25 pJ/B</code> — <code>76.5%</code> of the full HBM3e read cost (<code>161.07 pJ/B</code>)!</strong> Shared read-only tables (<code>≤ 32 MiB/die</code>) migrate transparently into peer-L2 shadow slices for free (<code>+0.48 pJ/B</code>), whereas cross-die MoE scatter writes, epilogue reductions, and Split-K accumulators pay a double penalty: <code>1.72×</code> lower write bandwidth AND <code>+99.01 W</code> extra NV-HBI SerDes/coherence power.
+  </p>
+
+  <h2><span class="idx">03</span> I2 Recomputation-vs-Fetch Energy Crossover Matrix (Total &amp; Iso-Clock Dynamic)</h2>
+  <p>
+    Combining the certified per-pipe compute atlas (§01) with the certified memory-tier and NV-HBI energy hierarchy (§02) yields an exact <strong>per-4-byte FP32 scalar recomputation crossover budget</strong> (halve for 2-byte BF16 elements). Following our strict <code>V²f</code> separation rule, TDP-throttled/DRAM/stall rows report <strong><code>pJ_total</code></strong> ratios only, while iso-clock B300 tiers report <strong>both</strong> <code>pJ_total</code> and true iso-clock <strong><code>pJ_dyn</code></strong> break-even counts:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Memory Tier Fetched (Per <code>4 B</code> FP32 Scalar)</th>
+        <th class="num"><code>4 B</code> <code>pJ_tot</code></th>
+        <th class="num"><code>FFMA</code> (<code>tot</code>)</th>
+        <th class="num"><code>MUFU.EX2</code> (<code>tot</code>)</th>
+        <th class="num"><code>MUFU.TANH</code> (<code>tot</code>)</th>
+        <th class="num"><code>TC_BF16</code> / <code>FP4</code> FLOPs</th>
+        <th class="num"><code>4 B</code> Iso <code>pJ_dyn</code></th>
+        <th class="num">Iso <code>FFMA</code> / <code>EX2</code> / <code>TANH</code></th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>SM120 <code>GDDR7_READ</code></strong> (<code>197.66 pJ/B</code>)</td>
+        <td class="num"><code>790.6</code></td>
+        <td class="num"><strong><code>69.2</code></strong> <em>(TDP)</em></td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td class="num"><code>3,627</code> <code>OMMA_NVFP4</code></td>
+        <td class="num">— <em>(DRAM)</em></td>
+        <td class="num">—</td>
+      </tr>
+      <tr>
+        <td><strong>B300 <code>HBM3E_READ</code></strong> (<code>161.07 pJ/B</code>)</td>
+        <td class="num"><code>644.3</code></td>
+        <td class="num"><strong><code>32.1</code></strong></td>
+        <td class="num"><code>17.6</code></td>
+        <td class="num"><code>9.7</code></td>
+        <td class="num"><strong><code>1,060</code></strong> BF16 · <code>4,844</code> FP4</td>
+        <td class="num">— <em>(DRAM)</em></td>
+        <td class="num">—</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>B300 <code>NV-HBI STG XDIE</code></strong> (<code>123.25 / 65.57</code>)</td>
+        <td class="num"><code>493.0</code></td>
+        <td class="num"><strong><code>24.6</code></strong></td>
+        <td class="num"><code>13.4</code></td>
+        <td class="num"><code>7.5</code></td>
+        <td class="num"><strong><code>811</code></strong> BF16</td>
+        <td class="num"><strong><code>262.3</code></strong></td>
+        <td class="num"><strong><code>22.3</code> / <code>31.0</code> / <code>26.5</code></strong></td>
+      </tr>
+      <tr>
+        <td><strong>B300 <code>NV-HBI RW50 XDIE</code></strong> (<code>88.45 / 58.78</code>)</td>
+        <td class="num"><code>353.8</code></td>
+        <td class="num"><code>17.6</code></td>
+        <td class="num"><code>9.6</code></td>
+        <td class="num"><code>5.3</code></td>
+        <td class="num"><code>582</code> BF16</td>
+        <td class="num"><code>235.1</code></td>
+        <td class="num"><code>20.0</code> / <code>27.8</code> / <code>23.7</code></td>
+      </tr>
+      <tr>
+        <td><strong>B300 <code>L2_LOCAL STG</code></strong> (<code>59.27 / 25.79</code>)</td>
+        <td class="num"><code>237.1</code></td>
+        <td class="num"><code>11.8</code></td>
+        <td class="num"><code>6.5</code></td>
+        <td class="num"><code>3.6</code></td>
+        <td class="num"><code>390</code> BF16</td>
+        <td class="num"><code>103.2</code></td>
+        <td class="num"><code>8.8</code> / <code>12.2</code> / <code>10.4</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong>B300 <code>LDS128_32WAY</code></strong> (<code>58.87 pJ/B</code>, stall)</td>
+        <td class="num"><code>235.5</code></td>
+        <td class="num"><strong><code>11.7</code></strong></td>
+        <td class="num"><code>6.4</code></td>
+        <td class="num"><code>3.6</code></td>
+        <td class="num"><code>387</code> BF16</td>
+        <td class="num"><em>stall</em></td>
+        <td class="num"><strong>Worse total pJ than L2 hit!</strong></td>
+      </tr>
+      <tr>
+        <td><strong>B300 <code>L2_LOCAL / Peer-L2 LDG</code></strong> (<code>47.12 / 34.78</code>)</td>
+        <td class="num"><code>188.5</code></td>
+        <td class="num"><strong><code>9.4</code></strong></td>
+        <td class="num"><code>5.1</code></td>
+        <td class="num"><code>2.8</code></td>
+        <td class="num"><code>310</code> BF16</td>
+        <td class="num"><code>139.1</code></td>
+        <td class="num"><strong><code>11.8</code> / <code>16.4</code> / <code>14.0</code></strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>B300 <code>LDS128_0WAY</code></strong> (<code>10.64 / 3.61</code>)</td>
+        <td class="num"><strong><code>42.6</code></strong></td>
+        <td class="num"><strong><code>2.1</code></strong></td>
+        <td class="num"><strong><code>1.2</code></strong></td>
+        <td class="num"><strong><code>0.6</code></strong></td>
+        <td class="num"><code>70</code> BF16</td>
+        <td class="num"><strong><code>14.4</code></strong></td>
+        <td class="num"><strong><code>1.2</code> / <code>1.7</code> / <code>1.5</code></strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <strong>Design rule straight from the numbers:</strong> On Blackwell, a <strong>0-way bank-conflict-free SMEM read (<code>1.2–2.1</code> FFMAs/FP32)</strong> is nearly free in energy — so any activation reused <code>R ≥ 4</code> times belongs in conflict-free SMEM, never recomputed and never spilled to L2. Conversely, a <strong>32-way bank-conflicted SMEM LUT (<code>58.87 pJ/B</code>, <code>11.7</code> FFMAs)</strong> burns <em>more</em> total Joules per byte than a clean L2 hit (<code>47.12 pJ/B</code>, <code>9.4</code> FFMAs), and a <strong>local L2 spill (<code>9.4–11.8</code> FFMAs)</strong> or <strong>cross-die NV-HBI write (<code>22.3–24.6</code> FFMAs)</strong> opens a massive energy window where recomputing cheap math directly beats fetching from L2 (proven live on silicon at <code>R = 2</code> in §05!).
+  </p>
+
+  <h2><span class="idx">04</span> I3 <code>0.00%</code>-Cycle Shadow-Compute Power Theft on <code>tcgen05</code> &amp; <code>HMMA</code></h2>
+  <p>
+    Modern Blackwell FlashAttention and MoE megakernels run warp-specialized mainloops where a Tensor Core producer/consumer group saturates <code>tcgen05.mma</code> (B300) or <code>HMMA</code> (SM120) while epilogue or auxiliary warps execute FP32/SFU/SMEM work "in the shadow" of Tensor Core latency. Under traditional cycle-only profiling, shadow work that adds <code>+0.00%</code> cycles to the mainloop looks completely free. Under a real TDP cap (<code>1,100 W</code> B300 / <code>400 W</code> SM120), <strong>it is not free — every shadow watt forces the global DVFS governor to throttle the Tensor Core clock across the entire chip.</strong>
+  </p>
+  <p>
+    We isolated shadow-compute power theft on live silicon using warp-specialized kernels verified with <code>0 LDL/STL</code> spills, <code>elect.sync</code>, <code>0</code> B300 <code>memcheck</code> errors, and <code>|PollW − EngW| ≤ 1.04%</code>, contrasting 5 shadow workloads against an idle <code>OFF_SLEEP</code> baseline where auxiliary warps park in <code>NANOSLEEP</code>:
+  </p>
+
+  <figure>
+    <img src="../assets/figs/fig_shadow_power_theft_and_tdp_inversions.png" alt="I3 shadow-compute power theft on B300 tcgen05 BF16 and SM120 HMMA BF16 alongside I4 quadrant plot of 3 surviving cycle-slower to wall-clock-faster TDP inversions and cycle-optimal boundaries">
+    <figcaption><strong>Figure 2.</strong> <em>Left (A):</em> I3 shadow-compute power theft under TDP caps: on B300 (<code>tcgen05 BF16</code>, <code>1,798.0 TF</code> baseline), <strong>all 5 shadow workloads run at exact <code>+0.00%</code> cycles (<code>2,048.0 cyc</code>)</strong>, yet shadow <code>FFMA</code> steals <strong><code>−9.03%</code> (<code>−162.4 TFLOPS</code>)</strong> vs just <code>−1.31%</code> for <code>UDP_UIADD3</code>; on SM120 (<code>HMMA BF16</code>, <code>441.53 TF</code>), <code>MUFU_TANH</code> steals <strong><code>−21.67%</code> (<code>−95.7 TFLOPS</code>) at only <code>+1.14%</code> cycles</strong> while <code>UDP_UIADD3</code> causes <code>0</code> power theft (<code>+0.86%</code> higher MHz). <em>Right (B):</em> Certified I4 <code>Δcyc</code> vs <code>ΔWall-Clock</code> map (3-round AB/BA, bit-exact, LICM-fixed, anti-strawman) highlighting the <strong>3 surviving SM120 TDP inversions</strong> in Quadrant I (<code>+Δcyc &gt; 0</code> AND <code>+Wall &gt; 0</code>), B300's <code>0.00% Δcyc</code> pure-Joule <code>C3A_UDP_UIMAD</code> boost (<code>+3.96%</code> / <code>+66.4 TF</code>), and honest Quadrant II cycle-optimal boundaries.</figcaption>
+  </figure>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Shadow Warp Workload (vs <code>OFF_SLEEP</code> <code>NANOSLEEP</code>)</th>
+        <th class="num">B300 <code>tcgen05 BF16</code> ΔTF</th>
+        <th class="num">B300 Δcyc</th>
+        <th class="num">SM120 <code>HMMA BF16</code> ΔTF</th>
+        <th class="num">SM120 Δcyc</th>
+        <th>Mechanism Diagnosed</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong><code>OFF_SLEEP</code></strong> (<code>NANOSLEEP</code> baseline)</td>
+        <td class="num"><strong><code>1,798.0 TF</code></strong> (<code>0.00%</code>)</td>
+        <td class="num"><code>2,048.0c</code> (<code>0.00%</code>)</td>
+        <td class="num"><strong><code>441.53 TF</code></strong> (<code>0.00%</code>)</td>
+        <td class="num"><code>0.00%</code></td>
+        <td>Minimum-power warp-specialized reference</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>UDP_UIADD3</code></strong> (uniform ALU)</td>
+        <td class="num"><strong><code>−1.31%</code></strong></td>
+        <td class="num"><code>+0.00%</code></td>
+        <td class="num"><code>−11.32%</code></td>
+        <td class="num"><code>+13.65%</code></td>
+        <td>B300 near-free; SM120 <strong><code>0</code> power theft</strong> (<strong><code>+0.86%</code> MHz</strong>, pure issue cyc)</td>
+      </tr>
+      <tr>
+        <td><strong><code>LDS128_0WAY</code></strong> (0-way SMEM)</td>
+        <td class="num"><code>−3.31%</code></td>
+        <td class="num"><code>+0.00%</code></td>
+        <td class="num"><code>−11.81%</code></td>
+        <td class="num"><code>+1.35%</code></td>
+        <td>Pure TDP power theft on both dies</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>MUFU_TANH</code></strong> (SFU <code>tanh</code>)</td>
+        <td class="num"><code>−3.53%</code></td>
+        <td class="num"><code>+0.00%</code></td>
+        <td class="num"><strong><code>−21.67%</code> (<code>−95.7 TF</code>)</strong></td>
+        <td class="num"><strong><code>+1.14%</code></strong></td>
+        <td><strong>SM120 flagship theft:</strong> <code>−95.7 TF</code> stolen with ~1% cycle overhead!</td>
+      </tr>
+      <tr>
+        <td><strong><code>MUFU_EX2_RCP</code></strong> (SFU <code>exp2+rcp</code>)</td>
+        <td class="num"><code>−4.83%</code></td>
+        <td class="num"><code>+0.00%</code></td>
+        <td class="num"><strong><code>−19.22%</code></strong></td>
+        <td class="num"><strong><code>+0.79%</code></strong></td>
+        <td>Severe SM120 power theft at <code>&lt;1%</code> cycle delta</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>FFMA</code></strong> (FP32 vector FMA)</td>
+        <td class="num"><strong><code>−9.03%</code> (<code>−162.4 TF</code>)</strong></td>
+        <td class="num"><strong><code>+0.00%</code></strong></td>
+        <td class="num"><code>−29.37%</code></td>
+        <td class="num"><code>+25.74%</code></td>
+        <td><strong>B300 flagship theft:</strong> <code>−162.4 TF</code> stolen at EXACT <strong><code>+0.00%</code> cycles!</strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2><span class="idx">05</span> Three Surviving Certified Cycle-Slower → Wall-Clock-Faster TDP Inversions &amp; Honest Boundaries</h2>
+  <p>
+    Under a saturated TDP ceiling <em>P</em><sub>cap</sub>, if an instruction-level substitution <code>J</code> burns strictly fewer Joules per tile than a cycle-faster baseline <code>C</code> (<code>E_tile(J) &lt; E_tile(C)</code>), the hardware DVFS loop automatically boosts SM clocks <code>f(J) &gt; f(C)</code>. Whenever the clock boost ratio <code>f(J) / f(C)</code> exceeds the cycle penalty <code>cyc(J) / cyc(C)</code>, a <strong>cycle-slower SASS sequence runs measurably faster in real wall-clock time</strong>.
+  </p>
+  <p>
+    Crucially, proving such inversions requires ruthless anti-strawman engineering and SASS auditing — eliminating compiler hoisting artifacts, suboptimal baselines, thermal drift, and governor clamps. Across <strong>3-round AB/BA thermally steady live runs</strong> with <strong>bit-exact output verification</strong> (<code>0/8</code> mismatches on Case 3a, <code>0/256</code> on Case 2, <code>max_abs_err = 1.484e−3</code> on Case 1), <strong>exactly three cycle-slower → wall-clock-faster inversions survive on SM120</strong>, joined by a <strong>pure-Joule <code>0.00% Δcyc</code> speedup on B300</strong>:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Certified TDP-Wall Inversion (3-Round AB/BA)</th>
+        <th>Arch</th>
+        <th>Cycle-Faster Baseline</th>
+        <th>Cycle-Slower Winner</th>
+        <th class="num"><code>Δcyc</code></th>
+        <th class="num"><code>ΔMHz</code></th>
+        <th class="num"><code>ΔpJ/tile</code></th>
+        <th class="num"><strong>Wall-Clock Win</strong></th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl">
+        <td><strong>#1 Flagship (Anti-Strawman!)</strong></td>
+        <td><strong>SM120</strong></td>
+        <td><code>C3A_VEC_IMAD_USTRIDE</code> (<code>2,175.0c</code>, <code>1,910.3 MHz</code>, <code>343.01 TF</code>, <code>2.448 µJ</code>)</td>
+        <td><strong><code>C3A_UDP_UIMAD</code></strong> (<code>2,637.6c</code>, <code>2,441.8 MHz</code>, <strong><code>359.55 TF</code></strong>, <code>2.334 µJ</code>)</td>
+        <td class="num"><strong><code>+21.27%</code></strong></td>
+        <td class="num"><strong><code>+27.82%</code></strong></td>
+        <td class="num"><strong><code>−4.66%</code></strong></td>
+        <td class="num"><strong><code>+4.82%</code></strong> (<code>+8.04%</code> vs <code>VEC_IMAD</code>)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>#2 LICM-Fixed Reuse <code>R=2</code></strong></td>
+        <td><strong>SM120</strong></td>
+        <td><code>C2_L2_FIXED_R2</code> (<code>2,182.2c</code>, <code>1,500.6 MHz</code>, <code>267.49 TF</code>, <code>3.120 µJ</code>)</td>
+        <td><strong><code>C2_RECOMP_R2</code></strong> (<code>2,271.3c</code>, <code>1,931.2 MHz</code>, <strong><code>331.61 TF</code></strong>, <code>2.522 µJ</code>)</td>
+        <td class="num"><strong><code>+4.08%</code></strong></td>
+        <td class="num"><strong><code>+28.70%</code></strong></td>
+        <td class="num"><strong><code>−19.17%</code></strong></td>
+        <td class="num"><strong><code>+23.97%</code></strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong>#3 Steady <code>60–71°C</code> LUT vs Poly</strong></td>
+        <td><strong>SM120</strong></td>
+        <td><code>C1_SMEM_LUT</code> (<code>3,063.2c</code>, <code>1,597.4 MHz</code>, <code>204.43 TF</code>, <code>4.096 µJ</code>)</td>
+        <td><strong><code>C1_POLY_FFMA</code></strong> (<code>3,417.1c</code>, <code>1,929.5 MHz</code>, <strong><code>220.78 TF</code></strong>, <code>3.791 µJ</code>)</td>
+        <td class="num"><strong><code>+11.55%</code></strong></td>
+        <td class="num"><strong><code>+20.79%</code></strong></td>
+        <td class="num"><strong><code>−7.45%</code></strong></td>
+        <td class="num"><strong><code>+8.00%</code></strong> (wins <code>3/3</code> rds)</td>
+      </tr>
+      <tr class="hl2">
+        <td><em>B300 Pure-Joule Twin (<code>0% Δcyc</code>)</em></td>
+        <td><strong>B300</strong></td>
+        <td><code>C3A_VEC_IMAD{_USTRIDE}</code> (<code>2,048.0c</code>, <code>1,674–1,675 TF</code>)</td>
+        <td><strong><code>C3A_UDP_UIMAD</code></strong> (<code>2,048.0c</code>, <strong><code>1,741.58 TF</code></strong>)</td>
+        <td class="num"><code>0.00%</code></td>
+        <td class="num"><strong><code>+3.78%</code></strong></td>
+        <td class="num"><strong><code>−5.14%</code></strong></td>
+        <td class="num"><strong><code>+3.96%</code></strong> (<strong><code>+66.4 TF</code></strong>!)</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <strong>Why Inversion #1 is bulletproof:</strong> On SM120, even when pitted against an aggressively tuned anti-strawman vector baseline (<code>C3A_VEC_IMAD_USTRIDE</code>, which runs <code>204</code> cycles faster than standard <code>C3A_VEC_IMAD</code> <code>2,379.0c / 332.79 TF</code>), offloading uniform indexing to the <code>12–15×</code> lower-energy Uniform Datapath (<code>C3A_UDP_UIMAD</code>) takes <strong><code>+21.27%</code> MORE SM cycles</strong>, yet unlocks <strong><code>+27.82%</code> higher clock (<code>2,441.8</code> vs <code>1,910.3 MHz</code>)</strong> to win real wall-clock throughput by <strong><code>+4.82%</code></strong> (and <strong><code>+8.04%</code></strong> over baseline <code>C3A_VEC_IMAD</code>)! On B300, the same uniform offload runs inside the Tensor Core shadow at <code>0.00%</code> cycle overhead, reclaiming <strong><code>+66.4 TFLOPS</code> (<code>+3.96%</code>)</strong> strictly from saved Joules.
+  </p>
+
+  <h3>Honest Boundaries: Where Cycle-Optimal Co-Aligned SASS Still Wins Outright</h3>
+  <p>
+    TDP inversions are a sharp precision tool, <strong>not</strong> a universal rule that slower SASS always wins. Whenever a cycle-faster primitive also burns equal or fewer Joules — or when L2 fetch energy and latency both collapse together — cycle-optimal code dominates both cycles and wall-clock time across both Blackwell dies:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Benchmark &amp; Case (3-Round AB/BA, SASS-Verified)</th>
+        <th>Arch</th>
+        <th>Winner vs Runner-Up</th>
+        <th class="num">Winner (cyc / TF)</th>
+        <th class="num">Runner-Up (cyc / TF)</th>
+        <th class="num"><strong>Wall-Clock Win</strong></th>
+        <th>Honest Boundary Verdict</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl2">
+        <td><strong>Case 1 · SiLU Champion</strong></td>
+        <td>B300 / SM120</td>
+        <td><strong><code>C1_MUFU_TANH</code></strong> vs all</td>
+        <td class="num"><strong><code>1,492.6</code> / <code>309.78 TF</code></strong></td>
+        <td class="num"><code>C1_EX2_RCP</code> <code>293.16 TF</code> (SM120)</td>
+        <td class="num"><strong><code>#1</code></strong> (<code>+5.67%</code> SM120)</td>
+        <td>Hardware <code>MUFU.TANH</code> beats every software approximation on BOTH chips</td>
+      </tr>
+      <tr>
+        <td><strong>Case 1 · Packed <code>FADD2</code> Poly</strong></td>
+        <td>B300</td>
+        <td><strong><code>C1_POLY_FFMA2_OPT</code></strong> vs <code>C1_EX2_RCP</code></td>
+        <td class="num"><code>3,115.0c</code> / <strong><code>1,249.30 TF</code></strong></td>
+        <td class="num"><code>1,218.84 TF</code> (<code>15.06 µJ</code>)</td>
+        <td class="num"><strong><code>+2.50%</code></strong> (<code>3/3</code> rds)</td>
+        <td>Packing <code>24</code> scalar <code>FADD</code>s/blk cuts <code>−12.85%</code> cyc &amp; <code>−2.81%</code> J (<code>14.633 µJ</code>)*</td>
+      </tr>
+      <tr>
+        <td><strong>Case 2 · Reuse <code>R = 2</code></strong></td>
+        <td>B300</td>
+        <td><strong><code>C2_RECOMP_R2</code></strong> vs <code>C2_L2_FIXED_R2</code></td>
+        <td class="num"><code>2,098.6c</code> / <strong><code>1,627.9 TF</code></strong></td>
+        <td class="num"><code>2,441.5c</code> / <code>1,331.6 TF</code></td>
+        <td class="num"><strong><code>+22.3%</code></strong> (<code>−14.0%</code> cyc)</td>
+        <td>Recomp wins BOTH cycles &amp; wall-clock on B300 (SM120 is the inversion!)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>Case 2 · Reuse <code>R = 4, 8</code></strong> (<code>MemW 37 W</code>)</td>
+        <td>B300</td>
+        <td><strong><code>C2_SMEM</code></strong> vs <code>C2_L2_FIXED</code></td>
+        <td class="num"><code>2,780c/1,450</code> · <code>3,967c/1,130 TF</code></td>
+        <td class="num"><code>4,134c/1,006</code> · <code>7,325c/617 TF</code></td>
+        <td class="num"><strong><code>+44.1%</code> / <code>+83.1%</code></strong></td>
+        <td>0-way SMEM crushes LICM-fixed L2 on BOTH cyc (<code>−32.8/−45.8%</code>) &amp; J (<code>−44%</code>)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>Case 2 · Reuse <code>R = 4, 8</code></strong></td>
+        <td>SM120</td>
+        <td><strong><code>C2_SMEM</code></strong> vs <code>C2_L2_FIXED</code></td>
+        <td class="num"><code>2,226c/324.7</code> · <code>2,295c/287.3 TF</code></td>
+        <td class="num"><code>3,326c/185.5</code> · <code>6,395c/111.7 TF</code></td>
+        <td class="num"><strong><code>+75.0%</code> / <code>+157.3%</code></strong></td>
+        <td>0-way SMEM crushes LICM-fixed L2 on BOTH cyc &amp; wall-clock on SM120 too!</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>Case 3b · Exact Cross-Chip Reversal</strong></td>
+        <td>B300 vs SM120</td>
+        <td>B300 <strong><code>2×STS.64</code></strong> · SM120 <strong><code>STS.128</code></strong></td>
+        <td class="num"><code>1,337.3</code> · <code>229.38 TF</code></td>
+        <td class="num"><code>1,239.3</code> · <code>216.18 TF</code></td>
+        <td class="num"><strong><code>+7.91%</code></strong> / <strong><code>+6.11%</code></strong></td>
+        <td>B300 XOR-8 <code>2×STS.64</code> (<code>−12.5%</code> cyc, <code>−9.8%</code> J); SM120 reverses (<code>−6.2%</code> cyc)!</td>
+      </tr>
+      <tr>
+        <td><strong>Case 3c · Warp Reduction</strong></td>
+        <td>B300</td>
+        <td><strong><code>CREDUX.MAX.F32</code></strong> vs <code>SHFL</code></td>
+        <td class="num"><strong><code>1,482.2 TF</code></strong></td>
+        <td class="num"><code>600.2 TF</code></td>
+        <td class="num"><strong><code>2.47×</code></strong> (<code>−54.1%</code> J)</td>
+        <td>Massive co-aligned cycle + Joule win (up to <code>~2.58×</code> in steady runs)</td>
+      </tr>
+      <tr>
+        <td><strong>Case 3d · Packed BF16 Epilogue</strong></td>
+        <td>B300 / SM120</td>
+        <td><strong><code>HFMA2.BF16</code></strong> vs <code>F2FP+FFMA</code></td>
+        <td class="num"><strong><code>1,704.5</code> / <code>378.22 TF</code></strong></td>
+        <td class="num"><code>1,480.0</code> / <code>299.00 TF</code></td>
+        <td class="num"><strong><code>+15.17%</code> / <code>+26.49%</code></strong></td>
+        <td>SM120 gains super-linear boost via <strong><code>+3.6%</code> higher clock</strong>!</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <em>*Note on Case 1 scalar fallback:</em> On B300, once <code>C1_POLY_FFMA2_OPT</code> packs its 24 avoidable scalar <code>FADD</code>s/block into <code>FADD2</code> (bit-verified <code>max_abs_err = 1.484e−3</code>), it wins both cycles and Joules against <code>C1_EX2_RCP</code> across all 3 AB/BA rounds; only scalar unpacked <code>C1_POLY_FFMA</code> retains a minor <code>+5.04% cyc → +1.47%</code> edge against <code>C1_EX2_RCP</code>, and hardware <code>C1_MUFU_TANH</code> (<code>1,492.6 TF</code>) beats every alternative.
+  </p>
+
+<pre><span class="cm">// 1) SASS-verified LICM-proof L2 reuse load (Case 2 C2_L2_FIXED — prevents LLVM hoisting &amp; store-to-load forwarding!):</span>
+<span class="kw">#pragma unroll</span>
+for (int r = 1; r &lt; R_PASS; ++r) {
+    <span class="cm">// Loop-varying offset + "memory" clobber forces all 4*(R-1) LDG.E.128 to stay INSIDE the r-loop!</span>
+    asm volatile(<span class="hi">"ld.global.cg.v4.u32 {%0,%1,%2,%3}, [%4];"</span>
+                 : "=r"(v.x), "=r"(v.y), "=r"(v.z), "=r"(v.w)
+                 : "l"(base_ptr + ((r &amp; 3) * stride_bytes)) : <span class="rd">"memory"</span>);
+}
+
+<span class="cm">// 2) TDP-wall Joule substitution (Case 3a — offload loop-invariant tile/expert indexing from Vector IMAD → UDP UIMAD):</span>
+<span class="hi">UIMAD</span> UR8, UR4, UR5, UR6 ;      <span class="cm">/* 24–31 pJ/warp (12–15x cheaper than vec IMAD!): +3.96% B300 @ 0% cyc; +4.82% SM120 @ +21.27% cyc! */</span></pre>
+
+  <h2><span class="idx">06</span> Prior-Art Positioning &amp; Actionable Rules for <code>cubit</code> &amp; <code>vLLM-Moet</code></h2>
+  <p>
+    Every result in this note builds cleanly on — rather than overclaiming against — the 2025–2026 GPU power and Blackwell literature:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Prior Art</th>
+        <th>What It Established</th>
+        <th>What Note #027 Contributes Below That Layer</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><a href="https://arxiv.org/html/2611.32440v1"><strong><code>Joule is FLOP</code></strong> (<code>arXiv:2611.32440v1</code>)</a> &amp; <a href="https://jovans2.github.io/files/Power_Roofline_MICRO.pdf"><strong><code>Power Roofline</code></strong> (MICRO 2026)</a></td>
+        <td>Established the macro <code>runtime ≈ Energy / P_cap</code> law and nonlinear <em>v</em><sub>d</sub>(<em>f</em><sub>d</sub>)<sup>2</sup> voltage scaling at the GEMM-tile / HBM / L2 level on H100, B200, and RTX PRO 6000.</td>
+        <td><strong>Instruction-level SASS realization:</strong> calibrated per-pipe <code>pJ</code> atlas on <code>sm_103a</code> &amp; <code>sm_120a</code>, empirical <code>V²f</code> boost-<code>P_nop</code> bias proof (<code>1.60×</code> / <code>1.89–2.13×</code>), cycle-hidden shadow power theft on <code>tcgen05</code>/<code>HMMA</code>, and verified SASS substitutions (<code>UIMAD</code>, <code>RECOMP_R2</code>, <code>CREDUX</code>, <code>HFMA2</code>, <code>2×STS.64</code>).</td>
+      </tr>
+      <tr>
+        <td><a href="https://dl.acm.org/doi/full/10.1145/3712285.3759815"><strong>SC'25</strong> (<code>10.1145/3712285.3759815</code>)</a> &amp; <a href="https://dlnext.acm.org/doi/10.1145/3797905.3800514"><strong><code>Wattchmen</code></strong> (ICS'26)</a></td>
+        <td>Energy models &amp; microbenchmarks for A100, H100, GH200, and MI300A (zero Blackwell measurements).</td>
+        <td>First calibrated read-only NVML per-pipe energy atlas on both datacenter <strong>B300 (<code>sm_103a</code>)</strong> and workstation <strong>RTX PRO 6000 (<code>sm_120a</code>)</strong> with <code>0</code> spills and <code>0</code> memcheck errors.</td>
+      </tr>
+      <tr>
+        <td><a href="https://zartbot.github.io/micro_arch/nvidia/sm_120/"><strong><code>zartbot</code> §8</strong> (<code>sm_120</code>)</a> &amp; <strong>Note #022 / <code>LeetCUDA Ch. 30</code></strong></td>
+        <td><code>zartbot</code> §8 reported 3 crude sub-TDP SM120 points (0 B300); Note #022 &amp; <code>LeetCUDA Ch. 30</code> mapped dual-die latency/addressing.</td>
+        <td>Full iso-clock B300 + SM120 atlas, <strong>Dual B300 NV-HBI Law</strong> (clean peer-L2 shadow replication <code>≤ 32 MiB/die</code> at <code>+0.48 pJ/B</code> vs <code>ATOMG</code>-certified cross-die <code>STG.CG</code> hop tax <code>+39.78 pJ/B</code> dyn / <code>+63.98</code> tot), and energy quantification of Notes <a href="b300-sm103a-execution-map.html">#007</a>/#023 SASS idioms.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <ul>
+    <li><strong><a href="https://github.com/kacper-daftcode/cubit"><code>cubit</code></a> (SASS Cost Model &amp; Instruction Selector):</strong> Pair cycle latency with a <strong>TDP-wall Joule table</strong> built strictly from certified iso-clock <code>pJ_dyn</code> (<code>B300 @ 2,031 MHz</code>, <code>SM120</code> uncapped controls) and exact TDP-capped <code>pJ_total</code>. Prioritize <code>UIMAD</code>/<code>UIADD3</code> (<code>12–15×</code> lower warp dynamic energy than vector <code>IMAD</code>/<code>IADD3</code>), <code>MUFU.TANH</code> (SiLU #1 on both dies), <code>CREDUX.MAX.F32</code> (B300 <code>2.47×</code>, <code>−54.1%</code> J), <code>HFMA2.BF16</code> (<code>+15.2%</code> B300 / <code>+26.5%</code> SM120), and per-arch SMEM staging (<code>2×STS.64</code> XOR-8 on <code>sm_103a</code> vs <code>STS.128</code> on <code>sm_120a</code>). Never emit inline <code>ld.global.cg</code> inside loops without a <code>"memory"</code> clobber and loop-varying address dependency.</li>
+    <li><strong><a href="https://github.com/kacper-daftcode/vLLM-Moet"><code>vLLM-Moet</code></a> (B300 Dual-Die Placement &amp; Shadow Budgeting):</strong> (1) <strong>Exploit B300 Peer-L2 Clean Replication, Pin Writes to Home Die:</strong> Shared read-only tables/weights (<code>≤ 32 MiB/die</code>) replicate into local peer-L2 automatically at <code>21.96 TB/s</code> and <code>+0.48 pJ/B</code>, whereas cross-die writes (<code>STG.CG</code>) and dirty coherence traffic cut bandwidth <code>1.72×</code>, surge <code>+99.01 W</code>, and cost <code>123.25 pJ/B</code> (<code>76.5%</code> of HBM3e) — pin MoE scatter/epilogue writes and Split-K accumulators to <code>ATOMG</code>-mapped home-die SMs (<code>76+72</code>). (2) <strong>Budget Shadow Warps Under TDP:</strong> Keep FP32 shadow compute out of <code>tcgen05</code> loops (<code>−9.03% / −162.4 TF</code> at <code>0.00%</code> cycles) and heavy <code>MUFU</code> shadow loops off SM120 <code>HMMA</code> (<code>−21.67% / −95.7 TF</code>); hoist uniform loop/expert indexing to <code>UDP</code> (<code>+3.96% / +66.4 TF</code> B300; <code>+4.82–8.04%</code> SM120), park idle warps in <code>NANOSLEEP</code>/<code>BAR.SYNC</code>, and keep reused activations in 0-way SMEM (<code>R ≥ 4</code>) or recompute (<code>R ≤ 2</code>) — never spill reusable tiles to L2!</li>
+  </ul>
+
+  <h2><span class="idx">07</span> Measurement &amp; Compiler Hygiene, Honest Boundaries &amp; Sanitizer Matrix</h2>
+  <div class="callout amber">
+    <div class="callout-title">Four Critical Methodology &amp; Compiler Pitfalls Audited Before Publication</div>
+    <p>
+      <strong>1. Why <code>ATOMG.ADD</code> (Never <code>LDG.E.CG</code>) Is Mandatory for B300 Die Classification:</strong> Because B300 transparently caches clean cross-die reads (<code>≤ 32 MiB/die</code>) inside local peer-L2 across all 7 load modifiers (<code>673.9c → 292.5c</code>), clean read-only latency probes reflect intra-die L2 partition affinity rather than NV-HBI hops and generate <code>0%</code> steady-state cross-die traffic. Every NV-HBI number in §02 is certified on <code>100%</code> <code>ATOMG.ADD</code> home-die maps (<code>76+72</code> SMs, <code>24,576+24,576</code> blocks, <code>+407.4 cyc</code>) and verified to <code>1.8%</code> linearity via <code>RW50</code>.<br>
+      <strong>2. Defeating Silent LLVM LICM Hoisting on <code>ld.global.cg</code>:</strong> Auditing <code>cuobjdump</code> SASS caught that omitting a <code>"memory"</code> clobber and loop-varying offset allows <code>nvcc</code>/LLVM LICM to silently hoist <code>LDG.E.128</code> out of multi-pass reuse loops and fold loads via store-to-load forwarding. Every Case 2 number in §05 uses SASS-verified <code>C2_L2_FIXED</code> (all <code>4×(R−1)</code> <code>LDG.E.128</code> inside the <code>r</code>-loop, <code>0/256</code> bit-exact, <code>MemW = 37.0 W</code>), proving <code>C2_SMEM</code> wins both cycles and wall-clock at <code>R = 4, 8</code> on both chips while only SM120 <code>R = 2</code> (<code>C2_RECOMP_R2</code>) survives as a true inversion.<br>
+      <strong>3. Strict Iso-Clock <code>pJ_dyn</code> Discipline &amp; Stall-Gated Baselines:</strong> Subtracting boost-clock <code>P_nop_active</code> from TDP-throttled workloads (<code>TC_*</code> on B300; <code>19/30</code> pipes including full-chip <code>L2_LOCAL</code> and <code>LDS128_0WAY</code> on SM120) understates dynamic energy by <code>1.60×–2.13×</code> due to <em>V</em>(<em>f</em>)<sup>2</sup> scaling and over-subtracted baseline power, while subtracting full-rate <code>NOP_ACTIVE</code> from <code>96%</code>-stalled <code>LDS128_32WAY</code> hides its true <code>2.02×</code> dynamic penalty above idle. Always use exact <code>pJ_total</code> under TDP caps and reserve <code>pJ_dyn</code> strictly for uncapped iso-clock runs.<br>
+      <strong>4. Clean-Room Sanitizer &amp; Telemetry Hygiene:</strong> All binaries verified with <strong><code>0 LDL/STL</code> spills</strong>; all steady-state NVML captures ran <code>≥ 6.85 s</code> (<code>≥ 7.29–7.38 s</code> re-verified) with <code>100%</code> read-only telemetry (zero clock/power mutations) and <code>|PollW − EngW| ≤ 0.45–1.04%</code>; and all 4 clean-room B300 <a href="https://docs.nvidia.com/compute-sanitizer/ComputeSanitizer/index.html"><code>compute-sanitizer --tool memcheck</code></a> suites (<code>rt_attack1_steady_b300</code>, <code>rt_attack2_b300</code>, <code>rt_attack3_b300</code>, <code>rt_attack4_b300</code>) passed with <strong><code>0 errors</code></strong>.
+    </p>
+  </div>
+
+  <div class="post-nav">
+    <a href="../index.html">← all notes</a>
+    <a href="../card.html?card=25">x-card #027 · sass energy atlas &amp; tdp inversions →</a>
+  </div>
+</article>
+
+<footer class="footer">
+  <div class="footer-inner">
+    <div>blackwellsmatter.com · #027 · 2026-12-13</div>
+    <div class="footer-links">
+      <a href="../index.html">notes</a>
+      <a href="../card.html?card=25">x-card</a>
+      <a href="https://github.com/kacper-daftcode/cubit">cubit</a>
+      <a href="https://github.com/kacper-daftcode/blackwell-isa">blackwell-isa</a>
+      <a href="https://github.com/kacper-daftcode/vLLM-Moet">vLLM-Moet</a>
+      <a href="mailto:kacper@daftcode.com">kacper@daftcode.com</a>
+    </div>
+  </div>
+</footer>
+<!--/email_off-->
+</body>
+</html>

@@ -70,6 +70,10 @@
     <button class="tab-btn" data-card="19" onclick="setCard(19, this)">#021 · L2::64B −154 W &amp; NA Rescue</button>
     <button class="tab-btn" data-card="20" onclick="setCard(20, this)">#022 · Deep TMA Forensics</button>
     <button class="tab-btn" data-card="21" onclick="setCard(21, this)">#023 · 7/8 STS128, Quad &amp; Yield=0</button>
+    <button class="tab-btn" data-card="22" onclick="setCard(22, this)">#024 · RF, Zero-Snoop RFC &amp; 128b URF</button>
+    <button class="tab-btn" data-card="23" onclick="setCard(23, this)">#025 · Async Fences, Litmus &amp; DSMEM</button>
+    <button class="tab-btn" data-card="24" onclick="setCard(24, this)">#026 · GigaThread, TMEM CILP &amp; P+D</button>
+    <button class="tab-btn" data-card="25" onclick="setCard(25, this)">#027 · SASS pJ, NV-HBI &amp; TDP</button>
   </div>
   <div style="color: var(--dim);">Tip: append <code>?clean=1</code> for chrome-free 16:9 X screenshot</div>
 </div>
@@ -374,6 +378,54 @@ const CARDS = [
       ["1.00 → 1.92", "1-BIT SM120 YIELD=0", "hi[45] 1→0 on FFMA: −45.9..−47.8% wall (+0.40% solo)", false],
     ],
     foot: "HGX B300 sm_103a (148 SM) · RTX PRO 6000 sm_120a (188 SM) · 6/6 memcheck 0 err · 0 spills · RedTeam-E verified · 2026-12-13"
+  },
+  {
+    credit: "note #024 · 2-bank rf & 1-insn overlap · zero write-snoop rfc · 128b urf quads (#020 errata) · ffma2 & real lds.128",
+    title: "Zero-Write-Snoop RFC, 128b URF Quads & Real LDS.128 Audit",
+    sub: "Confirms Huerta et al. (MICRO'25) on Blackwell · ALL pipes stale @ S≥6 + self Rd.reuse · UR[4k:4k+3] single port (#020 errata) · FFMA2 3c→2c · +37.8% LDS.128 & −5.99% pJ TDP",
+    cols: [
+      ["0 Write-Snoop", "UNIVERSAL RFC HAZARD", "ALL pipes + self Rd.reuse stale @ S≥6 · h0 flushes", true],
+      ["128b URF Quad", "SINGLE UR[4k:4k+3] PORT", "II = max(II_ALU, |{UR>>2}|) · #020 errata r_64→r_128", false],
+      ["3c→2c · 5c→4c", "FFMA2 & IMAD.WIDE WALLS", "B300 FFMA2 1 .reuse rescues · IMAD.WIDE 0 src2 dedup", false],
+      ["+37.8% · −5.99%", "REAL LDS.128 & 400W TDP", ".reuse +33.7–37.8% SMEM · +14.1% iso → +6.4% TDP", false],
+    ],
+    foot: "HGX B300 sm_103a (148 SM, CUDA 13.3) · RTX PRO 6000 sm_120a (188 SM, CUDA 13.2) · 0 memcheck err · 2026-12-13"
+  },
+  {
+    credit: "note #025 · async proxy fences · 7-class silicon litmus · 6.60× dsmem chasm · dual-die atomic resonance",
+    title: "Blackwell Async Proxy Fences, 7-Class Litmus & 6.60× DSMEM",
+    sub: "MEMBAR.{ALL,SC}.CTA corrupts TMA/MMA (FENCE.VIEW.ASYNC.S=0) · proxy.alias SYS+IVALL wipes L1D 3.81× · 5.81 vs 0.87 TB/s DSMEM · FIFO Ticket cures CAS resonance",
+    cols: [
+      ["MEMBAR ≠ ASYNC", "L2 LIVE CORRUPTION", "MEMBAR.{ALL,SC}.CTA fails 3.8–26% · FENCE.S=0", true],
+      ["1,643c · 3.81×", "PROXY.ALIAS & IVALL WIPE", "alias→MEMBAR.SC.SYS+IVALL · 64 KB L1D 3.75–3.81×", false],
+      ["6.60× · 0.013", "DSMEM CHASM & TICKET CURE", "5.81 vs 0.87 TB/s · CAS Gini 0.297/∞ → FIFO 0.013", false],
+      ["17.27 · 3.57×", "FAIR ZERO-TAIL WORKLOADS", "B300 TMA 17.27 vs SM120 CP.ASYNC 8.64 · 2.54×1.40", false],
+    ],
+    foot: "HGX B300 sm_103a (148 SM, CUDA 13.3) · RTX PRO 6000 sm_120a (188 SM, CUDA 13.2) · 0 memcheck err · 2026-12-13"
+  },
+  {
+    credit: "note #026 · gigathread pile-up & cl=4 · b300 tmem cilp (34×) · shared workqueues · prefill+decode 3-ch audit",
+    title: "GigaThread Pile-Up, 34× TMEM CILP & 3-Ch P+D Isolation",
+    sub: "B300 TMEM +0.436 µs/c restore (+223.9 vs +6.5 µs, Q −11.5%) · 4.88× real pile-up & 132-SM cl=4 · K=C WQ & StaticPers 6.8 ms vs CLC · B300 5-GPC Mem/Comp split & SM120 Pareto",
+    cols: [
+      ["34× · −11.5%", "B300 TMEM CILP CLIFF", "+0.436 µs/c (+224 vs +6.5 µs) · 524.7 µs · 0 err", true],
+      ["4.88× · 132 SM", "GIGATHREAD & CL=4 CLIFF", "Real Comp/DRAM pile-up (cured 1.00×) · 16 str.", false],
+      ["C Pool · 6.8 ms", "WORKQUEUE & MEGATRON", "K=C stalls prio=−5 · StaticPers vs CLC ~500 µs", false],
+      ["3-Ch · Pareto", "PREFILL+DECODE AUDIT", "B300 5-GPC Mem +6.7%/Comp −6.7% · SM120 Pareto", false],
+    ],
+    foot: "HGX B300 sm_103a (148 SM, R580) · RTX PRO 6000 sm_120a (188 SM, R610) · 0 LDL/STL · 0 memcheck err · 2026-12-13"
+  },
+  {
+    credit: "note #027 · sass pj atlas · dual b300 nv-hbi law · 0%-cycle power theft · certified tdp inversions",
+    title: "Blackwell SASS pJ Atlas, NV-HBI Write Tax & TDP Inversions",
+    sub: "SM120 12-SM ≈ B300 FFMA (11.7 vs 11.8 pJ) · Peer-L2 +0.48 vs STG XDIE +39.8 pJ/B · −9.0%/−21.7% shadow theft · 3 certified SM120 inversions",
+    cols: [
+      ["11.7 vs 11.8 pJ", "ISO-CLOCK SASS ATLAS", "1.0% 4NP parity · 1.60× / 1.89–2.13× V²f bias", true],
+      ["+39.8 pJ/B dyn", "DUAL B300 NV-HBI LAW", "STG XDIE +64.0 tot (+99 W) · warm LDG +0.48", false],
+      ["−9.0% · −21.7%", "SHADOW POWER THEFT", "B300 FFMA −162 TF @ 0%c · SM120 TANH −96 TF", false],
+      ["+21% cyc → +4.8%", "3 TDP-WALL INVERSIONS", "SM120 UIMAD, RECOMP_R2 (+24%), POLY (+8%)", false],
+    ],
+    foot: "HGX B300 sm_103a (148 SM, 1,100 W) · RTX PRO 6000 sm_120a (188 SM, 400 W) · Read-Only NVML · 0 memcheck err · 2026-12-13"
   }
 ];
 

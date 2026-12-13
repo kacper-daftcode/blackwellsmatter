@@ -1,0 +1,673 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>#026 Blackwell GigaThread Pile-Up, B300's 34× Asymmetric TMEM CILP Restore Cliff, Shared Workqueues &amp; 3-Channel Prefill+Decode Isolation — blackwellsmatter.com</title>
+<meta name="description" content="Bare-metal scheduling, preemption, and spatial-isolation characterization of NVIDIA HGX B300 (sm_103a, 148 SMs, CUDA 13.3, R580) vs RTX PRO 6000 Blackwell (sm_120a, 188 SMs, CUDA 13.2, R610): GigaThread stateless breadth-first placement (B300 N&lt;=8 100% Die-1, ±0.7% NV-HBI BW), real compute/512 MiB DRAM greedy-drain pile-up (4.84–4.88x B300 / 4.69–4.72x SM120, cured to 1.00–1.05x by 1 CTA/SM or GreenCtx), B300 cluster_size=4 132-SM ceiling (16 stranded, 2.00x cliff @ 136); B300 256 KB/SM TMEM asymmetric CILP restore cliff (+0.436 us/col R^2=0.99999, +223.9 us restore vs +6.5 us save = 34x gap, 524.7 us total, monotonic quantum theft 2.083-&gt;1.844 ms [-11.5%], 0 bit errors across 106.4 MiB, linear 1-SM scaling); shared C=CUDA_DEVICE_MAX_CONNECTIONS HW workqueues (K=8 stalls prio=-5 @ 1.2 ms), R580 vs R610 divergence, Megatron-LM#5105 falsification on static persistent 100% SMEM &amp; 100% RF kernels (6.8 ms stall vs CLC ~500 us); and 3-channel Prefill+Decode isolation audit with unconfounded matched-40-CTA B300 GPC-fracture dichotomy (+6.3–6.7% compute tax vs +1.9–6.7% memory gain) and honest zero-tail SM120 MPS vs GreenCtx Pareto frontier.">
+<link rel="stylesheet" href="../assets/style.css?v=3">
+<script src="../assets/site.js?v=3" defer></script>
+</head>
+<body>
+<!--email_off-->
+
+<header class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="../index.html">blackwellsmatter<span>.com</span></a>
+    <div class="nav-right">
+      <nav class="nav-links">
+        <a href="../index.html#posts" class="active">notes</a>
+        <a href="../index.html#tools">tools</a>
+        <a href="../card.html">cards</a>
+      </nav>
+      <div class="measured-pill"><span class="dot-live"></span>MEASURED</div>
+    </div>
+  </div>
+</header>
+
+<article class="article">
+  <div class="article-crumb"><a href="../index.html">← blackwellsmatter.com</a> / #026 · 2026-12-13</div>
+
+  <header class="article-head">
+    <div class="article-kicker">
+      <span>note #026 · gigathread pile-up &amp; cl=4 · b300 tmem cilp (34×) · shared workqueues · prefill+decode 3-channel audit</span>
+      <span>hgx b300 sm_103a (148 sm, cuda 13.3, r580) · rtx pro 6000 sm_120a (188 sm, cuda 13.2, r610) · 0 ldl/stl</span>
+    </div>
+    <h1 class="article-title">Blackwell GigaThread Pile-Up, B300's <code>34×</code> Asymmetric TMEM CILP Restore Cliff, Shared Workqueues &amp; 3-Channel Prefill+Decode Isolation</h1>
+    <p class="article-sub">B300 breadth-first N≤8 100% Die-1 (±0.7% NV-HBI) · real compute &amp; 512 MiB DRAM greedy-drain pile-up (4.84–4.88× B300 / 4.69–4.72× SM120, cured to 1.00–1.05×) · B300 cl=4 132-SM ceiling (16 stranded → 2.00× @ 136) · B300 256 KB/SM TMEM CILP linear +0.436 µs/col restore (+223.9 vs +6.5 µs save, 524.7 µs tot, −11.5% quantum theft, 0 bit err across 106.4 MiB) · shared C=CUDA_DEVICE_MAX_CONNECTIONS pool (K=8 stalls prio=−5) · Megatron-LM#5105 fails on 100%-SMEM &amp; 100%-RF static persistent (6.8 ms vs CLC ~500 µs) · 3-channel Prefill+Decode audit: B300 matched-40-CTA GPC dichotomy (Compute −6.3–6.7% vs Memory +1.9–6.7%) &amp; honest zero-tail SM120 MPS vs GreenCtx Pareto (+30.1% Dec @ −12.0% Pref)</p>
+    <div class="telemetry-grid">
+      <div><div class="t-val em">34× · −11.5%</div><div class="t-lbl">B300 TMEM CILP CLIFF</div><div class="t-sub">+0.436 µs/col (+223.9 µs restore vs +6.5 µs save) · 524.7 µs · Q 2.083→1.844 ms</div></div>
+      <div><div class="t-val">4.88× · 132 SM</div><div class="t-lbl">GIGATHREAD &amp; CL=4 CLIFF</div><div class="t-sub">Real compute/DRAM pile-up (cured 1.00–1.05×) · B300 16 stranded → 2.00× @ 136</div></div>
+      <div><div class="t-val">C Pool · 6.8 ms</div><div class="t-lbl">WORKQUEUE &amp; MEGATRON</div><div class="t-sub">K=C stalls prio=−5 (1.2 ms) · StaticPers SMEM/RF 6.8 ms vs CLC ~500 µs</div></div>
+      <div><div class="t-val">3-Ch · Pareto</div><div class="t-lbl">PREFILL+DECODE AUDIT</div><div class="t-sub">B300 5-GPC Mem +1.9–6.7% vs Comp −6.7% · SM120 MPS +30.1% Dec @ −12.0% Pref</div></div>
+    </div>
+  </header>
+
+  <h2><span class="idx">01</span> GigaThread Breadth-First Law, Real-Workload Greedy-Drain Pile-Up &amp; Floor-Swept Cluster Wave Cliffs</h2>
+  <p>
+    Production LLM inference engines increasingly co-locate latency-sensitive Decode, MoE dispatch, and collective communication kernels alongside saturating Prefill GEMMs on datacenter <strong>HGX B300 SXM6 AC (<code>sm_103a</code>, <code>148</code> SMs = <code>Die 0: 76</code> + <code>Die 1: 72</code>, <code>126.5 MiB</code> L2, <code>288 GB</code> HBM3e, <code>1100 W</code> TDP, CUDA <code>13.3 V13.3.73</code>, Driver <code>580.126.09</code>)</strong> and workstation <strong>RTX PRO 6000 Blackwell (<code>sm_120a</code>, <code>188</code> SMs, <code>128 MiB</code> L2, <code>96 GB</code> GDDR7, <code>400 W</code> TDP, CUDA <code>13.2</code>, Driver <code>610.43.02</code>)</strong>. While prior notes mapped on-SM pipes (<a href="b300-halved-l1-icache-udp-port-and-16-bssy.html">Note #020</a>), CLC arbiters (<a href="blackwell-clc-arbiter-nanosleep-and-defer-blocking.html">Note #017</a>), and B300's <code>15/16</code> GPC clock stretcher (<a href="b300-15-16-gpc-clock-stretcher-ce-l2-and-vmm.html">Note #016</a>), the chip-wide <strong>GigaThread CTA dispatcher, hardware Compute Instruction-Level Preemption (CILP) engine, host-to-GPU workqueue arbiter, and multi-channel spatial interference paths</strong> remain largely undocumented at the silicon level. Every measurement below comes from clean-room zero-spill (<code>0 LDL/STL</code> across all <code>8</code> binaries) probes passing <code>compute-sanitizer --tool memcheck</code> with <code>0 errors</code> on B300.
+  </p>
+
+  <h3>Stateless Breadth-First Placement &amp; B300's <code>100%</code> Die-1 Small-Grid Bias</h3>
+  <p>
+    Isolated single-grid launches follow a deterministic, stateless breadth-first hardware scan order across SMs. On <strong>SM120 (<code>188</code> SMs)</strong>, small grids always land sequentially starting at <code>SM 0..7</code> (<code>N = 1..16 → [0..15]</code>). On <strong>dual-die B300 (<code>148</code> SMs)</strong>, however, GigaThread starts inside harvested Die 1 at <strong><code>SM 142..147, 0, 1</code></strong>: <code>N = 1</code> lands on <code>[142]</code>, <code>N = 4</code> on <code>[142..145]</code>, and <strong><code>N = 8</code> lands <code>100%</code> on Die 1 (<code>D0 = 0, D1 = 8</code>)</strong>; even at <code>N = 16</code>, placement stays skewed <strong><code>75%</code> Die 1 (<code>D0 = 4, D1 = 12</code>)</strong>. Verifying small-grid DRAM reads with a non-zero PRNG XOR checksum (<code>0xdc000000</code>) confirms that this <code>N ≤ 8</code> Die-1 concentration imposes <strong>zero measurable NV-HBI bandwidth penalty (<code>±0.7%</code>)</strong> when streaming cold memory.
+  </p>
+
+  <h3>Real-Workload Greedy-Drain Pile-Up (<code>4.84–4.88×</code> B300 / <code>4.69–4.72×</code> SM120)</h3>
+  <p>
+    Breadth-first placement breaks catastrophically whenever a sub-chip victim kernel with multi-CTA occupancy (<code>8 CTA/SM</code>, matched <code>128</code> threads/CTA, <code>3</code>-round median) queues behind a saturating full-chip kernel (<code>1×SM</code>, zero artificial skew, zero <code>%globaltimer</code> busy-spins!) inside the same CUDA context. Because the first handful of SMs to finish draining Kernel A immediately free <code>100%</code> of their register/SMEM capacity, GigaThread greedily packs up to <code>8</code> victim CTAs onto those earliest-draining SMs rather than waiting microseconds for the remaining chip to finish:
+  </p>
+
+<pre class="ascii-diagram"><span class="kw">GigaThread Greedy-Drain Pile-Up vs Cures</span> (<code>rt_j1_pileup_cluster</code> · Matched 128t/CTA · Zero-Spin Real Workloads)
+
+  <span class="rd">Same Context (Victim occ = 8 CTA/SM queued behind saturating 1×SM FixedComp or 512 MiB Cold DRAM):</span>
+    Earliest-finishing 10–16 SMs drain first ──► GigaThread packs 8 victim CTAs/SM onto just 10–16 SMs!
+    Result: <span class="rd">4.84–4.88× slowdown on B300</span> (16 / 10 uSMs, max=8) · <span class="rd">4.69–4.72× on SM120</span> · 1.50× / 1.89× on VicMem
+
+  <span class="hi">Two Exact Silicon Cures:</span>
+    1) Cap Victim Occupancy to <span class="hi">1 CTA/SM</span> (via SMEM/reg floor) ──► forces breadth-first spread: <span class="hi">1.00–1.05× B300 · 1.01–1.02× SM120</span>
+    2) Launch Victim in a <span class="hi">Disjoint Green Context</span>             ──► isolated SM pool, zero tail:  <span class="hi">1.00× B300 · 1.01× SM120</span></pre>
+
+  <h3>Floor-Swept Hardware Cluster Wave Ceilings (<code>cluster_size = 4</code> &amp; <code>8</code>)</h3>
+  <p>
+    Blackwell thread-block clusters cannot span across GPC boundaries. Consequently, every harvested GPC whose active SM count is not evenly divisible by <code>cluster_size</code> permanently strands remainder SMs during Wave-1 dispatch. On <strong>B300 (<code>148</code> SMs)</strong>, launching a <code>cluster_size = 4</code> persistent kernel caps Wave 1 at exactly <strong><code>132</code> SMs (<code>33</code> clusters, <code>300.2 µs</code>)</strong>, stranding <strong><code>16</code> SMs (<code>[64, 65, 122..129, 142..147]</code>)</strong>; requesting just one extra cluster (<code>N = 136</code>, or any of <code>136, 140, 144, 148</code>) immediately triggers a <strong><code>2.00×</code> Wave-2 cliff (<code>600.4 µs</code>)</strong>. At <code>cluster_size = 8</code>, B300's Wave-1 ceiling drops to <strong><code>120</code> SMs (<code>28</code> stranded, <code>300.3 µs</code> → <code>600.4 µs</code> at <code>N = 128</code>)</strong>.
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>GigaThread Mechanism (<code>rt_j1_pileup_cluster</code>, <code>0 LDL/STL</code>)</th>
+        <th class="num">B300 (<code>sm_103a</code>, 148 SMs)</th>
+        <th class="num">SM120 (<code>sm_120a</code>, 188 SMs)</th>
+        <th>Verified Hardware Law</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Single-grid breadth-first start (<code>N = 1..8</code> / <code>16</code>)</td>
+        <td class="num"><code>[142..147,0,1]</code> (<code>100%</code> Die-1) / <code>75%</code></td>
+        <td class="num"><code>[0..7]</code> / <code>[0..15]</code></td>
+        <td>Stateless scan; B300 <code>N≤8</code> <code>±0.7%</code> NV-HBI (XOR <code>0xdc000000</code>)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>Pile-Up:</strong> <code>FixedComp 1×SM → VicComp 8CTA</code></td>
+        <td class="num"><strong><code>4.84×</code></strong> (<code>16</code> uSMs, <code>max=8</code>)</td>
+        <td class="num"><strong><code>4.69×</code></strong></td>
+        <td>Zero-spin uniform compute drains unevenly → greedy pack</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>Pile-Up:</strong> <code>DRAM512 → VicComp 8CTA</code></td>
+        <td class="num"><strong><code>4.88×</code></strong> (<code>10</code> uSMs)</td>
+        <td class="num"><strong><code>4.72×</code></strong></td>
+        <td>Cold <code>512 MiB</code> DRAM jitter amplifies pile-up to <code>10</code> SMs</td>
+      </tr>
+      <tr>
+        <td><strong>Pile-Up:</strong> <code>DRAM512 → VicMem 8CTA</code></td>
+        <td class="num"><code>1.50×</code></td>
+        <td class="num"><code>1.89×</code></td>
+        <td>Memory-bound victim still pays <code>1.50–1.89×</code> SM serialization</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>Cure 1 / Cure 2:</strong> <code>1 CTA/SM</code> cap · Disjoint GreenCtx</td>
+        <td class="num"><strong><code>1.00–1.05×</code> · <code>1.00×</code></strong></td>
+        <td class="num"><strong><code>1.01–1.02×</code> · <code>1.01×</code></strong></td>
+        <td><code>1 CTA/SM</code> blocks packing; GreenCtx isolates SM pool</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>Cluster Wave Cliff:</strong> <code>cluster_size = 4</code></td>
+        <td class="num"><strong><code>132</code> SMs</strong> (<code>16</code> str. → <code>600.4 µs</code> @ <code>136</code>)</td>
+        <td class="num"><code>184</code> SMs (<code>4</code> str. → <code>600.3 µs</code> @ <code>188</code>)</td>
+        <td>B300 stranded <code>[64,65,122..129,142..147]</code>; <strong><code>2.00×</code> cliff!</strong></td>
+      </tr>
+      <tr>
+        <td><strong>Cluster Wave Cliff:</strong> <code>cluster_size = 8</code></td>
+        <td class="num"><strong><code>120</code> SMs</strong> (<code>28</code> str. → <code>600.4 µs</code> @ <code>128</code>)</td>
+        <td class="num"><code>176</code> SMs (<code>12</code> str. → <code>2.00×</code> @ <code>184</code>)</td>
+        <td>Always cap persistent B300 grids to <code>132</code> (<code>cl=4</code>) or <code>120</code> (<code>cl=8</code>)</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2><span class="idx">02</span> B300's <code>256 KB/SM</code> TMEM Asymmetric CILP Restore Cliff (<code>34×</code> Gap) &amp; Monotonic Runlist Quantum Theft</h2>
+  <p>
+    When two separate OS processes share a Blackwell GPU without MPS, the hardware runlist scheduler time-slices them using <strong>Compute Instruction-Level Preemption (CILP)</strong> on a fixed hardware quantum. Prior academic work — <a href="https://samarthnarang.com/papers/narang-understudy-2026.pdf"><strong>Understudy</strong> (Narang, 2026)</a> on a 34-SM RTX PRO 2000 Blackwell workstation GPU (which lacks Tensor Memory) and <a href="https://www.usenix.org/system/files/atc25-fan.pdf"><strong>GPreempt</strong> (Fan et al., USENIX ATC'25)</a> — already established the <code>~2.0–2.1 ms</code> hardware time-slice quantum (<code>2<sup>21</sup> ns = 2.097 ms</code>) and baseline linear save/restore scaling with register file and shared memory footprint.
+  </p>
+  <p>
+    Datacenter <strong>B300 (<code>sm_103a</code>, <code>148</code> SMs)</strong>, however, adds <strong><code>256 KB/SM</code> (<code>37.0 MiB</code> chip-wide, <code>512</code> columns)</strong> of dedicated <strong>Tensor Memory (TMEM)</strong> backing <code>tcgen05.mma</code>. Sweeping <code>tcgen05.alloc</code> across <code>{0, 64, 128, 256, 512}</code> columns in a unified zero-spill binary (<code>rt_j2_tmem_sweep_b300</code>, <code>0 LDL/STL</code>, verifying both Warp-0 and Warp-4 controls plus active <code>tcgen05.mma</code> preemption with <strong><code>0</code> bit errors across all <code>106.4 MiB</code></strong> of full-chip TMEM + RF + SMEM state) exposes two dramatic datacenter-only silicon anomalies:
+  </p>
+  <ol>
+    <li><strong><code>34×</code> Asymmetric Save-vs-Restore TMEM Cliff (<code>+0.436 µs/col</code>, <code>R² = 0.99999</code>):</strong> Context <strong>save (<code>T_save</code>)</strong> barely moves across the entire <code>37.0 MiB</code> TMEM allocation — rising only <strong><code>+6.5 µs</code></strong> (<code>148.6 → 155.1 µs</code>, <code>~5.7 TB/s</code> incremental save rate). Context <strong>restore (<code>T_restore</code>)</strong>, by contrast, climbs strictly linearly at <strong><code>+0.436 µs/col</code></strong> (<code>145.7 → 173.5 → 201.2 → 257.4 → 369.6 µs</code>, <strong><code>+223.9 µs</code></strong>, <code>~165 GB/s</code> incremental restore rate), pushing full switch latency to <strong><code>524.7 µs</code></strong> (<code>523.9 µs</code> during active <code>tcgen05.mma</code>) with post-restore SM skew surging to <code>55.9–73.5 µs</code>!</li>
+    <li><strong>Monotonic Active Quantum Theft (<code>2.083 → 1.844 ms</code>, <code>−11.5%</code>):</strong> Across the entire column sweep, non-TMEM Tenant B retains a flat <code>2.080–2.085 ms</code> active slice, while TMEM-holding Tenant A's active execution quantum shrinks monotonically in lockstep with <code>ΔT_restore</code>: <code>2.083 ms</code> (<code>M0</code>) / <code>2.070 ms</code> (<code>0c</code>) → <code>2.053</code> (<code>64c</code>) → <code>2.015</code> (<code>128c</code>) → <code>1.968</code> (<code>256c</code>) → <strong><code>1.844 ms</code> (<code>512c</code>, <code>−239 µs</code> = <code>−11.5%</code>)</strong>. The runlist timer starts ticking before the asymmetric TMEM restore drains, charging the entire <code>+224 µs</code> restore stall directly against the TMEM process's own time-slice!</li>
+    <li><strong>Linear Per-SM TMEM Restore Rate (Zero Fixed Microcode Floor):</strong> Testing a single active SM (<code>grid = 1</code>) across <code>{0, 64, 512}</code> columns yields <code>T_restore = 126.1 µs</code> (<code>0c</code>), <code>138.4 µs</code> (<code>64c</code>, <code>+12.3 µs</code>), and <code>204.5 µs</code> (<code>512c</code>, <code>+78.4 µs</code>) — proving restore scales linearly with allocated columns at <strong><code>~0.153 µs/col</code> (<code>3.3 GB/s</code> per SM)</strong> rather than paying a fixed microcode entry penalty.</li>
+  </ol>
+
+  <figure>
+    <img src="../assets/figs/fig_tmem_cilp_restore_and_gigathread_pileup.png" alt="B300 TMEM asymmetric CILP restore cliff across 0 to 512 columns with monotonic quantum theft inset alongside GigaThread real-workload greedy-drain pile-up and cluster wave-2 cliffs">
+    <figcaption><strong>Figure 1.</strong> <em>Left (A):</em> B300 <code>256 KB/SM</code> TMEM column-scaling CILP sweep (<code>0 LDL/STL</code>, <code>0</code> bit errors across <code>106.4 MiB</code>): <code>T_save</code> stays flat (<code>+6.5 µs</code>) while <code>T_restore</code> scales strictly linearly at <code>+0.436 µs/col</code> (<code>R² = 0.99999</code>) to <code>369.6 µs</code> (<code>+223.9 µs</code>, <code>34×</code> Save-vs-Restore gap, <code>524.7 µs</code> total), matched identically under active <code>tcgen05.mma</code> (<code>369.2 µs</code>); 1-SM restore scales linearly at <code>~0.153 µs/col</code> (<code>3.3 GB/s/SM</code>). <em>Inset:</em> Monotonic active quantum theft steals <code>−11.5%</code> (<code>2.083 → 1.844 ms</code>) from TMEM Tenant A while Tenant B stays flat at <code>2.080–2.085 ms</code>. <em>Right (B):</em> Real zero-spin GigaThread greedy-drain pile-up (<code>4.84–4.88×</code> B300 / <code>4.69–4.72×</code> SM120, cured to <code>1.00–1.05×</code> by <code>1 CTA/SM</code> or disjoint GreenCtx) and floor-swept <code>cluster_size = 4</code> Wave-2 cliffs (<code>2.00×</code> at <code>N = 136</code> B300 / <code>188</code> SM120).</figcaption>
+  </figure>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Mode (<code>rt_j2_tmem_sweep_b300</code>, Unified Loop, <code>0</code> Spills)</th>
+        <th class="num">SMs</th>
+        <th class="num">TMEM/SM (Chip)</th>
+        <th class="num"><code>T_save</code> (µs)</th>
+        <th class="num"><code>T_restore</code> (µs)</th>
+        <th class="num"><code>ΔT_rest</code> vs <code>0c</code></th>
+        <th class="num"><code>T_switch</code> (µs)</th>
+        <th class="num"><code>PostSkw</code> (µs)</th>
+        <th class="num"><code>Q_A / Q_B</code> (ms)</th>
+        <th class="num">Err</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>M0_MINIMAL</code> (<code>32t</code>)</td>
+        <td class="num"><code>148</code></td>
+        <td class="num"><code>0</code></td>
+        <td class="num"><code>118.2</code></td>
+        <td class="num"><code>122.5</code></td>
+        <td class="num">—</td>
+        <td class="num"><code>240.5</code></td>
+        <td class="num"><code>10.7</code></td>
+        <td class="num"><code>2.083 / 2.083</code></td>
+        <td class="num"><code>0</code></td>
+      </tr>
+      <tr>
+        <td><code>M1_RF_256K</code> (<code>1024t</code>, <code>0</code> SMEM)</td>
+        <td class="num"><code>148</code></td>
+        <td class="num"><code>0</code></td>
+        <td class="num"><code>130.0</code></td>
+        <td class="num"><code>134.8</code></td>
+        <td class="num">—</td>
+        <td class="num"><code>264.8</code></td>
+        <td class="num"><code>11.8</code></td>
+        <td class="num">—</td>
+        <td class="num"><code>0</code></td>
+      </tr>
+      <tr>
+        <td><code>M2_COLS0_SMEM</code> (<code>W4</code> / <code>W0</code> ctrl)</td>
+        <td class="num"><code>148</code></td>
+        <td class="num"><code>0 KB</code> (<code>0 MiB</code>)</td>
+        <td class="num"><code>148.6 / 148.9</code></td>
+        <td class="num"><strong><code>145.7 / 146.3</code></strong></td>
+        <td class="num"><code>+0.0 / +0.6</code></td>
+        <td class="num"><code>294.0 / 295.3</code></td>
+        <td class="num"><code>15.2 / 14.9</code></td>
+        <td class="num"><code>2.070 / 2.082</code></td>
+        <td class="num"><code>0</code></td>
+      </tr>
+      <tr>
+        <td><code>TMEM_64c</code> (<code>tcgen05.alloc 64</code>)</td>
+        <td class="num"><code>148</code></td>
+        <td class="num"><code>32 KB</code> (<code>4.6 MiB</code>)</td>
+        <td class="num"><code>149.3</code></td>
+        <td class="num"><code>173.5</code></td>
+        <td class="num"><code>+27.8</code> (<code>0.434/c</code>)</td>
+        <td class="num"><code>322.8</code></td>
+        <td class="num"><code>27.1</code></td>
+        <td class="num"><code>2.053 / 2.082</code></td>
+        <td class="num"><code>0</code></td>
+      </tr>
+      <tr>
+        <td><code>TMEM_128c</code> (<code>tcgen05.alloc 128</code>)</td>
+        <td class="num"><code>148</code></td>
+        <td class="num"><code>64 KB</code> (<code>9.25 MiB</code>)</td>
+        <td class="num"><code>150.5</code></td>
+        <td class="num"><code>201.2</code></td>
+        <td class="num"><code>+55.5</code> (<code>0.434/c</code>)</td>
+        <td class="num"><code>351.7</code></td>
+        <td class="num"><code>34.5</code></td>
+        <td class="num"><code>2.015 / 2.085</code></td>
+        <td class="num"><code>0</code></td>
+      </tr>
+      <tr>
+        <td><code>TMEM_256c</code> (<code>tcgen05.alloc 256</code>)</td>
+        <td class="num"><code>148</code></td>
+        <td class="num"><code>128 KB</code> (<code>18.5 MiB</code>)</td>
+        <td class="num"><code>151.6</code></td>
+        <td class="num"><code>257.4</code></td>
+        <td class="num"><code>+111.7</code> (<code>0.436/c</code>)</td>
+        <td class="num"><code>409.6</code></td>
+        <td class="num"><code>48.7</code></td>
+        <td class="num"><code>1.968 / 2.080</code></td>
+        <td class="num"><code>0</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>TMEM_512c</code> IDLE</strong> (<code>W4</code> / <code>W0</code> ctrl)</td>
+        <td class="num"><code>148</code></td>
+        <td class="num"><code>256 KB</code> (<code>37.0 MiB</code>)</td>
+        <td class="num"><code>155.1 / 154.8</code></td>
+        <td class="num"><strong><code>369.6 / 367.6</code></strong></td>
+        <td class="num"><strong><code>+223.9</code></strong> (<code>0.437/c</code>)</td>
+        <td class="num"><strong><code>524.7 / 522.4</code></strong></td>
+        <td class="num"><code>68.1 / 73.5</code></td>
+        <td class="num"><strong><code>1.844</code> (<code>−11.5%</code>)</strong> / <code>2.084</code></td>
+        <td class="num"><code>0</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>TMEM_512c</code> ACTIVE <code>tcgen05.mma</code></strong></td>
+        <td class="num"><code>148</code></td>
+        <td class="num"><code>256 KB</code> (<code>37.0 MiB</code>)</td>
+        <td class="num"><code>154.8</code></td>
+        <td class="num"><strong><code>369.2</code></strong></td>
+        <td class="num"><strong><code>+223.5</code></strong> (<code>0.437/c</code>)</td>
+        <td class="num"><strong><code>523.9</code></strong></td>
+        <td class="num"><code>55.9</code></td>
+        <td class="num"><strong><code>1.844</code> (<code>−11.5%</code>)</strong> / <code>2.080</code></td>
+        <td class="num"><code>0</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><code>1SM_COLS0 / 64c / 512c</code> (linear 1-SM)</td>
+        <td class="num"><strong><code>1</code></strong></td>
+        <td class="num"><code>0 / 32 / 256 KB</code></td>
+        <td class="num"><code>131.9 / 132.6 / 136.1</code></td>
+        <td class="num"><strong><code>126.1 / 138.4 / 204.5</code></strong></td>
+        <td class="num"><strong><code>+0 / +12.3 / +78.4</code></strong></td>
+        <td class="num"><code>258.3 / 270.8 / 340.6</code></td>
+        <td class="num"><code>0.0</code></td>
+        <td class="num"><em><code>~0.153 µs/col</code> (<code>3.3 GB/s</code>)</em></td>
+        <td class="num"><code>0</code></td>
+      </tr>
+      <tr>
+        <td><em>SM120 Baseline (<code>M0 / M1 / M2</code>, no TMEM)</em></td>
+        <td class="num"><em><code>188</code></em></td>
+        <td class="num"><em>None</em></td>
+        <td class="num"><em><code>75.0 / 101.3 / 108.2</code></em></td>
+        <td class="num"><em><code>82.9 / 98.7 / 102.1</code></em></td>
+        <td class="num"><em>—</em></td>
+        <td class="num"><em><code>157.9 / 200.3 / 210.3</code></em></td>
+        <td class="num"><em><code>12.9–17.7</code></em></td>
+        <td class="num"><em><code>2.091 / — / 2.075</code></em></td>
+        <td class="num"><em><code>0</code></em></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2><span class="idx">03</span> Shared <code>CUDA_DEVICE_MAX_CONNECTIONS</code> Workqueue Pool, Driver R580 vs R610 &amp; <code>Megatron-LM#5105</code> Preemption Verdict</h2>
+  <p>
+    Training and serving frameworks routinely assign communication kernels (NCCL / NVSHMEM) to high-priority CUDA streams (<code>prio = -5</code>) while running compute on default streams (<code>prio = 0</code>), citing <a href="https://github.com/nvidia/megatron-lm/issues/5105"><strong>NVIDIA/Megatron-LM#5105</strong></a> and <a href="https://docs.nvidia.com/jax-toolbox/dev/performance-profiling/gpu-performance.md"><strong>NVIDIA JAX Toolbox</strong></a> guidance to tune <code>CUDA_DEVICE_MAX_CONNECTIONS</code> and expect high-priority preemption. Direct silicon probing across <code>MC ∈ {1, 2, 4, 8, 16, 32}</code> on B300 (R580) and SM120 (R610) exposes two hard hardware boundaries:
+  </p>
+
+  <h3>Exact 1:1 Shared Hardware Workqueue Pool (<code>K = C</code> Stalls <code>prio = -5</code> <code>100%</code>)</h3>
+  <p>
+    Both Blackwell GPUs allocate a single shared pool of exactly <strong><code>C = CUDA_DEVICE_MAX_CONNECTIONS</code></strong> hardware workqueues shared across <strong>all</strong> stream priorities — <code>prio = -5</code> does <em>not</em> receive a reserved queue! Whenever <code>K = C</code> low-priority streams hold pending <code>cudaStreamWaitEvent</code> barriers, every subsequent high-priority launch maps onto an already-blocked hardware queue and suffers <strong><code>100%</code> head-of-line (HoL) blocking</strong> across <code>lo→lo</code>, <code>lo→hi (-5)</code>, and <code>hi→hi</code> transitions. At the CUDA default <strong><code>MC = 8</code></strong>, holding <code>K = 8</code> low-priority event waits stalls a <code>prio = -5</code> kernel at <strong><code>1,207.6 µs</code> on B300</strong> and <strong><code>1,205.1 µs</code> on SM120</strong>.
+  </p>
+  <p>
+    We also isolated two sharp <strong>Driver R580 (B300 <code>580.126.09</code>) vs Driver R610 (SM120 <code>610.43.02</code>)</strong> workqueue divergences: (1) <code>CU_WORKQUEUE_SCOPE_GREEN_CTX_BALANCED</code> returns <strong><code>rc = 914</code> (unsupported)</strong> on B300 R580, whereas SM120 R610 supports it cleanly — dropping cross-GreenCtx workqueue aliases from <code>6/6</code> (<code>MC = 1</code>) → <code>2/6</code> (<code>MC = 2</code>) → <strong><code>0/6</code> (<code>MC ≥ 4</code>, <code>5.2 µs</code> latency)</strong>; and (2) launching a <code>6 × 50%-SM</code> burst at <code>MC = 1</code> triggers a <strong><code>5,150.6 µs</code> HoL stall on B300 R580</strong> versus <strong><code>152.9 µs</code> on SM120 R610</strong> (though an explicit <code>cudaStreamWaitEvent</code> barrier stalls <em>both</em> drivers at <code>4,745–4,747 µs</code>).
+  </p>
+
+  <h3>Exact Verdict on <code>Megatron-LM#5105</code>: Multi-Wave &amp; CLC Work (<code>~500 µs</code>); Static Persistent FAILS (<code>6.8 ms</code>, Zero Intra-Context CILP)</h3>
+  <p>
+    Does a <code>prio = -5</code> stream preempt a running kernel inside the same CUDA context? Our controlled <code>100%</code>-SMEM <em>and</em> <code>100%</code>-RF (<code>0 KB</code> SMEM) persistent-kernel matrix gives a definitive split verdict:
+  </p>
+
+<pre class="ascii-diagram"><span class="kw">Intra-Context High-Priority (prio = -5) Launch Latency Behind a 6.8 ms Compute Kernel</span> (B300 &amp; SM120):
+
+  MultiWave Compute   ──► prio=-5 cuts in at next wave boundary       ──► <span class="hi">483–545 µs</span>   (WORKS)
+  Blackwell CLC Loop  ──► clusterlaunchcontrol.try_cancel yields SM   ──► <span class="hi">497–553 µs</span>   (WORKS · <span class="hi">13.5× faster!</span>)
+  StaticPers SMEM100% ──► + Hi(32 KB SMEM): zero SMEM left, 0 CILP!   ──► <span class="rd">6,765–6,799 µs</span> (FAILS — full 6.8 ms stall!)
+  StaticPers RF100%   ──► + Hi(0 KB SMEM!): zero RF left, 0 CILP!     ──► <span class="rd">6,790–6,806 µs</span> (PROVES ZERO INTRA-CTX CILP!)</pre>
+
+  <p>
+    <strong>Why the <code>RF 100% + Hi(0 KB SMEM)</code> control is decisive:</strong> On a <code>100%</code>-SMEM static persistent kernel, a tiny <code>0 KB</code>-SMEM high-priority kernel can appear to "preempt" it purely via <strong>SM co-residency</strong> if register slots remain free. Exhausting the register file (<code>RF 100%</code>) while leaving SMEM at <code>0 KB</code> eliminates co-residency and stalls even a <code>0 KB</code>-SMEM <code>prio = -5</code> kernel for the full <strong><code>6,790–6,806 µs</code></strong> — proving <strong>Blackwell performs ZERO intra-context hardware CILP</strong>. Dynamic persistent kernels must use <strong>Blackwell CLC (<code>clusterlaunchcontrol.try_cancel</code>)</strong> (<code>~500 µs</code>) or disjoint Green Contexts to guarantee low-latency communication overlap.
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Workqueue / Preemption Test (<code>rt_j3_wq_megatron</code>, <code>0 LDL/STL</code>)</th>
+        <th class="num">B300 (R580, CUDA 13.3)</th>
+        <th class="num">SM120 (R610, CUDA 13.2)</th>
+        <th>Engineering Verdict</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl">
+        <td><strong>Shared HW Pool:</strong> <code>K = C</code> low-prio <code>EventWait</code> → <code>prio = -5</code> (<code>MC = 8</code>)</td>
+        <td class="num"><strong><code>1,207.6 µs</code></strong> (<code>100%</code> HoL)</td>
+        <td class="num"><strong><code>1,205.1 µs</code></strong> (<code>100%</code> HoL)</td>
+        <td>Exact <code>K = C</code> across <code>{1..32}</code>; set <code>MAX_CONNECTIONS = 32</code>!</td>
+      </tr>
+      <tr>
+        <td><code>CU_WORKQUEUE_SCOPE_GREEN_CTX_BALANCED</code></td>
+        <td class="num"><strong><code>rc = 914</code></strong> (unsupported)</td>
+        <td class="num"><code>6/6 → 2/6 → </code><strong><code>0/6</code></strong> (<code>5.2 µs</code> @ <code>MC≥4</code>)</td>
+        <td>R610 unlocks cross-GC isolation; gracefully fallback on R580</td>
+      </tr>
+      <tr>
+        <td><code>MC = 1</code> Burst HoL (<code>6×50%SM</code>) vs Explicit <code>EventWait</code></td>
+        <td class="num"><strong><code>5,150.6 µs</code></strong> · <code>4,745–4,747 µs</code></td>
+        <td class="num"><code>152.9 µs</code> · <code>4,745–4,747 µs</code></td>
+        <td>Never set <code>MC = 1</code> on R580; <code>EventWait</code> stalls both drivers</td>
+      </tr>
+      <tr class="hl2">
+        <td><code>Megatron-LM#5105</code>: MultiWave · <strong>Blackwell CLC (<code>try_cancel</code>)</strong></td>
+        <td class="num"><code>483–545 µs</code> · <strong><code>497–553 µs</code></strong></td>
+        <td class="num"><code>483–545 µs</code> · <strong><code>497–553 µs</code></strong></td>
+        <td><strong>TRUE</strong> for MultiWave &amp; CLC dynamic persistent (<strong><code>13.5×</code> faster</strong>)</td>
+      </tr>
+      <tr class="hl">
+        <td><code>Megatron-LM#5105</code>: StaticPers <code>SMEM100%</code> + <code>Hi(32KB)</code></td>
+        <td class="num"><strong><code>6,765–6,799 µs</code></strong></td>
+        <td class="num"><strong><code>6,765–6,799 µs</code></strong></td>
+        <td><strong>FALSE</strong> — full-duration stall, zero intra-context CILP</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>NEW Proof:</strong> StaticPers <code>RF100%</code> (<code>0 KB</code> SMEM) + <code>Hi(0KB)</code></td>
+        <td class="num"><strong><code>6,790–6,806 µs</code></strong></td>
+        <td class="num"><strong><code>6,790–6,806 µs</code></strong></td>
+        <td><strong>Falsifies</strong> SMEM-only co-residency illusion; zero CILP!</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2><span class="idx">04</span> 3-Channel Prefill+Decode Isolation Audit: TDP Clock Theft, HBM3e vs GDDR7 &amp; B300's Matched-<code>40</code>-CTA GPC-Fracture Dichotomy</h2>
+  <p>
+    <a href="https://developer.nvidia.com/blog/control-how-your-gpu-shares-work-with-green-contexts/"><strong>NVIDIA's Green Contexts Blog</strong> (Oct 6, 2026)</a> demonstrated SM-partitioned execution on lightweight baselines, while <a href="https://pdl.cmu.edu/PDL-FTP/BigLearning/PowerWeave.pdf"><strong>PowerWeave</strong> (CMU, 2026)</a> highlighted global DVFS power interference on datacenter Blackwell (B200). To quantify what actually happens when a latency-sensitive <code>512 MiB</code> cold BF16 GEMV Decode (or compute-bound Decode/Aux) kernel co-executes with a sustained full-TDP Prefill tensor workload across <code>≥ 6.5 s</code> NVML energy integration (<code>|PollW − EngW| ≤ 1.27%</code> B300, <code>≤ 0.49%</code> SM120), we decomposed spatial interference into <strong>three orthogonal silicon channels</strong>:
+  </p>
+  <ul>
+    <li><strong>Channel A — Global TDP Clock Theft (P-L2 Prefill):</strong> Even when Prefill hits entirely inside L2 (zero DRAM traffic), pushing the package onto its power limit (<code>1,079–1,082 W</code> B300 / <code>399 W</code> SM120) collapses the chip-wide boost clock for the isolated Decode Green Context: <strong>B300 drops <code>2,028.4 → 1,443.7 MHz</code> (<code>−584.7 MHz</code>, up to <code>~−605 MHz</code> envelope)</strong>, cutting Decode BW <strong><code>−12.5%</code></strong> (<code>5,168.6 → 4,524.6 GB/s</code>); <strong>SM120 drops <code>2,804.3 → 1,732.6 MHz</code> (<code>−1,071.7 MHz</code>, up to <code>−1,142 MHz</code> / <code>~−1,125 MHz</code> envelope under P-GDDR)</strong>, cutting Decode BW <strong><code>−17.5%</code></strong> (<code>1,974.0 → 1,628.1 GB/s</code>).</li>
+    <li><strong>Channel B — Shared Memory Subsystem Collapse (P-HBM vs P-GDDR):</strong> When Prefill streams from off-chip memory alongside Decode, datacenter HBM3e and workstation GDDR7 diverge sharply: <strong>B300 HBM3e</strong> degrades to <code>3,766.8 GB/s</code> at <code>1,201.4 MHz</code> (<strong><code>−27.1%</code></strong> total vs solo), whereas <strong>SM120 GDDR7</strong> collapses to <code>604.1 GB/s</code> at <code>1,662.3 MHz</code> (<strong><code>−69.4%</code></strong> total; <code>−66.6%</code> to <code>−69.4%</code> across runs) — making GDDR7 co-location with streaming Prefill catastrophic for Decode tail latency (<code>p50 = 880.2 µs</code>, <code>p99 = 1,219.0 µs</code>).</li>
+    <li><strong>Channel C — Unconfounded B300 Matched-<code>40</code>-CTA GPC-Fracture Dichotomy:</strong> Comparing <code>48+100</code> (<code>48</code> Decode CTAs) against <code>40+108</code> (<code>40</code> Decode CTAs) confounds SM count with GPC fracture. Holding the Decode grid strictly fixed at <strong><code>40</code> CTAs</strong> across <strong><code>40+108 MAX_CL</code></strong> (<code>[0,0,0,0,0,20,20,0]</code>, <code>0/40</code> SMs fractured, <code>2</code> full GPCs), <strong><code>40+108 DEFAULT</code></strong> (<code>[8,8,8,8,8,0,0,0]</code>, <code>40/40</code> SMs fractured across <strong><code>5</code> GPCs</strong>, <em>exact same <code>40+108</code> SM split!</em>), and <strong><code>48+100 (40 CTAs)</code></strong> (<code>[8,0,0,0,0,16,16,0]</code>, <code>8/40</code> SMs fractured on <code>1</code> GPC) proves <strong>opposite winners for Compute vs Memory Decode</strong>:
+      <ul>
+        <li><strong>Compute-Bound Decode / Aux (Sub-TDP, <code>Thr = 0x0</code>):</strong> Fracturing even <strong><code>1</code> single GPC (<code>8/40</code> SMs)</strong> activates Note <a href="b300-15-16-gpc-clock-stretcher-ce-l2-and-vmm.html">#016</a>'s <code>15/16</code> GPC clock stretcher (<code>1,904.4 MHz</code> vs <code>2,032.2 MHz</code>) and inflicts the <strong>full <code>16/15</code> tail-straggler tax</strong>: GPU <code>p50</code> slows from <strong><code>105.1 µs</code></strong> (<code>MAX_CL</code>) to <strong><code>111.7 µs</code> (<code>+6.28%</code>)</strong> at <code>8/40</code> fractured and <strong><code>112.1 µs</code> (<code>+6.66%</code> = exact <code>16/15</code>!)</strong> under <code>40+108 DEFAULT</code>.</li>
+        <li><strong>Memory-Bound Decode (<code>512 MiB</code> Cold BF16 GEMV):</strong> <strong><code>40+108 DEFAULT</code> (<code>5</code> fractured GPCs) BEATS zero-fracture <code>40+108 MAX_CL</code> across ALL <code>3</code> power regimes</strong> — <strong><code>+6.7%</code> sub-TDP</strong> (<code>5,513.4 vs 5,167.0 GB/s</code>), <strong><code>+6.2%</code> full-TDP P-L2</strong> (<code>4,804.5 vs 4,524.6 GB/s</code>), and <strong><code>+1.9%</code> full-TDP P-HBM</strong> (<code>3,840.1 vs 3,766.8 GB/s</code>) — because <strong>5-GPC L2/NoC fan-out overwhelms the <code>15/16</code> SM clock stretch!</strong> (Meanwhile <code>MAX_CL</code> preserves <code>+1.6%–3.5%</code> higher Prefill throughput at the <code>1100 W</code> TDP wall.)</li>
+      </ul>
+    </li>
+  </ul>
+
+  <table>
+    <thead>
+      <tr>
+        <th>B300 Matched-<code>40</code>-CTA Mode (<code>rt_j4_fairness_audit_b300</code>, <code>6.5 s</code> NVML)</th>
+        <th>Decode GPC Layout (<code>Frac SMs</code>)</th>
+        <th>Regime</th>
+        <th class="num">GPU / E2E <code>p50</code> (µs)</th>
+        <th class="num">Decode BW (GB/s)</th>
+        <th class="num">Silicon Clock <code>[min..max]</code> (MHz)</th>
+        <th class="num">Prefill (TF/s)</th>
+        <th class="num"><code>EngW</code> (<code>Δ%</code>)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>solo_dec_comp_gc40</code> (<code>40+0</code>)</td>
+        <td><code>[0,0,0,0,0,20,20,0]</code> (<code>0/40</code>)</td>
+        <td>Solo Compute</td>
+        <td class="num"><code>105.1 / 113.0</code></td>
+        <td class="num">—</td>
+        <td class="num"><code>2031.5 [2031.0..2032.0]</code></td>
+        <td class="num"><code>0.0</code></td>
+        <td class="num"><code>324.7 W</code> (<code>+0.11%</code>)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>gc40_subtdp_comp</code> (<code>40+108 MAX_CL</code>)</strong></td>
+        <td><code>[0,0,0,0,0,20,20,0]</code> (<code>0/40</code>)</td>
+        <td>Sub-TDP Comp</td>
+        <td class="num"><strong><code>105.1 / 113.0</code></strong> (<code>1.000×</code>)</td>
+        <td class="num">—</td>
+        <td class="num"><strong><code>2031.6 [2031.0..2032.1]</code></strong></td>
+        <td class="num"><code>1,660.9</code></td>
+        <td class="num"><code>605.5 W</code> (<code>+0.14%</code>)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>gc40def_subtdp_comp</code> (<code>40+108 DEFAULT</code>)</strong></td>
+        <td><code>[8,8,8,8,8,0,0,0]</code> (<strong><code>40/40</code></strong>)</td>
+        <td>Sub-TDP Comp</td>
+        <td class="num"><strong><code>112.1 / 120.1</code> (+6.66%!)</strong></td>
+        <td class="num">—</td>
+        <td class="num"><code>1904.6 [1904.0..1905.2]</code></td>
+        <td class="num"><code>1,661.1</code></td>
+        <td class="num"><code>601.3 W</code> (<code>+0.14%</code>)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>gc48_c40_subtdp_comp</code> (<code>48+100</code>, <code>40</code> CTAs)</strong></td>
+        <td><code>[8,0,0,0,0,16,16,0]</code> (<strong><code>8/40</code></strong>)</td>
+        <td>Sub-TDP Comp</td>
+        <td class="num"><strong><code>111.7 / 119.9</code> (+6.28%!)</strong></td>
+        <td class="num">—</td>
+        <td class="num"><code>2005.0 [1904.4..2032.2]</code></td>
+        <td class="num"><code>1,537.8</code></td>
+        <td class="num"><code>579.1 W</code> (<code>+0.14%</code>)</td>
+      </tr>
+      <tr>
+        <td><code>gc48_c48_subtdp_comp</code> (<code>48+100</code>, <code>48</code> CTAs)</td>
+        <td><code>[8,0,0,0,0,20,20,0]</code> (<code>8/48</code>)</td>
+        <td>Sub-TDP Comp</td>
+        <td class="num"><code>112.1 / 120.3</code> (<code>+6.66%</code>)</td>
+        <td class="num">—</td>
+        <td class="num"><code>2009.2 [1904.4..2032.0]</code></td>
+        <td class="num"><code>1,537.7</code></td>
+        <td class="num"><code>595.8 W</code> (<code>+0.17%</code>)</td>
+      </tr>
+      <tr>
+        <td><code>solo_dec_gc40</code> (<code>40+0</code>)</td>
+        <td><code>[0,0,0,0,0,20,20,0]</code> (<code>0/40</code>)</td>
+        <td>Solo Memory</td>
+        <td class="num"><code>103.9 / 113.4</code></td>
+        <td class="num"><code>5,168.6</code></td>
+        <td class="num"><code>2028.4 [2026.6..2030.2]</code></td>
+        <td class="num"><code>0.0</code></td>
+        <td class="num"><code>650.0 W</code> (<code>+0.10%</code>)</td>
+      </tr>
+      <tr>
+        <td><code>gc40_subtdp_mem</code> (<code>40+108 MAX_CL</code>)</td>
+        <td><code>[0,0,0,0,0,20,20,0]</code> (<code>0/40</code>)</td>
+        <td>Sub-TDP Mem</td>
+        <td class="num"><code>103.9 / 114.4</code></td>
+        <td class="num"><code>5,167.0</code></td>
+        <td class="num"><code>2027.7 [2025.9..2029.5]</code></td>
+        <td class="num"><code>1,628.0</code></td>
+        <td class="num"><code>926.7 W</code> (<code>+0.21%</code>)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>gc40def_subtdp_mem</code> (<code>40+108 DEFAULT</code>)</strong></td>
+        <td><code>[8,8,8,8,8,0,0,0]</code> (<strong><code>40/40</code></strong>)</td>
+        <td>Sub-TDP Mem</td>
+        <td class="num"><strong><code>97.4 / 106.7</code></strong></td>
+        <td class="num"><strong><code>5,513.4</code> (+6.7%!)</strong></td>
+        <td class="num"><code>1904.2 [1901.9..1905.5]</code></td>
+        <td class="num"><code>1,631.7</code></td>
+        <td class="num"><code>962.1 W</code> (<code>+0.09%</code>)</td>
+      </tr>
+      <tr>
+        <td><code>gc48_c40_subtdp_mem</code> (<code>48+100</code>, <code>40</code> CTAs)</td>
+        <td><code>[8,0,0,0,0,16,16,0]</code> (<code>8/40</code>)</td>
+        <td>Sub-TDP Mem</td>
+        <td class="num"><code>104.4 / 114.2</code></td>
+        <td class="num"><code>5,141.7</code> (<code>−0.5%</code>)</td>
+        <td class="num"><code>2002.2 [1903.0..2028.8]</code></td>
+        <td class="num"><code>1,510.1</code></td>
+        <td class="num"><code>915.2 W</code> (<code>+0.16%</code>)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>gc40_l2</code> vs <code>gc40def_l2</code></strong> (<code>40+108</code> P-L2)</td>
+        <td>2 full vs 5 frac GPCs</td>
+        <td>Full-TDP P-L2</td>
+        <td class="num"><code>118.7</code> vs <strong><code>111.7</code></strong></td>
+        <td class="num"><code>4,524.6</code> vs <strong><code>4,804.5</code> (+6.2%)</strong></td>
+        <td class="num"><code>1443.7</code> vs <code>1386.1</code></td>
+        <td class="num"><strong><code>1,227.5</code></strong> vs <code>1,185.1</code></td>
+        <td class="num"><code>1082 / 1079 W</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>gc40_hbm</code> vs <code>gc40def_hbm</code></strong> (<code>40+108</code> P-HBM)</td>
+        <td>2 full vs 5 frac GPCs</td>
+        <td>Full-TDP P-HBM</td>
+        <td class="num"><code>142.5</code> vs <strong><code>139.8</code></strong></td>
+        <td class="num"><code>3,766.8</code> vs <strong><code>3,840.1</code> (+1.9%)</strong></td>
+        <td class="num"><code>1201.4</code> vs <code>1162.1</code></td>
+        <td class="num"><strong><code>1,018.0</code></strong> vs <code>1,002.1</code></td>
+        <td class="num"><code>1099 / 1087 W</code></td>
+      </tr>
+      <tr>
+        <td><code>gc48_c40_l2</code> / <code>gc48_c40_hbm</code> (<code>48+100</code>, <code>40</code> CTAs)</td>
+        <td><code>[8,0,0,0,0,16,16,0]</code> (<code>8/40</code>)</td>
+        <td>Full-TDP (100 Pref)</td>
+        <td class="num"><code>111.0</code> · <code>136.5</code></td>
+        <td class="num"><code>4,834.9</code> · <code>3,932.8</code></td>
+        <td class="num"><code>1460.0</code> · <code>1250.0</code></td>
+        <td class="num"><code>1,153.6</code> · <code>985.1</code></td>
+        <td class="num"><code>1085 / 1087 W</code></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2><span class="idx">05</span> SM120 MPS SM-Quantization Traps &amp; the Honest Zero-Tail Pareto Frontier vs Green Contexts</h2>
+  <p>
+    On <strong>SM120 (<code>188</code> SMs)</strong>, comparing MPS against Green Contexts requires extreme methodological discipline because <code>CUDA_MPS_ACTIVE_THREAD_PERCENTAGE</code> floors SM allocations to discrete hardware quanta (verified via <code>probe_mps</code>): <strong><code>25% = 46 SMs</code></strong> (strictly less than <code>48</code>, triggering a <strong><code>+40.6%</code> Wave-2 cliff</strong> on 48-CTA Decode grids!), <strong><code>26% = 48 SMs</code></strong>, <strong><code>74% = 138 SMs</code></strong> (NOT <code>140</code>!), and <strong><code>75% = 140 SMs</code></strong>. Launching a hardcoded <code>560</code>-CTA Prefill grid on <code>74%</code> MPS forces an <code>8</code>-CTA 5th wave (<code>560 % 138 = 8</code>) that leaves <code>130</code> Prefill SMs idle ~20% of the time — slashing Prefill throughput <code>−17.4%</code> (<code>212.6 → 175.5 TF/s</code>) while artificially boosting Decode clocks (<code>2,007.3 MHz</code>) and median bandwidth.
+  </p>
+  <p>
+    Once measured cleanly with <strong>zero-tail grids</strong> (<code>552 = 4 × 138</code> CTAs at <code>74%</code>, <code>560 = 4 × 140</code> CTAs at <code>75%</code>) and synchronized shared-mmap dual-tenant accounting over <code>6.5 s</code> NVML windows (<code>398.7–399.7 W</code>, <code>|PollW − EngW| ≤ 0.49%</code>), <strong>SM120 MPS vs Green Contexts is a strict Pareto trade-off, NOT a free Decode win:</strong>
+  </p>
+
+  <figure>
+    <img src="../assets/figs/fig_prefill_decode_3channel_and_mps_pareto.png" alt="3-channel Prefill+Decode isolation collapse on B300 vs SM120, unconfounded B300 matched-40-CTA GPC-fracture dichotomy, and honest zero-tail SM120 MPS vs GreenCtx Pareto frontier">
+    <figcaption><strong>Figure 2.</strong> <em>Top-Left (A1):</em> Channels A &amp; B normalized Decode BW (<code>%</code> of solo) across Solo → <code>+P-L2</code> (TDP clock theft: <code>−12.5%</code> B300 @ <code>1444 MHz</code> vs <code>−17.5%</code> SM120 @ <code>1733 MHz</code>) → <code>+P-HBM / P-GDDR</code> (<code>−27.1%</code> B300 HBM3e vs catastrophic <code>−69.4%</code> SM120 GDDR7 collapse). <em>Bottom-Left (A2):</em> Channel C unconfounded B300 matched-<code>40</code>-CTA GPC-fracture dichotomy: compute-bound Decode pays the full <code>16/15</code> straggler tax (<code>+6.28%–6.66%</code> latency) when even <code>1</code> GPC is fractured, while memory-bound Decode gains <code>+1.9%–6.7%</code> BW under 5-GPC fractured <code>DEFAULT 40+108</code> via L2/NoC fan-out. <em>Right (B):</em> Honest zero-tail SM120 Pareto frontier (<code>6.5 s</code> NVML, both tenants measured simultaneously): GreenCtx <code>48+140</code> maximizes Prefill (<code>+12–18%</code>), while zero-tail MPS <code>26%+75%</code> trades <code>−12.0%</code> Prefill for <code>+30.1%</code> median Decode BW on P-GDDR (with tied <code>p99 = 1,202 vs 1,219 µs</code>) and <code>−17.6%</code> Prefill for <code>+17.2%</code> Decode on P-L2.</figcaption>
+  </figure>
+
+  <table>
+    <thead>
+      <tr>
+        <th>SM120 Zero-Tail Co-Located Config (<code>6.5 s</code> NVML, <code>399 W</code>, <code>|ΔW| ≤ 0.49%</code>)</th>
+        <th class="num">Pref Grid (<code>uSMs</code>)</th>
+        <th class="num">Decode <code>p50 / p99</code> (µs)</th>
+        <th class="num">Decode BW (GB/s)</th>
+        <th class="num"><strong>Prefill TFLOPS (6.5 s)</strong></th>
+        <th class="num"><code>DecClk / PrefClk</code> (MHz)</th>
+        <th>Pareto Role</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl2">
+        <td><strong><code>GreenCtx 48+140</code> (<code>P-L2</code>)</strong></td>
+        <td class="num"><code>560</code> (<code>140</code>)</td>
+        <td class="num"><code>337.9 / 345.3</code></td>
+        <td class="num"><code>1,628.1</code></td>
+        <td class="num"><strong><code>244.2 TF/s</code></strong></td>
+        <td class="num"><code>1732.6 / 1731</code></td>
+        <td><strong>Highest Prefill</strong></td>
+      </tr>
+      <tr>
+        <td><strong><code>MPS 26%+74%</code> Zero-Tail (<code>P-L2</code>)</strong></td>
+        <td class="num"><code>552</code> (<code>130</code>)</td>
+        <td class="num"><code>288.9 / 342.6</code></td>
+        <td class="num"><strong><code>1,909.8</code> (+17.3%)</strong></td>
+        <td class="num"><code>201.7 TF/s</code> (<code>−17.4%</code>)</td>
+        <td class="num"><code>1685.2 / 1754</code></td>
+        <td>Pareto trade-off</td>
+      </tr>
+      <tr>
+        <td><strong><code>MPS 26%+75%</code> Zero-Tail (<code>P-L2</code>)</strong></td>
+        <td class="num"><code>560</code> (<code>130</code>)</td>
+        <td class="num"><code>289.1 / 347.5</code></td>
+        <td class="num"><strong><code>1,908.0</code> (+17.2%)</strong></td>
+        <td class="num"><code>201.2 TF/s</code> (<code>−17.6%</code>)</td>
+        <td class="num"><code>1661.3 / 1729</code></td>
+        <td>Pareto trade-off (<code>130</code> uSMs)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>GreenCtx 48+140</code> (<code>P-GDDR</code>)</strong></td>
+        <td class="num"><code>560</code> (<code>140</code>)</td>
+        <td class="num"><code>880.2 / 1,219.0</code></td>
+        <td class="num"><code>604.1</code></td>
+        <td class="num"><strong><code>212.6 TF/s</code></strong></td>
+        <td class="num"><code>1662.3 / 1593</code></td>
+        <td><strong>Highest Prefill</strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>MPS 26%+74%</code> Zero-Tail (<code>P-GDDR</code>)</strong></td>
+        <td class="num"><code>552</code> (<code>138</code>)</td>
+        <td class="num"><code>677.6 / 1,196.8</code></td>
+        <td class="num"><strong><code>853.3</code> (+41.3%)</strong></td>
+        <td class="num"><code>188.7 TF/s</code> (<code>−11.2%</code>)</td>
+        <td class="num"><code>1688.6 / 1770</code></td>
+        <td>Honest Pareto (138 Pref SMs)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>MPS 26%+75%</code> Zero-Tail (<code>P-GDDR</code>)</strong></td>
+        <td class="num"><code>560</code> (<code>140</code>)</td>
+        <td class="num"><code>725.6 / 1,201.6</code></td>
+        <td class="num"><strong><code>785.9</code> (+30.1%)</strong></td>
+        <td class="num"><code>187.0 TF/s</code> (<code>−12.0%</code>)</td>
+        <td class="num"><code>1641.8 / 1570</code></td>
+        <td>Honest Pareto (tied <code>p99</code>!)</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2><span class="idx">06</span> Prior-Art Attribution &amp; Production Rules for <code>vLLM-Moet</code> &amp; <code>nvl-os</code></h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Subsystem</th>
+        <th>2025–2026 Prior Art Explicitly Credited</th>
+        <th>What Note #026 Proves New on Blackwell Silicon</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>GigaThread &amp; Clusters</strong></td>
+        <td>Note <a href="blackwell-tmu-half-bus-tcgen05-overlap-and-rt-cores.html">#019</a> &amp; Note <a href="b300-15-16-gpc-clock-stretcher-ce-l2-and-vmm.html">#016</a> mapped B300 SM/GPC layouts.</td>
+        <td>Stateless B300 Die-1 <code>N≤8</code> placement (<code>±0.7%</code> NV-HBI), real zero-spin compute &amp; <code>512 MiB</code> DRAM greedy-drain pile-up (<code>4.84–4.88×</code> / <code>4.69–4.72×</code> + cures), and floor-swept <code>cl=4/8</code> wave ceilings (<code>132/120</code> B300, <code>184/176</code> SM120).</td>
+      </tr>
+      <tr>
+        <td><strong>Hardware CILP &amp; TMEM</strong></td>
+        <td><a href="https://samarthnarang.com/papers/narang-understudy-2026.pdf"><strong>Understudy</strong></a> (Narang, 2026) &amp; <a href="https://www.usenix.org/system/files/atc25-fan.pdf"><strong>GPreempt</strong></a> (ATC'25) established the <code>~2.0–2.1 ms</code> quantum &amp; linear baseline save/restore on non-TMEM GPUs.</td>
+        <td><strong>B300's <code>+0.436 µs/col</code> (<code>R²=0.99999</code>) asymmetric TMEM CILP restore cliff (<code>+223.9 vs +6.5 µs = 34×</code> BW gap, <code>524.7 µs</code> tot)</strong>, monotonic quantum theft (<code>−11.5%</code>), linear 1-SM rate (<code>3.3 GB/s/SM</code>), and <code>0</code> bit errors across <code>106.4 MiB</code>.</td>
+      </tr>
+      <tr>
+        <td><strong>Workqueues &amp; Persistent Preemption</strong></td>
+        <td><a href="https://github.com/nvidia/megatron-lm/issues/5105"><strong>NVIDIA/Megatron-LM#5105</strong></a> &amp; <a href="https://docs.nvidia.com/jax-toolbox/dev/performance-profiling/gpu-performance.md"><strong>JAX Toolbox</strong></a> discussed stream priorities &amp; <code>MAX_CONNECTIONS</code>.</td>
+        <td>Exact 1:1 shared <code>C</code>-queue pool (<code>K=8</code> stalls <code>prio=-5</code> <code>100%</code> @ <code>1.2 ms</code>), R580 vs R610 <code>GREEN_CTX_BALANCED</code> &amp; <code>MC=1</code> divergence, and airtight <code>RF100% (0 KB SMEM)</code> falsification of static persistent preemption (<code>6.8 ms</code> vs CLC <code>~500 µs</code>).</td>
+      </tr>
+      <tr>
+        <td><strong>Prefill+Decode Spatial Isolation</strong></td>
+        <td><a href="https://pdl.cmu.edu/PDL-FTP/BigLearning/PowerWeave.pdf"><strong>PowerWeave</strong></a> (CMU, 2026) measured B200 global DVFS interference; <a href="https://developer.nvidia.com/blog/control-how-your-gpu-shares-work-with-green-contexts/"><strong>NVIDIA Green Contexts Blog</strong></a> (Oct 2026) presented toy baselines.</td>
+        <td>3-channel decomposition (B300 HBM3e <code>−27.1%</code> vs SM120 GDDR7 <code>−69.4%</code>), unconfounded matched-<code>40</code>-CTA B300 GPC-fracture dichotomy (Compute <code>−6.3–6.7%</code> vs Memory <code>+1.9–6.7%</code>), and honest zero-tail SM120 MPS vs GreenCtx Pareto frontier.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <ul>
+    <li><strong>TMEM Allocation &amp; Multi-Process Isolation (<code>vLLM-Moet</code>):</strong> Never time-slice a <code>256 KB/SM</code> TMEM kernel across OS processes without MPS/GreenCtx (<code>524.7 µs</code> CILP switch + <code>−11.5%</code> active quantum theft). Inside <code>tcgen05.alloc</code>, request the smallest power-of-2 column count required: dropping <code>512 → 128</code> cols cuts TMEM restore penalty <strong><code>4×</code></strong> (<code>+223.9 → +55.5 µs</code>) and cuts quantum theft <strong><code>3.7×</code></strong>.</li>
+    <li><strong>GigaThread Pile-Up &amp; Cluster Sizing (<code>vLLM-Moet</code>):</strong> Cap latency-sensitive sub-chip Decode/MoE/Aux kernels queued behind saturating GEMMs to <strong><code>1 CTA/SM</code></strong> (<code>4.88× → 1.00–1.05×</code>) or isolate them inside a disjoint Green Context (<code>1.00×</code>). On B300, cap <code>cluster_size = 4</code> persistent grids to <strong><code>132</code> CTAs</strong> (never <code>136..148</code>) and <code>cluster_size = 8</code> to <strong><code>120</code> CTAs</strong>.</li>
+    <li><strong>Workload-Aware B300 GreenCtx &amp; SM120 Pareto Policy (<code>vLLM-Moet</code>):</strong> On B300, use <strong><code>CU_DEV_SM_RESOURCE_SPLIT_MAX_POTENTIAL_CLUSTER_SIZE</code> (<code>40+108</code>, <code>2</code> full GPCs)</strong> when Decode/Aux is compute/attention-bound (eliminates the <code>16/15 = +6.66%</code> straggler tax and preserves <code>+1.6–3.5%</code> Prefill at TDP wall), but choose <strong><code>DEFAULT 40+108</code> (<code>5</code> fractured GPCs)</strong> for strictly HBM3e GEMV-bound Decode (<code>+1.9%–6.7%</code> higher BW). On SM120, avoid GDDR7 co-location with streaming Prefill (<code>−69.4%</code> collapse); if co-locating, never use <code>MPS = 25%</code> (<code>46</code> SMs → <code>+40.6%</code> Wave-2 cliff), always match Prefill grids to actual MPS SM counts (<code>74% = 138</code>, <code>75% = 140</code>), and pick explicitly along the Pareto curve (GreenCtx for <code>+12–18%</code> Prefill; zero-tail MPS for <code>+17–30%</code> median Decode at equal <code>p99</code>).</li>
+    <li><strong>Runtime Scheduler &amp; Workqueues (<code>nvl-os</code>):</strong> Never rely on <code>prio = -5</code> to preempt static persistent <code>100%</code>-SMEM or <code>100%</code>-RF kernels (<code>6.8 ms</code> stall) — mandate <strong>Blackwell CLC (<code>try_cancel</code>)</strong> (<code>~500 µs</code>) or disjoint Green Contexts. Always export <strong><code>CUDA_DEVICE_MAX_CONNECTIONS=32</code></strong> whenever <code>≥ 8</code> streams hold pending event waits, enable <code>CU_WORKQUEUE_SCOPE_GREEN_CTX_BALANCED</code> with <code>MC ≥ num_GCs</code> on Driver R610+, and fall back gracefully on Driver R580 (<code>rc = 914</code>) without ever lowering <code>MC</code> to <code>1</code> (<code>5,151 µs</code> burst HoL).</li>
+  </ul>
+
+  <h2><span class="idx">07</span> Adversarial Red-Team Corrections, Methodology Guards &amp; Sanitizer Matrix</h2>
+  <div class="callout amber">
+    <div class="callout-title">Four Initial Confounds Caught &amp; Excised by Blind Red-Team Audit + Full Sanitizer Pass</div>
+    <p>
+      <strong>1. SM120 MPS Zero-Tail Pareto Correction (caught before publication):</strong> Early sweeps hardcoded <code>560</code> Prefill CTAs onto <code>74%</code> MPS (<code>138</code> SMs, not <code>140</code>) without logging Prefill TFLOPS, creating a <code>560 % 138 = 8</code> 5th-wave Prefill-idling artifact that cut Prefill <code>−17.4%</code> (<code>175.5 TF/s</code>) and artificially boosted Decode clocks (<code>2,007 MHz</code>). Synchronized <code>6.5 s</code> dual-tenant zero-tail sweeps (<code>552</code> CTAs @ <code>74%</code>, <code>560</code> CTAs @ <code>75%</code>) prove MPS vs GreenCtx is strictly a Pareto trade-off (<code>+30.1%</code> Decode at <code>−12.0%</code> Prefill, tied <code>p99</code>), never a free win.<br>
+      <strong>2. Unconfounded B300 Matched-<code>40</code>-CTA GPC-Fracture Control:</strong> Comparing <code>48+100</code> against <code>40+108</code> confounded SM count (<code>48 &gt; 40</code>) with GPC fracture. Locking Decode to <code>40</code> CTAs across <code>MAX_CL 40+108</code>, <code>DEFAULT 40+108</code>, and <code>48+100 (40 CTAs)</code> isolated the true opposite-sign compute (<code>−6.3%–6.7%</code>) vs memory (<code>+1.9%–6.7%</code>) GPC-fracture dichotomy.<br>
+      <strong>3. Linear 1-SM TMEM Restore Sweep (no fixed microcode floor):</strong> Testing <code>1</code> SM across <code>{0, 64, 512}</code> columns (<code>126.1 → 138.4 → 204.5 µs</code>) refuted any fixed microcode entry floor and proved linear per-SM TMEM reload scaling (<code>~0.153 µs/col = 3.3 GB/s/SM</code>).<br>
+      <strong>4. SASS &amp; <a href="https://docs.nvidia.com/compute-sanitizer/ComputeSanitizer/index.html"><code>compute-sanitizer --tool memcheck</code></a> Certification:</strong> Eliminated an initial <code>2 LDL/STL</code> spill in B300 J2, a degenerate <code>0x00000000</code> XOR checksum, and <code>%globaltimer</code> busy-spins / <code>256t vs 128t</code> block mismatches in J1. All <code>8</code> Red-Team binaries (<code>rt_j{1..4}_{b300,sm120}.sass</code>) contain <strong><code>0 LDL/STL</code></strong> spills, and all <code>4</code> B300 CUDA <code>13.3</code> suites (<code>rt_j1_pileup_cluster_b300</code>, <code>rt_j2_tmem_sweep_b300</code> with <code>state_errors = 0</code> across all <code>10</code> unified modes, <code>rt_j3_wq_megatron_b300</code>, and <code>rt_j4_fairness_audit_b300</code>) passed <code>compute-sanitizer --tool memcheck</code> with <strong><code>ERROR SUMMARY: 0 errors</code></strong>.
+    </p>
+  </div>
+
+  <div class="post-nav">
+    <a href="../index.html">← all notes</a>
+    <a href="../card.html?card=24">#026 x-card summary →</a>
+  </div>
+</article>
+
+<footer class="footer">
+  <div class="footer-inner">
+    <div>blackwellsmatter.com · #026 · 2026-12-13</div>
+    <div class="footer-links">
+      <a href="../index.html">notes</a>
+      <a href="../card.html?card=24">x-card</a>
+      <a href="https://github.com/kacper-daftcode/cubit">cubit</a>
+      <a href="https://github.com/kacper-daftcode/blackwell-isa">blackwell-isa</a>
+      <a href="https://github.com/kacper-daftcode/vLLM-Moet">vLLM-Moet</a>
+      <a href="mailto:kacper@daftcode.com">kacper@daftcode.com</a>
+    </div>
+  </div>
+</footer>
+<!--/email_off-->
+</body>
+</html>

@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>#025 Blackwell Async Proxy Fences, 7-Class Live-Silicon Litmus Proof, 6.60× DSMEM Chasm &amp; Dual-Die Atomic Resonance — blackwellsmatter.com</title>
+<meta name="description" content="RedTeam-verified bare-metal memory-model, proxy-fence, DSMEM, and dual-die atomic characterization of NVIDIA HGX B300 (sm_103a, 148 SMs, CUDA 13.3) vs RTX PRO 6000 Blackwell (sm_120a, 188 SMs, CUDA 13.2): exact SASS lowering refuting crucible-notes, fence.proxy.alias MEMBAR.SC.SYS + CCTL.IVALL landmine (1,643c B300 / 800c SM120, 3.75–3.81x 64 KB L1D wipe), cross-die NV-HBI +395c drain and UTMACMDFLUSH +405–453c stall, 7-class live-silicon litmus truth table proving MEMBAR.{ALL,SC}.CTA corrupts UTMASTG and UTCHMMA while FENCE.VIEW.ASYNC.S gives 0 fails, L7A/S4 corrected to MEMBAR.ALL.GPU NoC drain, L4 cross-warp ptxas 13.3 SYNCS.ARRIVE hoisting above STTM without tcgen05.fence::before NOP, L5 50.0% stale tensormap and L6 100% ELF-patched CCTL.IVALL->NOP, 6.60x B300 vs SM120 DSMEM ceiling (5.81 vs 0.87 TB/s) + 56-TPC-pair mean (226.27 vs 226.67c), dual-die REDG (49.61 Gops/s) vs inter-GPC/cross-die CAS phase-locking resonance (Gini 0.053->0.297, nanosleep(64) lockout, FIFO Ticket Lock cure), and fair zero-tail Workload A (B300 PreAlloc-TMA-2s 17.27 TB/s vs SM120 CP.ASYNC-2s 8.64 TB/s) and 7-step Workload B Split-K ablation (3.57x = 2.54x Flat-REDG x 1.40x isolated 0-IVALL, 0.0% Die-Aware tree delta).">
+<link rel="stylesheet" href="../assets/style.css?v=3">
+<script src="../assets/site.js?v=3" defer></script>
+</head>
+<body>
+<!--email_off-->
+
+<header class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="../index.html">blackwellsmatter<span>.com</span></a>
+    <div class="nav-right">
+      <nav class="nav-links">
+        <a href="../index.html#posts" class="active">notes</a>
+        <a href="../index.html#tools">tools</a>
+        <a href="../card.html">cards</a>
+      </nav>
+      <div class="measured-pill"><span class="dot-live"></span>MEASURED</div>
+    </div>
+  </div>
+</header>
+
+<article class="article">
+  <div class="article-crumb"><a href="../index.html">← blackwellsmatter.com</a> / #025 · 2026-12-13</div>
+
+  <header class="article-head">
+    <div class="article-kicker">
+      <span>note #025 · async proxy fences · 7-class silicon litmus · 6.60× dsmem chasm · dual-die atomic resonance</span>
+      <span>hgx b300 sm_103a (148 sm, cuda 13.3) · rtx pro 6000 sm_120a (188 sm, cuda 13.2) · 0 memcheck err</span>
+    </div>
+    <h1 class="article-title">Blackwell Async Proxy Fences, <code>7</code>-Class Live-Silicon Litmus Proof, <code>6.60×</code> DSMEM Chasm &amp; Dual-Die Atomic Resonance</h1>
+    <p class="article-sub">Exact SASS fence lowering refuting <code>crucible-notes</code> · <code>fence.proxy.alias</code> silently triggers <code>MEMBAR.SC.SYS + CCTL.IVALL</code> (<code>1,643c</code> B300 / <code>800c</code> SM120, wiping 64 KB L1D <code>3.75–3.81×</code>) · loaded cross-die NV-HBI <code>+395c</code> &amp; <code>UTMACMDFLUSH</code> <code>+405–453c</code> stalls · live corruption under <code>MEMBAR.{ALL,SC}.CTA</code> before <code>UTMASTG</code> (<code>3.8–26.1%</code>) &amp; <code>UTCHMMA</code> (<code>7.3–8.6%</code>) cured strictly by <code>FENCE.VIEW.ASYNC.S</code> · 2-CTA L7A/S4 corrected to <code>MEMBAR.ALL.GPU</code> NoC drain · <code>ptxas 13.3</code> hoists <code>SYNCS.ARRIVE</code> above <code>STTM</code> when <code>tcgen05.fence::before</code> (<code>NOP</code>) is dropped · <code>6.60×</code> B300 vs SM120 DSMEM write ceiling (<code>5.81</code> vs <code>0.87 TB/s</code>) + 56-TPC-pair flat mean (<code>226.27</code> vs <code>226.67c</code>) · dual-die <code>REDG</code> (<code>49.61 Gops/s</code>) vs inter-GPC/cross-die CAS phase-locking resonance cured by FIFO Ticket Lock · fair zero-tail Workload A (<code>17.27 TB/s</code> B300 TMA vs <code>8.64 TB/s</code> SM120 <code>CP.ASYNC</code> winner) &amp; 7-step Split-K ablation (<code>3.57× = 2.54× REDG × 1.40× 0-IVALL</code>, <code>0.0%</code> Die-Tree)</p>
+    <div class="telemetry-grid">
+      <div><div class="t-val em">MEMBAR ≠ ASYNC</div><div class="t-lbl">L2 LIVE CORRUPTION</div><div class="t-sub">MEMBAR.{ALL,SC}.CTA fails 3.8–26% · FENCE.VIEW.ASYNC.S = 0</div></div>
+      <div><div class="t-val">1,643c · 3.81×</div><div class="t-lbl">PROXY.ALIAS &amp; IVALL WIPE</div><div class="t-sub">alias→MEMBAR.SC.SYS+IVALL · 64 KB L1D refill 3.75–3.81×</div></div>
+      <div><div class="t-val">6.60× · 0.013</div><div class="t-lbl">DSMEM CHASM &amp; TICKET CURE</div><div class="t-sub">5.81 vs 0.87 TB/s · CAS Gini 0.297/∞ → FIFO 0.013 (+8%)</div></div>
+      <div><div class="t-val">17.27 · 3.57×</div><div class="t-lbl">FAIR ZERO-TAIL WORKLOADS</div><div class="t-sub">B300 TMA 17.27 vs SM120 CP.ASYNC 8.64 · Split-K 2.54×1.40</div></div>
+    </div>
+  </header>
+
+  <h2><span class="idx">01</span> Exact SASS Fence Atlas, <code>fence.proxy.alias</code> Landmine, Loaded Drain &amp; <code>CCTL.IVALL</code> L1D Wipe</h2>
+  <p>
+    Modern Blackwell kernels — from FlashAttention-4 and <code>tcgen05</code> GEMMs to routed MoE / Paged-KV engines — live across four distinct memory proxies: the <strong>generic SMEM/L1D path</strong>, the <strong>async TMA engine</strong> (<code>UTMALDG</code>/<code>UTMASTG</code>), the <strong>Tensor Memory / <code>tcgen05</code> MMA engine</strong> (<code>STTM</code>/<code>LDTM</code>/<code>UTCHMMA</code>), and the <strong>tensormap descriptor cache</strong> (<code>UTMACCTL.IV</code> / <code>UTMACMDFLUSH</code>). Yet published documentation around Blackwell fences is fragmented or outright wrong: <a href="https://gh.evko.io/crucible-notes/ptxas/intrinsics/sync-warp.html"><code>crucible-notes</code></a> claims PTX fences lower to fictitious <code>FENCE_S/G/T</code> instructions, <a href="https://zartbot.github.io/micro_arch/nvidia/sm_120/06_on_chip_network_async.html"><code>zartbot</code> SM120 Part 06</a> measured only idle SM120 latencies (<code>7c / 163c / 64c / 283c / 285c</code>) with zero loaded-pipe drain and zero datacenter B300 data, and <a href="https://forums.developer.nvidia.com/t/intra-warp-out-of-order-scheduling-behavior-on-hopper-blackwell/381229">NVIDIA Forum #381229</a> saw zero intra-warp async-proxy corruption without MIO saturation.
+  </p>
+  <p>
+    We audited every PTX fence lowering via <code>cuobjdump</code> and ran live-silicon microbenchmarks, litmus probes, and <code>compute-sanitizer --tool memcheck</code> on both datacenter <strong>HGX B300 SXM6 AC (<code>sm_103a</code>, 148 SMs: <code>Die 0 = 76</code>, <code>Die 1 = 72</code>, <code>nvcc 13.3.73</code>)</strong> and workstation <strong>RTX PRO 6000 Blackwell (<code>sm_120a</code>, 188 SMs, <code>nvcc 13.2.86</code>)</strong>. First, live SASS completely refutes <code>crucible-notes</code>: <code>fence.{sc,acq_rel}.{cta,cluster,gpu,sys}</code> lower strictly to <code>MEMBAR.{SC,ALL}.{CTA,GPU,SYS}</code> (with <code>.cluster</code> escalating to <code>.GPU</code>, and <code>.sc.{cluster,gpu,sys}</code> appending <code>ERRBAR + CGAERRBAR + CCTL.IVALL</code>). Meanwhile, confirming <a href="https://yang-yifan.github.io/blogs/memory_model/memory_model.html"><code>yang-yifan</code></a> and <a href="https://github.com/Dao-AILab/flash-attention/issues/3299"><code>Dao-AILab/flash-attention#3299</code></a>, <code>fence.proxy.async.shared::cta</code> lowers to <strong><code>FENCE.VIEW.ASYNC.S</code></strong> (<code>0x73c6</code>, HI bit <code>9 = 0</code>), <code>tcgen05.wait::st</code> lowers to <strong><code>FENCE.VIEW.ASYNC.T</code></strong> (<code>0x73c6</code>, HI bit <code>9 = 1</code>), and <code>tcgen05.fence::{before,after}_thread_sync</code> lowers to a 1-cycle <strong><code>NOP</code></strong> — yet as Section 02 proves, that <code>NOP</code> is a mandatory <code>ptxas 13.3</code> compiler scheduling barrier!
+  </p>
+
+<pre><span class="cm">// Verified SASS Lowering (nvcc 13.3 sm_103a &amp; nvcc 13.2 sm_120a) — Refutes crucible-notes FENCE_S/G/T!</span>
+fence.acq_rel.cta                  →  <span class="hi">MEMBAR.ALL.CTA</span>
+fence.sc.cta                       →  <span class="hi">MEMBAR.SC.CTA</span>
+fence.acq_rel.{cluster, gpu}       →  <span class="hi">MEMBAR.ALL.GPU</span>                              <span class="cm">/* .cluster escalates to .GPU */</span>
+fence.sc.{cluster, gpu}            →  <span class="am">MEMBAR.SC.GPU + ERRBAR + CGAERRBAR + CCTL.IVALL</span>
+fence.sc.sys                       →  <span class="am">MEMBAR.SC.SYS + ERRBAR + CGAERRBAR + CCTL.IVALL</span>  <span class="cm">/* 1,719.5c B300 / 874.7c SM120 */</span>
+fence.proxy.async.shared::cta      →  <span class="hi">FENCE.VIEW.ASYNC.S</span>                          <span class="cm">/* opcode 0x73c6, HI bit 9 = 0 */</span>
+tcgen05.wait::st                   →  <span class="hi">FENCE.VIEW.ASYNC.T</span>                          <span class="cm">/* opcode 0x73c6, HI bit 9 = 1 */</span>
+tcgen05.fence::{before,after}      →  <span class="hi">NOP</span>                                         <span class="cm">/* 1c NOP, BUT blocks ptxas STTM hoisting! */</span>
+
+<span class="cm">// LANDMINE — fence.proxy.alias compiles to a runtime branch on constant c[0x0][0x2d8]&amp;1:</span>
+fence.proxy.alias                  →  <span class="rd">if (c[0x0][0x2d8] &amp; 1) MEMBAR.SC.SYS + CCTL.IVALL</span>
+                                      <span class="cm">/* B300: 1,642.88c (-76.7c vs .sc.sys = no ERRBAR/CGAERRBAR) · SM120: 799.72c (-74.9c) */</span>
+                                      <span class="cm">/* SILENTLY WIPES ENTIRE 64 KB L1D: refill jumps 3.81× (B300) / 3.75× (SM120)! */</span></pre>
+
+  <p>
+    Idle numbers tell less than half the story. Placing real traffic in flight — <code>2 KB</code> of cross-die <code>STG</code> writes across B300's NV-HBI bridge, an in-flight <code>16 KB</code> <code>UTMALDG</code> ahead of <code>UTMACMDFLUSH</code>, or a hot <code>64 KB</code> L1D working set behind <code>CCTL.IVALL</code> — exposes three massive production latency cliffs invisible in idle benchmarks:
+  </p>
+
+<pre class="ascii-diagram"><span class="kw">Blackwell Memory Proxy Boundaries &amp; Exact Hardware Sync Mechanisms (RedTeam-M Verified)</span>
+
+  ┌──────────────────────────────────┐       <span class="rd">MEMBAR.{ALL,SC}.CTA FAILS (3.8–26.1%)!</span>       ┌───────────────────────────────┐
+  │ Generic SMEM / MIO Queue         │ ──X──► <span class="hi">FENCE.VIEW.ASYNC.S</span> (0x73c6, bit9=0) ──────► │ Async Proxy: UTMASTG / UTCHMMA│
+  │ (STS.128, 32-way BC + jammers)   │         Drains MIO → Async View (<span class="hi">0 / 75.5M</span> fails)  │ (TMA Store &amp; tcgen05.mma)     │
+  └──────────────────────────────────┘                                                    └───────────────────────────────┘
+
+  ┌──────────────────────────────────┐       <span class="am">.cta proxy FAILS even Generic LDS (9.85%)!</span>   ┌───────────────────────────────┐
+  │ 2-CTA DSMEM Write (ST.E.128)     │ ──X──► <span class="hi">MEMBAR.ALL.GPU</span> (0 FENCE.S → <span class="hi">0 fails!</span>) ────► │ Remote SMEM SRAM (LDS / TMA / │
+  │ st.shared::cluster → rem mbar    │         Drains NoC (emit .cluster for PTX legality) │ tcgen05.mma.cta_group::2)     │
+  └──────────────────────────────────┘                                                    └───────────────────────────────┘
+
+  ┌──────────────────────────────────┐       <span class="hi">ptxas 13.3 hoists SYNCS.ARRIVE without NOP!</span>  ┌───────────────────────────────┐
+  │ Cross-Warp TMEM (W0–3 STTM.x4)   │ ─────► <span class="hi">tcgen05.fence::before (NOP @ 0x1f90)</span> ──────► │ SYNCS.ARRIVE → W4 UTCHMMA /   │
+  │ (HW tracks RAW: 0/67.1M &amp; 134M)  │         Blocks compiler hoisting (+0x38/+0x3c)     │ W4–7 LDTM (FlashAttention-4)  │
+  └──────────────────────────────────┘                                                    └───────────────────────────────┘</pre>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Fence / Drain Regime (RedTeam-M Certified)</th>
+        <th class="num">B300 (<code>sm_103a</code>)</th>
+        <th class="num">SM120 (<code>sm_120a</code>)</th>
+        <th>Verified Hardware Mechanism</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl">
+        <td><strong><code>fence.proxy.alias</code> (idle)</strong> vs <code>fence.sc.sys</code></td>
+        <td class="num"><strong><code>1,642.88c</code></strong> (vs <code>1,719.53c</code>)</td>
+        <td class="num"><strong><code>799.72c</code></strong> (vs <code>874.66c</code>)</td>
+        <td><code>c[0x0][0x2d8]&amp;1</code> → <code>MEMBAR.SC.SYS + CCTL.IVALL</code> (<code>−76.7 / −74.9c</code> = no <code>ERRBAR+CGAERRBAR</code>)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>fence.proxy.alias</code> → <code>64 KB</code> L1D Refill</strong></td>
+        <td class="num"><strong><code>838 → 3,190c</code> (<code>3.81×</code>)</strong></td>
+        <td class="num"><strong><code>1,148 → 4,301c</code> (<code>3.75×</code>)</strong></td>
+        <td><strong>Live L1D-wipe proof:</strong> <code>CCTL.IVALL</code> invalidates entire 64 KB L1D on both chips!</td>
+      </tr>
+      <tr class="hl2">
+        <td><code>2 KB</code> Cross-Die <code>STG</code> → <code>fence.proxy.async</code></td>
+        <td class="num"><strong><code>389.8 → 784.8c</code> (<code>+395.0c</code>)</strong></td>
+        <td class="num">— (monolithic)</td>
+        <td><strong>NV-HBI cross-die write-drain tax</strong> (<code>+395c</code> on B300)</td>
+      </tr>
+      <tr class="hl2">
+        <td><code>2 KB</code> Cross-Die <code>STG</code> → <code>fence.acq_rel.gpu</code></td>
+        <td class="num"><strong><code>506.2 → 902.2c</code> (<code>+396.0c</code>)</strong></td>
+        <td class="num">— (monolithic)</td>
+        <td>Identical <code>+396.0c</code> NV-HBI drain on <code>MEMBAR.ALL.GPU</code></td>
+      </tr>
+      <tr>
+        <td><code>2 KB</code> Cross-Die <code>STG</code> → <code>fence.acq_rel.sys</code></td>
+        <td class="num"><code>1,782.5 → 1,784.4c</code> (<code>+1.9c</code>)</td>
+        <td class="num">—</td>
+        <td>Already dominated by <code>.SYS</code> round-trip</td>
+      </tr>
+      <tr class="hl2">
+        <td>In-flight <code>16 KB</code> <code>UTMALDG</code> + <code>UTMACMDFLUSH</code></td>
+        <td class="num"><strong><code>57 → 462c</code> (<code>+405c</code>)</strong></td>
+        <td class="num"><strong><code>55 → 508c</code> (<code>+453c</code>)</strong></td>
+        <td>Tensormap flush stalls behind in-flight TMA; <code>.cta</code> adds <code>0c</code> to full wait</td>
+      </tr>
+      <tr class="hl">
+        <td><code>ld.rlx.gpu</code> vs <code>ld.acq.gpu</code> → <strong><code>64 KB</code> L1D Refill</strong></td>
+        <td class="num"><code>308 → 329c</code> · <strong><code>838 → 3,168c</code> (<code>3.78×</code>)</strong></td>
+        <td class="num"><code>438 → 453c</code> · <strong><code>1,148 → 4,359c</code> (<code>3.80×</code>)</strong></td>
+        <td><code>CCTL.IVALL</code> looks <code>O(1)</code> (<code>1–10c</code>) at fence site, yet inflicts <strong><code>+2,330c / +3,211c</code></strong> refill!</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2><span class="idx">02</span> <code>7</code>-Class Live-Silicon Proxy-Fence Litmus Truth Table</h2>
+  <p>
+    Formal memory-model papers (<a href="https://www.alphaxiv.org/abs/2612.blackwell-async-pipeline-verification">Shuravin <code>alphaXiv:2612.blackwell-async-pipeline-verification</code></a> and <a href="https://github.com/Dao-AILab/flash-attention/pull/3346"><code>Dao-AILab/flash-attention#3346</code></a>) derive PTX legality axiomatically, whereas live hardware engineers frequently ask which missing fences <em>actually corrupt silicon today</em> versus which ones are tracked by hardware scoreboards or compiler schedulers. We built a <strong>7-class bare-metal litmus suite</strong> audited at SASS level (guaranteed zero fake data races: same-warp converged threads with <code>MEMBAR + NOP(wait=0x3f) + WARPSYNC.ALL</code> for intra-warp tests; hardware <code>mbarrier</code> synchronization for cross-warp and 2-CTA tests).
+  </p>
+
+  <figure>
+    <img src="../assets/figs/fig_fence_atlas_and_7class_litmus.png" alt="Blackwell idle and loaded fence latency atlas with CCTL.IVALL 64 KB L1D wipe penalty alongside 7-class live-silicon proxy-fence litmus failure matrix on B300 and SM120">
+    <figcaption><strong>Figure 1.</strong> <em>Left (A):</em> Idle and loaded fence latency atlas on B300 (<code>sm_103a</code>) and SM120 (<code>sm_120a</code>), exposing the <code>fence.proxy.alias</code> <code>MEMBAR.SC.SYS + CCTL.IVALL</code> landmine (<code>1,643c / 800c</code>), B300's <code>+395–396c</code> cross-die NV-HBI drain, <code>+405–453c</code> <code>UTMACMDFLUSH</code> stalls behind in-flight <code>16 KB</code> TMA, and the <code>3.75–3.81×</code> <code>64 KB</code> L1D refill catastrophe after <code>CCTL.IVALL</code>. <em>Right (B):</em> 7-class live-silicon litmus corruption matrix contrasting <strong>L2-TMA / L2-TC</strong> (where even <code>MEMBAR.SC.CTA</code> corrupts live silicon and ONLY <code>FENCE.VIEW.ASYNC.S</code> cures) against <strong>L7A / L7C</strong> (where <code>MEMBAR.ALL.GPU</code> with <code>0 FENCE.VIEW.ASYNC.S</code> cures generic DSMEM NoC drain), plus deterministic <strong>L5</strong> (<code>50.0%</code>), ELF-patched <strong>L6</strong> (<code>100% / 99.998%</code>), and the <strong>L4-XW</strong> honest hardware null with its critical <code>ptxas 13.3</code> <code>SYNCS.ARRIVE</code> hoisting proof.</figcaption>
+  </figure>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Class</th>
+        <th>Exact Pattern (SASS-Verified)</th>
+        <th class="num">Arch</th>
+        <th class="num">Unfenced / Weak Fence Fails</th>
+        <th class="num">Certified <code>0</code>-Fail Fix</th>
+        <th>Verified Hardware Truth</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl">
+        <td><strong>L2-TMA</strong></td>
+        <td>Same-warp 32-way BC <code>STS.128</code> + 15 jammers → <code>UTMASTG</code></td>
+        <td class="num">B300</td>
+        <td class="num">NO: <code>29.39%</code> · <code>MEMBAR.ALL.CTA</code>: <strong><code>3.85%</code></strong> · <strong><code>MEMBAR.SC.CTA</code>: <code>3.80%</code></strong></td>
+        <td class="num"><code>FENCE.VIEW.ASYNC.S</code>: <strong><code>0 / 33.55M</code></strong></td>
+        <td><strong><code>MEMBAR.{ALL,SC}.CTA</code> FAILS; ONLY <code>FENCE.VIEW.ASYNC.S</code> drains MIO → TMA</strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong>L2-TMA</strong></td>
+        <td>Same-warp 32-way BC <code>STS.128</code> + 15 jammers → <code>UTMASTG</code></td>
+        <td class="num">SM120</td>
+        <td class="num">NO: <code>26.35%</code> · <code>MEMBAR.ALL.CTA</code>: <strong><code>16.92%</code></strong> · <strong><code>MEMBAR.SC.CTA</code>: <code>26.11%</code></strong></td>
+        <td class="num"><code>FENCE.VIEW.ASYNC.S</code>: <strong><code>0 / 33.55M</code></strong></td>
+        <td>Identical hardware MIO → TMA visibility gap on <code>sm_120a</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong>L2-TC</strong></td>
+        <td>Same-warp 32-way BC <code>STS.128</code> + 12 jammers → <code>UTCHMMA</code></td>
+        <td class="num">B300</td>
+        <td class="num">NO: <code>100.0%</code> · <code>MEMBAR.ALL.CTA</code>: <strong><code>7.27%</code></strong> · <strong><code>MEMBAR.SC.CTA</code>: <code>8.59%</code></strong></td>
+        <td class="num"><code>FENCE.VIEW.ASYNC.S</code>: <strong><code>0 / 8.39M</code></strong></td>
+        <td><strong><code>MEMBAR.{ALL,SC}.CTA</code> FAILS before <code>tcgen05.mma</code>; <code>FENCE.VIEW.ASYNC.S</code> mandatory</strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>L7A-LDS</strong></td>
+        <td>2-CTA <code>st.shared::cluster</code> → rem <code>mbar</code> → <strong>Generic <code>LDS</code></strong></td>
+        <td class="num">B300</td>
+        <td class="num">NO: <code>94.89%</code> · <code>.cta</code> proxy (<code>MEMBAR.CTA+FENCE.S</code>): <strong><code>9.85%</code></strong> (<code>826K/8.39M</code>)</td>
+        <td class="num"><code>MEMBAR.ALL.GPU</code> (<code>0 FENCE.S</code>): <strong><code>0 / 8.39M</code></strong></td>
+        <td><strong>Proves <code>.cta</code> failure is generic DSMEM NoC drain, NOT async-proxy!</strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>L7A-TMA</strong></td>
+        <td>2-CTA <code>st.shared::cluster</code> → rem <code>mbar</code> → <code>UTMASTG</code></td>
+        <td class="num">B300</td>
+        <td class="num">NO: <code>65.24%</code> · <code>.cta</code> proxy: <strong><code>0.29%</code></strong> (<code>24.3K / 8.39M</code>)</td>
+        <td class="num"><code>MEMBAR.ALL.GPU</code> (<code>0 FENCE.S</code>): <strong><code>0 / 8.39M</code></strong></td>
+        <td><code>ST.E.128</code> commits to remote SMEM SRAM once <code>MEMBAR.ALL.GPU</code> drains NoC</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>L7C/S4</strong></td>
+        <td>2-CTA <code>st.shared::cluster</code> → <code>tcgen05.mma.cta_group::2</code></td>
+        <td class="num">B300</td>
+        <td class="num">NO: <code>98.34%</code> · <code>.cta</code> proxy: <strong><code>59.87%</code></strong> (<code>2.51M / 4.19M</code>)</td>
+        <td class="num"><code>MEMBAR.ALL.GPU</code> (<code>0 FENCE.S</code>): <strong><code>0 / 4.19M</code></strong></td>
+        <td>Same missing <code>MEMBAR.ALL.GPU</code> (still emit <code>.cluster</code> proxy for PTX legality!)</td>
+      </tr>
+      <tr>
+        <td><strong>L4 / L4-XW</strong></td>
+        <td>Same-warp <code>STTM→MMA/LDTM</code> &amp; Cross-warp FA4 (<code>W0–3 STTM → mbar → W4 UTCHMMA / W4–7 LDTM</code>)</td>
+        <td class="num">B300</td>
+        <td class="num">PosCtrl (no mbar): <code>0.75%</code> (<code>502K/67.1M</code>) / <code>39.46%</code> (<code>26.5M/67.1M</code>) · <code>mbar</code> w/ <code>0 FENCE.T</code>: <strong><code>0 / 67.1M</code> &amp; <code>0 / 134.2M</code></strong></td>
+        <td class="num"><code>FENCE.VIEW.ASYNC.T</code>: <strong><code>0 / 67.1M</code></strong></td>
+        <td><strong>Honest HW null:</strong> TMEM tracks RAW hazards (even reverse-col <code>LDTM</code>), <strong>BUT <code>ptxas 13.3</code> hoists <code>SYNCS.ARRIVE</code> above <code>STTM.x4 +0x38/+0x3c</code> without <code>tcgen05.fence::before</code> (NOP)!</strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong>L5</strong></td>
+        <td>Dynamic tensormap same-addr flip <code>ptr_A ↔ ptr_B</code></td>
+        <td class="num">B300 &amp; SM120</td>
+        <td class="num"><code>cp_fenceproxy</code> REL-only (<code>0 UTMACCTL.IV</code>): <strong><code>50.000%</code></strong> (<code>8.39M / 16.78M</code>)</td>
+        <td class="num"><code>+ acquire.gpu</code>: <strong><code>0 / 16.78M</code></strong></td>
+        <td><code>100%</code> deterministic TMA descriptor cache staleness on both chips</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>L6</strong></td>
+        <td>Cross-SM <code>ld.acquire.gpu</code> ELF-patched <code>CCTL.IVALL → NOP</code></td>
+        <td class="num">B300 / SM120</td>
+        <td class="num">Patched NOP: <strong><code>100.000%</code></strong> (B300) / <strong><code>99.998%</code></strong> (SM120)</td>
+        <td class="num">Legal OR <strong><code>LDG.E.CG</code></strong>: <strong><code>0 / 1.60M</code></strong></td>
+        <td><code>LDG.E.CG</code> restores <code>100%</code> cross-SM coherence with <code>0</code> L1D wipe</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>Three Sharp Silicon Takeaways From the Litmus Suite</h3>
+  <ol>
+    <li><strong>Resolves <a href="https://forums.developer.nvidia.com/t/intra-warp-out-of-order-scheduling-behavior-on-hopper-blackwell/381229">NVIDIA Forum #381229</a> (L2-TMA &amp; L2-TC):</strong> Under light SMEM traffic, <code>STS.128</code> drains before <code>UTMASTG</code> or <code>UTCHMMA</code> issues. Saturating the SMEM MIO queue via 32-way bank-conflicted <code>STS.128</code> plus <code>12–15</code> jammer stores exposes the true hardware split: <strong>neither <code>MEMBAR.ALL.CTA</code> nor <code>MEMBAR.SC.CTA</code> drains the generic-to-async SMEM proxy</strong> (corrupting <code>3.80–3.85%</code> B300 / <code>16.92–26.11%</code> SM120 on <code>UTMASTG</code>, and <code>7.27–8.59%</code> B300 on <code>UTCHMMA</code>). Only <code>FENCE.VIEW.ASYNC.S</code> drops all three to <code>0</code> failures across <code>75.5M</code> trials.</li>
+    <li><strong>Correcting 2-CTA Cluster DSMEM (L7A &amp; L7C/S4):</strong> Running <code>st.shared::cluster</code> with a <code>.cta</code>-scoped proxy fence (<code>MEMBAR.CTA + FENCE.VIEW.ASYNC.S</code>) corrupts <code>UTMASTG</code> (<code>0.29%</code>) and <code>tcgen05.mma.cta_group::2</code> (<code>59.87%</code>) — tempting an attribution to missing cluster-scoped <code>FENCE.VIEW.ASYNC.S</code>. Two clean controls overturn that diagnosis: (a) <strong>pure Generic <code>LDS</code> (zero TMA/TC!) fails <code>9.85%</code> (<code>826,320 / 8.39M</code>)</strong> under the exact same <code>.cta</code> proxy fence, and (b) <strong><code>fence.acq_rel.cluster</code> / <code>mbarrier.arrive.release.cluster</code> (SASS-verified <code>MEMBAR.ALL.GPU</code> ONLY, <code>0 FENCE.VIEW.ASYNC.S</code>!) drops BOTH L7A-TMA and L7C/S4 to <code>0 / 8.39M</code> and <code>0 / 4.19M</code>!</strong> Remote DSMEM <code>ST.E.128</code> writes commit directly into remote SMEM SRAM once <code>MEMBAR.ALL.GPU</code> drains the NoC — the live bug is that <code>mbarrier.arrive.shared::cluster</code> defaults to <code>.cta</code> scope (omitting <code>MEMBAR.ALL.GPU</code>). Always emit <code>.cluster</code> scope (<code>MEMBAR.ALL.GPU + FENCE.VIEW.ASYNC.S</code>) for PTX legality.</li>
+    <li><strong>Why You MUST NOT Strip <code>tcgen05.fence::before_thread_sync</code> Even Though It Compiles to <code>NOP</code> (L4-XW):</strong> Extending <a href="https://github.com/Dao-AILab/flash-attention/issues/3299"><code>Dao-AILab/flash-attention#3299</code></a> to the full FlashAttention-4 cross-warp pattern (<code>Warps 0–3 STTM → mbarrier → Warp 4 UTCHMMA / Warps 4–7 LDTM</code>) yields <code>0 / 67.1M</code> and <code>0 / 134.2M</code> silicon errors without <code>FENCE.VIEW.ASYNC.T</code> (while positive controls without <code>mbarrier</code> fail <code>0.75%</code> and <code>39.46%</code>). <strong>Crucially, inspecting <code>rt_attack1b_b300.sass</code> caught <code>ptxas 13.3</code> physically reordering <code>SYNCS.ARRIVE</code> ABOVE the final two <code>STTM.x4</code> instructions (<code>+0x38</code>, <code>+0x3c</code>) whenever <code>tcgen05.fence::before_thread_sync</code> is omitted under <code>mbarrier.arrive.relaxed</code>!</strong> Restoring <code>tcgen05.fence::before_thread_sync</code> emits a single <code>NOP</code> at <code>0x1f90</code> that completely blocks scheduler hoisting:</li>
+  </ol>
+
+<pre><span class="cm">// RedTeam-M SASS Proof (rt_attack1b_b300.sass, nvcc 13.3 sm_103a) — NEVER strip tcgen05.fence::before_thread_sync!</span>
+<span class="rd">/* WITHOUT tcgen05.fence::before (under mbarrier.arrive.relaxed): ptxas 13.3 HOISTS SYNCS.ARRIVE ABOVE STTM! */</span>
+        STTM.x4   [TMEM + 0x30], ... ;
+        <span class="rd">SYNCS.ARRIVE ... ;</span>                   <span class="cm">/* BUG! Consumer warp released BEFORE trailing STTM stores issue! */</span>
+        STTM.x4   [TMEM + 0x38], ... ;       <span class="cm">/* hoisted BELOW arrive! */</span>
+        STTM.x4   [TMEM + 0x3c], ... ;       <span class="cm">/* hoisted BELOW arrive! */</span>
+
+<span class="hi">/* WITH tcgen05.fence::before_thread_sync: 1-cycle NOP acts as hard ptxas compiler scheduling barrier! */</span>
+        STTM.x4   [TMEM + 0x38], ... ;
+        STTM.x4   [TMEM + 0x3c], ... ;
+/*1f90*/ <span class="hi">NOP ;</span>                                <span class="cm">/* tcgen05.fence::before_thread_sync — blocks hoisting! */</span>
+        SYNCS.ARRIVE ... ;                   <span class="cm">/* guaranteed strictly AFTER all STTM.x4 instructions! */</span></pre>
+
+  <h2><span class="idx">03</span> The <code>6.60×</code> B300 vs SM120 DSMEM Chasm &amp; Full-Chip <code>56</code>-TPC-Pair Topology</h2>
+  <p>
+    Cross-CTA Distributed Shared Memory (DSMEM) is a defining capability of cluster-enabled kernels, yet prior workstation literature (<a href="https://zartbot.github.io/micro_arch/nvidia/sm_120/06_on_chip_network_async.html"><code>zartbot</code> SM120 Part 06</a>) measured only uncontended SM120 DSMEM read latency (<code>219–225c</code>) with zero bandwidth ceilings and zero B300 measurements. Measuring sustained full-chip DSMEM throughput uncovers a staggering <strong><code>6.60×</code> architectural write chasm</strong> between datacenter B300 and workstation SM120:
+  </p>
+
+  <ul>
+    <li><strong>SM120 True Hardware DSMEM Write Ceiling (Anti-Strawman Verified):</strong> Sweeping <code>8 / 16 / 32</code> warps/CTA, <code>u8 / u16</code> unrolling, <code>1 / 2 / 3</code> CTAs/SM, and pipelined <code>256 KB</code> <code>st.async</code> (zero per-<code>32 KB</code> barriers) on RTX PRO 6000 Blackwell (<code>sm_120a</code>) leaves throughput invariant to <strong><code>&lt;1.7%</code></strong> across every axis: <strong><code>ST.E.128 = 0.865–0.873 TB/s</code></strong>, <strong><code>ST.ASYNC = 0.871–0.872 TB/s</code></strong>, and <strong><code>LD.E.128 = 1.425–1.449 TB/s</code></strong> (<code>~1.43 TB/s</code>).</li>
+    <li><strong>B300 Sustained DSMEM Write Ceiling (<code>6.60×</code> Higher):</strong> On HGX B300 (<code>sm_103a</code>), cluster size <code>C = 2</code> engages all <code>148 / 148</code> SMs to sustain <strong><code>5.81 TB/s</code></strong> of DSMEM write bandwidth — <strong><code>6.60×</code> above SM120's <code>0.87 TB/s</code> ceiling</strong>.</li>
+    <li><strong>B300 Full-Chip <code>56</code>-TPC-Pair Uncontended Latency Audit (<code>7 × C=16 = 112 SMs</code>, <code>memcheck = 0</code>):</strong> Does B300 provide an uncontended intra-TPC DSMEM shortcut between sibling SMs in the same TPC? Probing <strong>all <code>56</code> TPC pairs</strong> across <code>112</code> active SMs yields a chip-wide mean of <strong><code>226.27c</code> Intra-TPC vs <code>226.67c</code> Inter-TPC</strong> — a delta of just <strong><code>−0.40c</code></strong> with an exact <strong><code>28 / 56</code> faster vs <code>28 / 56</code> slower</strong> split! Individual GPC-edge pairs vary symmetrically around zero (<code>SM 2↔3</code> is <code>+10.7c</code> slower while <code>SM 34↔35</code> is <code>−13.9c</code> faster), proving there is <strong>no uncontended intra-TPC shortcut</strong> — though under heavy cluster saturation (<code>C ≥ 4</code>), pairing <code>rank ^ 1</code> intra-TPC peers still yields a <strong><code>+10–12%</code></strong> GPC bisection bandwidth gain.</li>
+  </ul>
+
+<pre class="ascii-diagram"><span class="kw">DSMEM &amp; Dual-Die Interconnect Topology: HGX B300 (sm_103a) vs RTX PRO 6000 (sm_120a)</span>
+
+  <span class="hi">HGX B300 (sm_103a · 148 SMs · Dual-Die)</span>                     <span class="rd">RTX PRO 6000 (sm_120a · 188 SMs · Monolithic)</span>
+  ┌──────────────────────┐  <span class="am">NV-HBI (+395c)</span>  ┌──────────────────────┐     ┌────────────────────────────────────────┐
+  │ Die 0: 76 SMs        │ ◄══════════════► │ Die 1: 72 SMs        │     │ DSMEM Write Ceiling: <span class="rd">0.87 TB/s</span> (<span class="rd">6.60×↓</span>)│
+  │ DSMEM C=2: <span class="hi">5.81 TB/s</span> │  ATOMG S=8: 2.2× │ 56-TPC: 226.3≈226.7c │     │  • ST.E.128: 0.865–0.873 TB/s (&lt;1.7% Δ)│
+  │ REDG S=148: <span class="hi">49.6 G/s</span> │  CAS Gini: <span class="rd">0.297</span> │ FIFO Ticket: <span class="hi">0.0134</span>  │     │  • ST.ASYNC: 0.871–0.872 TB/s          │
+  └──────────────────────┘  <span class="rd">ns(64): ∞×(0!)</span>  └──────────────────────┘     │  • LD.E.128: 1.425–1.449 TB/s          │
+                                                                          └────────────────────────────────────────┘</pre>
+
+  <h2><span class="idx">04</span> Dual-Die <code>ATOMG</code> vs <code>REDG</code> &amp; Inter-GPC / Cross-Die CAS Phase-Locking Resonance</h2>
+  <p>
+    Extending <a href="https://leetcuda.readthedocs.io/en/latest/cute-zhihu/reed-blackwell-dual-die.html"><code>LeetCUDA Ch. 30</code></a> (which mapped dual-die <code>die(addr)</code> reads on Blackwell) to global atomics and spin-locks on HGX B300 (<code>Die 0 = 76 SMs</code>, <code>Die 1 = 72 SMs</code>) reveals three crisp laws:
+  </p>
+  <ul>
+    <li><strong>Single-Slice <code>ATOMG</code> vs Full-Chip <code>REDG</code>:</strong> A single contended L2 slice (<code>S = 1</code>) tops out at <strong><code>1,541.79 Mops/s</code> (<code>1.542 Gops/s</code>)</strong> for <code>ATOMG</code>; scaling to 8 all-Die-0 stripes (<code>S = 8</code>) hits <strong><code>5,372.41 Mops/s</code></strong> with a clean <strong><code>D0:D1 = 2.20×</code></strong> home-die locality advantage. Switching to fire-and-forget reductions (<strong><code>REDG</code>, <code>S = 148</code></strong>) blasts past <code>ATOMG</code> to <strong><code>49,604.95 Mops/s</code> (<code>49.61 Gops/s</code>)</strong> with near-ideal fairness (<strong><code>Gini = 0.0002</code></strong>).</li>
+    <li><strong><code>ATOMG.E.CAS</code> Spin-Lock Starvation Is Inter-GPC / Cross-Die Phase-Locking Resonance (NOT "Local Die Always Wins"):</strong> Controlled 1v1 and symmetric multi-stripe experiments on B300 disprove naive die-locality narratives: in a 1v1 duel, <strong>remote <code>SM 0 (Die 1)</code> beat local <code>SM 2 (Die 0)</code> by <code>13.54–16.69×</code></strong>, and even a <strong>same-die inter-GPC 1v1 (<code>SM 0 vs SM 44</code>, both on Die 1) hit <code>15.92×</code></strong>! The real mechanism is <strong>NoC return-trip phase-locking</strong> across unequal GPC/NV-HBI paths — where whichever SM's retry cadence aligns with lock release captures the lock repeatedly.</li>
+    <li><strong>Naive <code>nanosleep(64)</code> Makes Starvation Infinite; FIFO Ticket Lock Cures It and Runs <code>+8.0%</code> Faster:</strong> On a perfectly balanced symmetric grid (<strong><code>128 CTAs / 32 stripes</code> = exact <code>4 CTAs/stripe</code></strong>), moving from Pure Same-Die to Mixed-Die <code>2D0 + 2D1</code> blows <code>Max/Min</code> starvation from <code>2.22×</code> (<code>Gini 0.053</code>) to <strong><code>33.30×</code> (<code>Gini 0.297</code>)</strong> while dropping throughput <code>60.37 → 40.62 Mops/s</code>. Adding fixed <strong><code>nanosleep(64)</code></strong> backoff locks losers permanently out of phase — producing <strong><code>∞×</code> starvation (<code>0</code> acquires!)</strong> and <code>Gini = 0.505</code>! Replacing CAS with a <strong>FIFO Ticket Lock</strong> (<code>atomicAdd</code> ticket + spin on serving counter) restores <strong><code>Loc:Rem = 1.00×</code></strong>, <strong><code>Max/Min = 1.09×</code></strong>, and <strong><code>Gini = 0.0134</code></strong> while simultaneously raising throughput <strong><code>+8.0%</code> to <code>43.85 Mops/s</code></strong>.</li>
+  </ul>
+
+  <figure>
+    <img src="../assets/figs/fig_dsmem_chasm_atomic_resonance_and_ab.png" alt="Four-panel chart showing 6.60x B300 vs SM120 DSMEM chasm and 56-TPC-pair latency, B300 dual-die CAS phase-locking resonance vs FIFO Ticket Lock and REDG, fair zero-tail 12*SM Workload A dynamic tensormap benchmark, and fair 7-step Workload B Split-K ablation">
+    <figcaption><strong>Figure 2.</strong> <em>Top-Left (A):</em> True <code>6.60×</code> DSMEM write ceiling chasm between B300 <code>C=2</code> (<code>5.81 TB/s</code>) and SM120 (<code>0.87 TB/s</code> write, <code>1.43 TB/s</code> read; invariant to <code>&lt;1.7%</code> across warps, occupancy, and pipelined <code>st.async</code>), plus B300's 56-TPC-pair flat mean (<code>226.27</code> vs <code>226.67c</code>). <em>Top-Right (B):</em> Dual-die B300 atomic starvation Gini across lock-free <code>REDG</code> (<code>0.0002</code>, <code>49.61 Gops/s</code>), FIFO Ticket Lock cure (<code>0.0134</code>, <code>43.85 Mops/s</code>, <code>+8%</code> over CAS), Same-Die CAS (<code>0.053</code>), Mixed-Die <code>2D0+2D1</code> CAS (<code>0.297</code>, <code>Max/Min 33.3×</code>), and catastrophic <code>nanosleep(64)</code> backoff (<code>0.505</code>, <code>∞× / 0</code> acquires). <em>Bottom-Left (C):</em> Fair zero-tail <code>12*SM</code> Workload A (L2-Hot): B300 <code>PreAlloc-TMA-2s</code> wins at <strong><code>17.27 TB/s</code></strong>, while on SM120 <strong><code>CP.ASYNC-2s</code> (<code>8.64 TB/s</code>) beats TMA</strong>; Cold-DRAM shrinks to <code>1.07× / 1.01×</code>. <em>Bottom-Right (D):</em> Fair 7-step B300 Split-K ablation decomposing <code>3.57×</code> strictly into <strong><code>2.54×</code> parallel <code>REDG</code> × <code>1.40×</code> isolated <code>0-IVALL</code></strong>, proving the Die-Aware <code>76+72</code> tree adds exactly <strong><code>0.0%</code></strong>.</figcaption>
+  </figure>
+
+  <table>
+    <thead>
+      <tr>
+        <th>B300 Dual-Die Atomic / Lock Regime (<code>sm_103a</code>)</th>
+        <th class="num">Throughput</th>
+        <th class="num"><code>Max / Min</code></th>
+        <th class="num">Gini</th>
+        <th>Locality / Fairness Verdict</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>ATOMG</code> Single-Stripe (<code>S = 1</code>)</td>
+        <td class="num"><code>1,541.79 Mops/s</code></td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td><code>1.542 Gops/s</code> single L2-slice atomic ceiling</td>
+      </tr>
+      <tr>
+        <td><code>ATOMG</code> 8-Stripe All-Die-0 (<code>S = 8</code>)</td>
+        <td class="num"><code>5,372.41 Mops/s</code></td>
+        <td class="num"><code>D0:D1 = 2.20×</code></td>
+        <td class="num">—</td>
+        <td>Clean <code>2.20×</code> home-die L2 locality advantage</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>REDG</code> Full-Chip Lock-Free (<code>S = 148</code>)</strong></td>
+        <td class="num"><strong><code>49,604.95 Mops/s</code></strong></td>
+        <td class="num"><code>1.00×</code></td>
+        <td class="num"><strong><code>0.0002</code></strong></td>
+        <td><strong><code>49.61 Gops/s</code></strong> — fire-and-forget reduction gold standard</td>
+      </tr>
+      <tr>
+        <td><code>CAS</code> Pure Same-Die (<code>128 CTAs / 32 stripes</code>, 0 backoff)</td>
+        <td class="num"><code>60.37 Mops/s</code></td>
+        <td class="num"><code>2.22×</code></td>
+        <td class="num"><code>0.053</code></td>
+        <td>Low starvation when all 4 contenders share one die</td>
+      </tr>
+      <tr class="hl">
+        <td><code>CAS</code> Mixed-Die <code>SYM 2D0+2D1</code> (0 backoff)</td>
+        <td class="num"><code>40.62 Mops/s</code></td>
+        <td class="num"><strong><code>33.30×</code></strong></td>
+        <td class="num"><strong><code>0.297</code></strong></td>
+        <td><strong>Inter-GPC / cross-die phase-locking resonance!</strong></td>
+      </tr>
+      <tr class="hl">
+        <td><code>CAS</code> Mixed-Die <code>SYM 2D0+2D1</code> + <strong><code>nanosleep(64)</code></strong></td>
+        <td class="num">— (starved)</td>
+        <td class="num"><strong><code>∞×</code> (<code>0</code> acquires!)</strong></td>
+        <td class="num"><strong><code>0.505</code></strong></td>
+        <td><strong>CATASTROPHIC: fixed backoff phase-locks losers permanently</strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>FIFO Ticket Lock (<code>SYM 2D0+2D1</code>)</strong></td>
+        <td class="num"><strong><code>43.85 Mops/s</code> (<code>+8.0%</code>)</strong></td>
+        <td class="num"><strong><code>1.09×</code></strong></td>
+        <td class="num"><strong><code>0.0134</code></strong></td>
+        <td><strong><code>Loc:Rem = 1.00×</code> — complete fairness cure &amp; higher throughput!</strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2><span class="idx">05</span> Fair Zero-Tail End-to-End Workloads: Dynamic Tensormap (A) &amp; Split-K Reduction (B)</h2>
+  <p>
+    End-to-end kernel benchmarks often hide subtle occupancy confounds. For <strong>Workload A (Dynamic Tensormap Routing for MoE / Paged-KV)</strong>, SMEM footprints differ across designs (<code>B300</code> occupancy: <code>13 / 6 / 6 / 3 / 6</code> CTAs/SM; <code>SM120</code>: <code>5 / 2 / 3 / 1 / 3</code> CTAs/SM). Launching a naive <code>grid = 4 × SM</code> causes severe <code>3+1</code> wave-quantization tails on <code>3 CTA/SM</code> kernels — artificially penalizing B300 <code>PreAlloc-TMA-4s</code> and artificially flipping SM120 TMA ahead of <code>CP.ASYNC</code>! Eliminating wave tails via <strong>matched <code>1 CTA/SM</code></strong> AND <strong>zero-tail <code>12 × SM</code></strong> (cleanly divisible by <code>1, 2, 3, 4, 6</code>; <code>0</code> bit mismatches, <code>0</code> <code>memcheck</code> errors; also verified <code>Ring2-Defer</code> is slower than <code>Ring2-Orig</code>) exposes the true hardware winners on both chips:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Workload &amp; Regime (Bit-Exact = <code>0</code> mis, <code>memcheck = 0</code>)</th>
+        <th>Baseline</th>
+        <th>Intermediate</th>
+        <th>Certified Best Method</th>
+        <th>Certified Speedup</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Workload A — B300 L2-Hot (Matched <code>1 CTA/SM</code>)</strong></td>
+        <td><code>Naive1</code>: <code>1.60 TB/s</code></td>
+        <td><code>Ring2</code>: <code>2.34</code> · <code>CP.ASYNC</code>: <code>4.34 TB/s</code></td>
+        <td><code>PreAlloc-TMA-{2s,4s}</code>: <strong><code>5.27 / 5.24 TB/s</code></strong></td>
+        <td><strong><code>3.29×</code> vs <code>Naive1</code>, <code>2.25×</code> vs <code>Ring2</code>, <code>1.21×</code> vs <code>CP.ASYNC</code></strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>Workload A — B300 L2-Hot (Zero-Tail <code>12*SM</code>)</strong></td>
+        <td><code>Naive1</code>: <code>8.42 TB/s</code></td>
+        <td><code>Ring2</code>: <code>10.23</code> · <code>PreTMA-4s</code>: <code>14.97</code> · <code>CP.ASYNC</code>: <code>16.03 TB/s</code></td>
+        <td><strong><code>PreAlloc-TMA-2s</code> (32 KB SMEM = 6 CTAs/SM): <code>17.27 TB/s</code></strong></td>
+        <td><strong><code>2.05×</code> vs <code>Naive1</code>, <code>1.69×</code> vs <code>Ring2</code>, <code>1.08×</code> vs <code>CP.ASYNC</code></strong></td>
+      </tr>
+      <tr>
+        <td><strong>Workload A — B300 Cold-DRAM (Zero-Tail <code>12*SM</code>)</strong></td>
+        <td><code>Naive1</code>: <code>6.23 TB/s</code></td>
+        <td><code>Ring2</code>: <code>6.31</code> · <code>PreAlloc-{2s,4s}</code>: <code>6.69 TB/s</code></td>
+        <td><code>CP.ASYNC-2s</code>: <strong><code>6.79 TB/s</code></strong></td>
+        <td><strong><code>1.07×</code></strong> (<code>PreAlloc</code> vs <code>Naive1</code>; HBM3e-bound!)</td>
+      </tr>
+      <tr>
+        <td><strong>Workload A — SM120 L2-Hot (Matched <code>1 CTA/SM</code>)</strong></td>
+        <td><code>Naive1</code>: <code>2.83 TB/s</code></td>
+        <td><code>Ring2</code>: <code>4.14</code> · <code>CP.ASYNC</code>: <code>5.70 TB/s</code></td>
+        <td><code>PreAlloc-TMA-4s</code>: <strong><code>6.94 TB/s</code></strong></td>
+        <td><code>2.45×</code> vs <code>Naive1</code>, <code>1.68×</code> vs <code>Ring2</code>, <code>1.22×</code> vs <code>CP.ASYNC</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong>Workload A — SM120 L2-Hot (Zero-Tail <code>12*SM</code>)</strong></td>
+        <td><code>Naive1</code>: <code>7.32 TB/s</code></td>
+        <td><code>Ring2</code>: <code>7.32</code> · <code>PreTMA-4s</code>: <code>7.93</code> · <code>PreTMA-2s</code>: <code>8.16 TB/s</code></td>
+        <td><strong><code>CP.ASYNC-2s</code>: <code>8.64 TB/s</code> WINNER!</strong></td>
+        <td><strong><code>CP.ASYNC-2s</code> wins (<code>1.18×</code> vs <code>Ring2</code>, <code>+5.8%</code> vs <code>PreTMA-2s</code>)!</strong></td>
+      </tr>
+      <tr>
+        <td><strong>Workload A — SM120 Cold-DRAM (Zero-Tail <code>12*SM</code>)</strong></td>
+        <td><code>Naive1</code>: <code>2.03 TB/s</code></td>
+        <td><code>Ring2</code>: <code>2.03</code> · <code>PreTMA-2s</code>: <code>2.04 TB/s</code></td>
+        <td><code>PreTMA-4s / CP.ASYNC</code>: <strong><code>2.06 / 2.05 TB/s</code></strong></td>
+        <td><strong><code>1.01×</code></strong> (GDDR7-saturated across all methods)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>Workload B — B300 Split-K (<code>148 SMs</code>, <code>64 KB</code> L1D × <code>64</code> rds)</strong></td>
+        <td><code>Fair-Direct-Acq</code>: <code>0.652 ms</code> (<code>Cons-3IV</code>: <code>0.651 ms</code>)</td>
+        <td><code>L1-Safe Serial (0 IV)</code>: <code>0.552 ms</code> (<code>1.18×</code>) · <strong><code>Flat-REDG + 1 IV</code>: <code>0.257 ms</code> (<code>2.54×</code>)</strong></td>
+        <td><strong><code>Flat-REDG (0 IV)</code></strong> == <code>DieTree+REDG</code>: <strong><code>0.183 ms</code></strong></td>
+        <td><strong><code>3.57×</code> total (<code>2.54× REDG</code> × <code>1.40×</code> isolated <code>0-IVALL</code>; Die-Tree = <code>0.0%</code>!)</strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <strong>Workload B Fair 7-Step Ablation (B300 Split-K / FlashMLA):</strong> Keeping a <code>64 KB</code> L1D-hot working set across <code>64</code> reduction rounds across all <code>148</code> B300 SMs (bit-exact <code>0</code> mismatches, <code>memcheck = 0</code>), a conservative 3-IVALL barrier (<code>0.651 ms</code>) and a clean single-<code>CCTL.IVALL</code> <code>Fair-Direct-Acquire</code> baseline (<code>0.652 ms</code>) tie. Removing <code>CCTL.IVALL</code> via <code>ld.relaxed.gpu + LDG.E.CG</code> on the serial CTA-0 loop yields an honest <strong><code>1.18×</code></strong> (<code>0.552 ms</code>). Replacing the serial 148-partial loop with parallel fire-and-forget <code>REDG.E.ADD.F32</code> <em>while keeping 1 <code>CCTL.IVALL</code></em> (<code>Flat-REDG + 1 IVALL</code>) jumps to <strong><code>0.257 ms</code> (<code>2.54×</code>)</strong> — and then eliminating that single <code>CCTL.IVALL</code> on top of <code>Flat-REDG</code> delivers a massive <strong>isolated <code>1.40×</code> speedup (<code>0.257 → 0.183 ms</code>)</strong> for <strong><code>3.57×</code> total</strong>! Adding a 2-level <code>Die-Aware 76+72 Tree</code> on top of <code>Flat-REDG (0 IVALL)</code> remains glued at <strong><code>0.183 ms</code> (<code>1.00× / 0.0%</code> delta)</strong>: for <code>≤ 148</code> CTAs doing <code>128</code>-wide <code>REDG</code>, flat <code>REDG</code> never exceeds a single die's L2 slice ceiling (<code>1.54 Gops/s/slice</code>).
+  </p>
+
+  <h2><span class="idx">06</span> Prior-Art Comparison &amp; Practical Rules for <code>cubit</code>, <code>sasskit</code>, <code>vLLM-Moet</code> &amp; <code>nvl-os</code></h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Subsystem</th>
+        <th>2025–2026 Prior Art Cited</th>
+        <th>What Note #025 Proves New or Refutes</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Fence SASS Lowering &amp; Loaded Drain</strong></td>
+        <td><a href="https://gh.evko.io/crucible-notes/ptxas/intrinsics/sync-warp.html"><code>crucible-notes</code></a> (<code>FENCE_S/G/T</code>); <a href="https://zartbot.github.io/micro_arch/nvidia/sm_120/06_on_chip_network_async.html"><code>zartbot</code> SM120</a> (idle <code>7/163/64/283/285c</code>); <a href="https://yang-yifan.github.io/blogs/memory_model/memory_model.html"><code>yang-yifan</code></a> (<code>FENCE.VIEW.ASYNC.{S,T}</code>); <a href="https://github.com/Dao-AILab/flash-attention/issues/3299"><code>FA#3299</code></a> (<code>NOP</code>).</td>
+        <td><strong>Refutes <code>crucible-notes</code></strong>; discovers <code>fence.proxy.alias</code> → <code>MEMBAR.SC.SYS + CCTL.IVALL</code> L1D-wipe landmine; first B300 cross-die NV-HBI (<code>+395c</code>), <code>UTMACMDFLUSH</code> (<code>+405–453c</code>), and <code>CCTL.IVALL</code> <code>64 KB</code> refill (<code>3.78–3.81×</code>) measurements; <strong>new <code>ptxas 13.3</code> <code>SYNCS.ARRIVE</code> hoisting proof</strong> when <code>tcgen05.fence::before</code> is dropped.</td>
+      </tr>
+      <tr>
+        <td><strong>Live Proxy-Fence Litmus</strong></td>
+        <td><a href="https://forums.developer.nvidia.com/t/intra-warp-out-of-order-scheduling-behavior-on-hopper-blackwell/381229">NVIDIA Forum #381229</a> (0 fails without MIO stress); <a href="https://www.alphaxiv.org/abs/2612.blackwell-async-pipeline-verification">Shuravin Lean-4</a> &amp; <a href="https://github.com/Dao-AILab/flash-attention/pull/3346"><code>FA#3346</code></a> (formal-only).</td>
+        <td><strong>Resolves Forum #381229:</strong> proves live corruption of <code>MEMBAR.{ALL,SC}.CTA</code> before <code>UTMASTG</code> (<code>3.8–26.1%</code>) &amp; <code>UTCHMMA</code> (<code>7.3–8.6%</code>), cured strictly by <code>FENCE.VIEW.ASYNC.S</code>; separates 2-CTA L7A/S4 root cause (<code>MEMBAR.ALL.GPU</code> NoC drain); deterministic L5 (<code>50%</code>) &amp; ELF-patched L6 (<code>100%</code>) proofs.</td>
+      </tr>
+      <tr>
+        <td><strong>DSMEM &amp; Dual-Die Atomics</strong></td>
+        <td><a href="https://zartbot.github.io/micro_arch/nvidia/sm_120/06_on_chip_network_async.html"><code>zartbot</code> SM120</a> (idle <code>219–225c</code> DSMEM ld only); <a href="https://leetcuda.readthedocs.io/en/latest/cute-zhihu/reed-blackwell-dual-die.html"><code>LeetCUDA Ch. 30</code></a> (<code>die(addr)</code> reads).</td>
+        <td><strong><code>6.60×</code> B300 vs SM120 DSMEM write ceiling</strong> (<code>5.81</code> vs <code>0.87 TB/s</code>) + 56-TPC-pair flat mean (<code>226.27 vs 226.67c</code>); dual-die <code>ATOMG/REDG</code> (<code>49.61 Gops/s</code>), inter-GPC/cross-die CAS phase-locking resonance + <code>nanosleep(64)</code> lockout + FIFO Ticket Lock cure; fair zero-tail Workloads A &amp; B.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <ul>
+    <li><strong><code>cubit</code> / <code>sasskit</code> Static &amp; Lowering Rules:</strong> Model <code>FENCE.VIEW.ASYNC.S</code> (<code>0x73c6</code>, HI bit <code>9=0</code>) vs <code>FENCE.VIEW.ASYNC.T</code> (HI bit <code>9=1</code>) distinctly and reject <code>crucible-notes</code>'s <code>FENCE_S/G/T</code>. Flag <code>fence.proxy.alias</code> in lint passes (<code>MEMBAR.SC.SYS + CCTL.IVALL</code>). <strong>Never strip <code>tcgen05.fence::before_thread_sync</code></strong> in PTX passes despite its <code>NOP</code> lowering (<code>ptxas 13.3</code> otherwise hoists <code>SYNCS.ARRIVE</code> above trailing <code>STTM.x4</code>). In SASS barrier optimizers, substitute <code>ld.relaxed.gpu + LDG.E.CG</code> for <code>ld.acquire.gpu</code> where safe (<code>0 / 1.6M</code> stale reads, <code>1.40×</code> isolated speedup on <code>64 KB</code> L1D-hot <code>REDG</code> Split-K).</li>
+    <li><strong><code>vLLM-Moet</code> (MoE, Paged-KV, Split-K, FlashMLA):</strong> Use <strong>Pre-Allocated Tensormap Tables (<code>PreAlloc-TMA-2s</code>, <code>32 KB</code> SMEM = <code>6 CTAs/SM</code>)</strong> on B300 L2-hot routed workloads (<strong><code>17.27 TB/s</code></strong>, <code>1.69×</code> faster than <code>Ring2</code>, <code>2.05×</code> faster than <code>Naive1</code>) and avoid dynamic <code>tensormap.replace + UTMACMDFLUSH</code> in hot loops. On <strong>SM120 L2-hot</strong>, prefer <strong><code>CP.ASYNC-2s</code> (<code>8.64 TB/s</code>)</strong> over TMA at full occupancy; on Cold-DRAM at zero-tail occupancy, all methods saturate HBM3e (<code>6.7 TB/s</code>) / GDDR7 (<code>2.05 TB/s</code>). On B300 Split-K, use <strong><code>Flat-REDG.E.ADD.F32</code> + <code>ld.relaxed.gpu + LDG.E.CG</code> (<code>0 CCTL.IVALL</code>)</strong> for <strong><code>3.57×</code></strong> — skip 2-level die-aware trees unless atomic rate exceeds <code>1.54 Gops/s/slice</code>. Never deploy zero-backoff or fixed-<code>nanosleep</code> <code>ATOMG.E.CAS</code> spin-locks across GPCs/dies: use <strong>FIFO Ticket Locks</strong> (<code>1.09×</code>, <code>Gini 0.013</code>, <code>+8%</code> throughput) or lock-free <code>REDG</code>.</li>
+    <li><strong><code>nvl-os</code> (Clusters &amp; DSMEM):</strong> Never build write-heavy SM120 DSMEM collectives (<code>0.87 TB/s</code> hardware ceiling vs B300's <code>5.81 TB/s</code>); on B300, use <code>C=2</code> for full <code>148/148</code>-SM bandwidth and pair <code>rank ^ 1</code> intra-TPC peers at <code>C ≥ 4</code> (<code>+10–12%</code> saturated GPC bisection gain). Remember <code>mbarrier.arrive.shared::cluster</code> defaults to <code>.cta</code> scope (missing <code>MEMBAR.ALL.GPU</code>, breaking even Generic <code>LDS</code> at <code>9.85%</code>) — always emit <code>.cluster</code> scope.</li>
+  </ul>
+
+  <h2><span class="idx">07</span> Adversarial Red-Team Corrections, Honest Limitations &amp; Sanitizer Matrix</h2>
+  <div class="callout amber">
+    <div class="callout-title">Five Methodological Traps Eliminated Before Publication &amp; Sanitizer Certification</div>
+    <p>
+      <strong>1. 2-CTA L7A/S4 Mechanism Corrected to <code>MEMBAR.ALL.GPU</code>:</strong> Live corruption under <code>.cta</code> proxy fence breaks pure Generic <code>LDS</code> (<code>9.85%</code>), and <code>MEMBAR.ALL.GPU</code> alone (<code>0 FENCE.VIEW.ASYNC.S</code>) yields <code>0</code> failures on both <code>UTMASTG</code> and <code>UTCHMMA.2CTA</code>. Only L2-TMA and L2-TC prove hardware <code>FENCE.VIEW.ASYNC.S</code> necessity; L7A/S4 prove missing <code>MEMBAR.ALL.GPU</code> DSMEM NoC drain.<br>
+      <strong>2. CAS Starvation Reframed via Symmetric Audit:</strong> Unnormalized multi-CTA stripe loads and unoriented 1v1 ratios obscure the mechanism — remote <code>SM 0 (Die 1)</code> beat local <code>SM 2 (Die 0)</code> (<code>13.54–16.69×</code>) and same-die inter-GPC <code>SM 0 vs SM 44</code> hit <code>15.92×</code>. Our controlled symmetric <code>128-CTA / 32-stripe</code> benchmark establishes the true mechanism: inter-GPC / cross-die phase-locking resonance (<code>Gini 0.053 → 0.297</code>, <code>nanosleep(64) → ∞×</code>, cured by FIFO Ticket Lock).<br>
+      <strong>3. Zero-Tail <code>12*SM</code> Eliminates Workload A Wave-Quantization Confounds:</strong> Earlier <code>grid = 4*SM</code> runs suffered <code>3+1</code> wave tails on <code>3 CTA/SM</code> kernels; at matched <code>1 CTA/SM</code> B300 <code>2s == 4s</code> (<code>5.27 vs 5.24 TB/s</code>), at zero-tail <code>12*SM</code> SM120 <strong><code>CP.ASYNC-2s</code> (<code>8.64 TB/s</code>) beats <code>PreAlloc-TMA</code> (<code>8.16 / 7.93 TB/s</code>)</strong>, and Cold-DRAM speedups collapse to <code>1.07×</code> (B300) / <code>1.01×</code> (SM120).<br>
+      <strong>4. Workload B Split-K <code>3.57×</code> Decomposed Cleanly (<code>0.0%</code> Die-Aware Tree Gain):</strong> Testing the missing <code>Flat-REDG + 1 IVALL</code> (<code>0.257 ms</code>) and <code>Flat-REDG (0 IVALL)</code> (<code>0.183 ms</code>) controls proved <code>Die-Aware 76+72 Tree + REDG</code> (<code>0.183 ms</code>) contributes exactly <strong><code>0.0%</code></strong>; the full <code>3.57×</code> comes strictly from <code>2.54×</code> parallel <code>REDG</code> × <code>1.40×</code> isolated <code>0-IVALL</code>. Likewise, B300 DSMEM latency reports the full <code>56</code>-TPC-pair mean (<code>226.27 vs 226.67c</code>) rather than single GPC-edge outliers.<br>
+      <strong>5. Clean-Room <a href="https://docs.nvidia.com/compute-sanitizer/ComputeSanitizer/index.html"><code>compute-sanitizer --tool memcheck</code></a> Certification:</strong> All four flagship legal B300 suites — <code>rt_attack5_wa_b300 --memcheck</code> (6 kernels), <code>rt_attack5_wb_b300 --memcheck</code> (7 kernels), <code>fm_m2b_b300 --sanity</code> (<code>tcgen05.mma</code> <code>128×32×16</code>), and <code>rt_attack3_b300_tpc</code> (<code>7 × C=16 = 112</code>-SM DSMEM) — passed with <strong><code>ERROR SUMMARY: 0 errors</code></strong>.
+    </p>
+  </div>
+
+  <div class="post-nav">
+    <a href="../index.html">← all notes</a>
+    <a href="../card.html?card=23">view #025 x-card →</a>
+  </div>
+</article>
+
+<footer class="footer">
+  <div class="footer-inner">
+    <div>blackwellsmatter.com · #025 · 2026-12-13</div>
+    <div class="footer-links">
+      <a href="../index.html">notes</a>
+      <a href="../card.html?card=23">x-card</a>
+      <a href="https://github.com/kacper-daftcode/cubit">cubit</a>
+      <a href="https://github.com/kacper-daftcode/blackwell-isa">blackwell-isa</a>
+      <a href="https://github.com/kacper-daftcode/vLLM-Moet">vLLM-Moet</a>
+      <a href="mailto:kacper@daftcode.com">kacper@daftcode.com</a>
+    </div>
+  </div>
+</footer>
+<!--/email_off-->
+</body>
+</html>

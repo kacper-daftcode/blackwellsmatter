@@ -34,10 +34,10 @@
     </div>
     <!-- "Latest" and "Notes" are refreshed from the list below by assets/site.js -->
     <dl class="tb-meta">
-      <div><dt>Latest</dt><dd><a data-latest href="posts/b300-sts128-7-8-throttle-quad-coalescer-and-yield-cure.html">#023 · 2026-12-13</a></dd></div>
+      <div><dt>Latest</dt><dd><a data-latest href="posts/blackwell-sass-pj-atlas-nvhbi-write-tax-and-tdp-inversions.html">#027 · 2026-12-13</a></dd></div>
       <div><dt>Silicon</dt><dd>GB202 · GB100 · B300</dd></div>
       <div><dt>Encoding</dt><dd>128-bit SASS · 0 OPEX</dd></div>
-      <div><dt>Notes</dt><dd data-count>23 published</dd></div>
+      <div><dt>Notes</dt><dd data-count>27 published</dd></div>
       <div><dt>Status</dt><dd class="live"><span class="dot-live"></span>MEASURED</dd></div>
     </dl>
   </section>
@@ -88,10 +88,78 @@
   <section id="posts">
     <div class="sec-label">
       <span>field notes</span>
-      <span>23 published · newest first</span>
+      <span>27 published · newest first</span>
     </div>
 
     <div class="post-list">
+
+      <a class="post-item" href="posts/blackwell-sass-pj-atlas-nvhbi-write-tax-and-tdp-inversions.html">
+        <div class="post-meta">
+          <div class="post-meta-left">
+            <span class="post-num">#027</span>
+            <span>2026-12-13</span>
+            <span class="post-topic">b300 vs sm120 · sass pj atlas · dual nv-hbi write tax · shadow power theft · tdp inversions</span>
+          </div>
+          <span class="post-metric">+39.8 pJ/B NV-HBI · −9.0% @ 0% cyc · +21%→+4.8%</span>
+        </div>
+        <h2 class="post-title">Blackwell SASS pJ Atlas, Dual B300 NV-HBI Write Tax (+39.8 pJ/B), 0%-Cycle Power Theft &amp; Certified TDP Inversions</h2>
+        <p class="post-excerpt">
+          Calibrated <code>≥6.8 s</code> read-only NVML per-pipe SASS energy atlas across <code>B300</code> (<code>1,100 W</code>) and <code>SM120</code> (<code>400 W</code>) strictly separating <strong>iso-clock <code>pJ_dyn</code></strong> (uncapped <code>12-SM</code> SM120 <code>FFMA = 11.68 pJ/op</code> matching B300 <code>11.80 pJ/op</code> to <code>1.0%</code>!) from <strong>TDP-throttled <code>pJ_total</code></strong>, exposing a <strong><code>1.60×</code> B300 <code>TC_BF16</code></strong> and <strong><code>1.89×–2.13×</code> SM120 <code>FFMA</code></strong> <code>V²f</code> boost-<code>P_nop</code> subtraction bias (extending <code>Joule is FLOP</code> &amp; <code>Power Roofline</code> below macro GEMM tiles); the <strong>Dual B300 NV-HBI Law</strong> on <code>ATOMG</code>-certified <code>76+72</code> SMs (<code>+407.4c</code>, <code>0%</code> HBM3e): clean reads <code>≤32 MiB/die</code> hit local <strong>peer-L2 shadow cache</strong> (<code>21.96 TB/s</code>, <code>+0.48 pJ/B</code> dyn) whereas cross-die <code>STG.E.CG.128</code> writes slash BW <code>1.72×</code>, surge <strong><code>+99.01 W</code></strong>, and impose <strong><code>+39.78 pJ/B</code> dyn (<code>2.54×</code>) / <code>+63.98 pJ/B</code> tot (<code>2.08×</code>, <code>76.5%</code> of HBM3e)</strong> (verified by <code>RW50 = +19.54 pJ/B</code>); <strong><code>0.00%</code>-cycle shadow power theft</strong> (<strong><code>−9.03% / −162.4 TF</code></strong> B300 <code>tcgen05</code> via <code>FFMA</code> vs <code>−1.31%</code> <code>UDP</code>; <strong><code>−21.67% / −95.7 TF</code></strong> SM120 <code>HMMA</code> via <code>MUFU_TANH</code> @ <code>+1.14%</code> cyc); and <strong>3 surviving certified cycle-slower → wall-clock-faster TDP inversions</strong> (SM120 <code>C3A_UDP_UIMAD</code> <strong><code>+4.82%</code> vs anti-strawman <code>USTRIDE</code> at <code>+21.27%</code> more cycles</strong>, B300 <code>+3.96%</code> @ <code>0%</code> Δcyc; SM120 <code>C2_RECOMP_R2</code> <code>+23.97%</code> @ <code>+4.08%</code> cyc; SM120 <code>C1_POLY_FFMA</code> <code>+8.00%</code> @ <code>+11.55%</code> cyc) plus honest cycle-optimal boundaries (<code>MUFU_TANH</code> #1, <code>C2_SMEM</code> <code>+44–157%</code> @ <code>R=4,8</code>, <code>2×STS.64</code> vs <code>STS.128</code> cross-chip reversal, <code>CREDUX 2.47×</code>, <code>HFMA2 +15–26%</code>).
+        </p>
+        <pre class="ascii-strip"><span class="dm">Atlas &amp; HBI:</span>  <span class="hi">SM120 12-SM FFMA 11.68 ≈ B300 11.80 pJ (1.0%)</span> · <span class="em">Peer-L2 warm LDG +0.48 pJ/B</span> vs <span class="rd">STG XDIE +39.8 dyn / +64.0 tot (+99 W)</span>
+<span class="dm">Theft &amp; TDP:</span>  <span class="rd">B300 FFMA −9.03% (−162 TF) @ 0% cyc</span> · <span class="rd">SM120 TANH −21.7%</span> · <span class="em">3 SM120 Inversions: UIMAD (+4.8% @ +21%c), RECOMP_R2 (+24%), POLY (+8%)</span></pre>
+      </a>
+
+      <a class="post-item" href="posts/blackwell-gigathread-pileup-tmem-cilp-and-prefill-decode-isolation.html">
+        <div class="post-meta">
+          <div class="post-meta-left">
+            <span class="post-num">#026</span>
+            <span>2026-12-13</span>
+            <span class="post-topic">gigathread pile-up &amp; cl=4 · b300 tmem cilp (34×) · shared workqueues · prefill+decode 3-ch audit</span>
+          </div>
+          <span class="post-metric">34× TMEM CILP (−11.5% Q) · 4.88× Pile-Up · 3-Ch Pareto</span>
+        </div>
+        <h2 class="post-title">Blackwell GigaThread Pile-Up, B300's 34× Asymmetric TMEM CILP Restore Cliff, Shared Workqueues &amp; 3-Channel Prefill+Decode Isolation</h2>
+        <p class="post-excerpt">
+          Zero-spill (<code>0 LDL/STL</code>, <code>0</code> memcheck err) silicon audit of <code>HGX B300</code> (<code>sm_103a</code>, R580) vs <code>RTX PRO 6000</code> (<code>sm_120a</code>, R610): stateless GigaThread breadth-first law (B300 <code>N≤8</code> <code>100%</code> Die-1 <code>[142..147,0,1]</code>, <code>±0.7%</code> NV-HBI), real compute &amp; <code>512 MiB</code> cold-DRAM greedy-drain pile-up (<strong><code>4.84–4.88×</code> B300 / <code>4.69–4.72×</code> SM120</strong>, cured to <code>1.00–1.05×</code> by <code>1 CTA/SM</code> or GreenCtx), and B300's floor-swept <strong><code>132</code>-SM <code>cl=4</code> ceiling</strong> (<code>16</code> stranded → <code>2.00×</code> cliff @ <code>136</code>); <strong>B300's <code>256 KB/SM</code> TMEM asymmetric CILP restore cliff</strong> (<code>T_save +6.5 µs</code> vs linear <strong><code>T_restore +0.436 µs/col</code>, <code>R²=0.99999</code> → <code>+223.9 µs</code>, <code>524.7 µs</code> tot, <code>34×</code> BW gap</strong>, monotonic quantum theft <code>2.083→1.844 ms [−11.5%]</code>, <code>0</code> bit errors across <code>106.4 MiB</code>, linear 1-SM <code>3.3 GB/s/SM</code>); shared <code>C = CUDA_DEVICE_MAX_CONNECTIONS</code> workqueue pool (<code>K=8</code> stalls <code>prio=−5</code> <code>100%</code> @ <code>1.2 ms</code>), R580 vs R610 divergence, and airtight <code>RF100%</code> falsification of <code>Megatron-LM#5105</code> on static persistent kernels (<code>6.8 ms</code> vs <strong>Blackwell CLC <code>~500 µs</code></strong>); plus a 3-channel Prefill+Decode isolation audit revealing B300's unconfounded matched-<code>40</code>-CTA GPC-fracture dichotomy (Compute <code>−6.3–6.7%</code> vs Memory <strong><code>+1.9–6.7%</code></strong> under 5-GPC <code>DEFAULT 40+108</code>) and SM120's honest zero-tail MPS vs GreenCtx Pareto frontier (<code>+30.1%</code> Decode @ <code>−12.0%</code> Prefill, tied <code>p99</code>).
+        </p>
+        <pre class="ascii-strip"><span class="dm">CILP &amp; GT:</span>     <span class="rd">B300 TMEM +0.436 µs/c (+224 vs +6.5 µs = 34×)</span> · <span class="rd">Q −11.5%</span> · <span class="rd">4.88× pile-up</span> → <span class="em">1.00× (1 CTA/SM · GC)</span> · <span class="hi">cl=4 cap 132 SM</span>
+<span class="dm">WQ &amp; P+D:</span>      <span class="rd">K=C stalls prio=−5</span> · <span class="rd">StaticPers 6.8 ms</span> vs <span class="em">CLC ~500 µs</span> · <span class="hi">B300 5-GPC Mem +1.9–6.7% / Comp −6.7%</span> · <span class="em">SM120 Pareto</span></pre>
+      </a>
+
+      <a class="post-item" href="posts/blackwell-async-proxy-fences-litmus-dsmem-and-atomic-resonance.html">
+        <div class="post-meta">
+          <div class="post-meta-left">
+            <span class="post-num">#025</span>
+            <span>2026-12-13</span>
+            <span class="post-topic">b300 vs sm120 · async proxy fences · 7-class litmus · 6.60× dsmem · atomic resonance</span>
+          </div>
+          <span class="post-metric">MEMBAR≠ASYNC · 6.60× DSMEM · 3.57× Split-K</span>
+        </div>
+        <h2 class="post-title">Blackwell Async Proxy Fences, 7-Class Live-Silicon Litmus Proof, 6.60× DSMEM Chasm &amp; Dual-Die Atomic Resonance</h2>
+        <p class="post-excerpt">
+          RedTeam-verified SASS and live-silicon audit of <code>HGX B300</code> (<code>sm_103a</code>, 148 SMs) vs <code>RTX PRO 6000</code> (<code>sm_120a</code>, 188 SMs): exact fence lowering refuting <code>crucible-notes</code>, the <strong><code>fence.proxy.alias</code> → <code>MEMBAR.SC.SYS + CCTL.IVALL</code></strong> landmine (<code>1,643c</code> B300 / <code>800c</code> SM120, wiping 64 KB L1D <code>3.75–3.81×</code>), cross-die NV-HBI <code>+395c</code> drain &amp; <code>UTMACMDFLUSH</code> <code>+405–453c</code> stalls; 7-class litmus proving <strong><code>MEMBAR.{ALL,SC}.CTA</code> corrupts <code>UTMASTG</code> (<code>3.8–26.1%</code>) &amp; <code>UTCHMMA</code> (<code>7.3–8.6%</code>)</strong> while <code>FENCE.VIEW.ASYNC.S</code> gives <code>0</code> fails (resolving NVIDIA Forum <code>#381229</code>), 2-CTA L7A/S4 corrected to <code>MEMBAR.ALL.GPU</code> NoC drain, <strong><code>ptxas 13.3</code> hoisting <code>SYNCS.ARRIVE</code> above <code>STTM.x4</code></strong> when <code>tcgen05.fence::before</code> (<code>NOP</code>) is dropped, deterministic L5 (<code>50%</code>) &amp; ELF-patched L6 (<code>100%</code>, cured by <code>LDG.E.CG</code>); <strong><code>6.60×</code> DSMEM write chasm</strong> (<code>5.81</code> vs <code>0.87 TB/s</code>) + 56-TPC-pair flat mean (<code>226.27 ≈ 226.67c</code>); dual-die <code>REDG</code> (<code>49.61 Gops/s</code>) vs inter-GPC/cross-die CAS phase-locking resonance (<code>Gini 0.297</code>, <code>nanosleep(64) → ∞×</code>, cured by <strong>FIFO Ticket Lock <code>Gini 0.0134</code>, <code>+8%</code> tput</strong>); and fair zero-tail Workload A (B300 <strong><code>PreAlloc-TMA-2s 17.27 TB/s</code></strong> vs SM120 <strong><code>CP.ASYNC-2s 8.64 TB/s</code> winner</strong>) &amp; 7-step Split-K ablation (<strong><code>3.57× = 2.54× Flat-REDG × 1.40× 0-IVALL</code></strong>, <code>0.0%</code> Die-Tree).
+        </p>
+        <pre class="ascii-strip"><span class="dm">Fences/Litmus:</span> <span class="rd">MEMBAR.{ALL,SC}.CTA fails L2 (3.8–26%)</span> · <span class="em">FENCE.S=0</span> · <span class="rd">proxy.alias→SYS+IVALL (3.81× L1D wipe)</span> · <span class="hi">ptxas hoists ARRIVE&gt;STTM</span>
+<span class="dm">DSMEM/Atomics:</span> <span class="hi">B300 5.81 vs SM120 0.87 TB/s (6.60×)</span> · <span class="rd">CAS Gini 0.297 / ns(64) ∞×</span> → <span class="em">FIFO 0.013 (+8%)</span> · <span class="em">Split-K 3.57× (0% Tree)</span></pre>
+      </a>
+
+      <a class="post-item" href="posts/blackwell-rf-banking-zero-snoop-rfc-urf-quads-and-ffma2.html">
+        <div class="post-meta">
+          <div class="post-meta-left">
+            <span class="post-num">#024</span>
+            <span>2026-12-13</span>
+            <span class="post-topic">b300 vs sm120 · 2-bank rf · zero write-snoop rfc · 128b urf quads (#020 errata) · ffma2 &amp; lds.128</span>
+          </div>
+          <span class="post-metric">0 Write-Snoop · 128b URF · +37.8% LDS.128</span>
+        </div>
+        <h2 class="post-title">Blackwell RF Banking, Universal Zero-Write-Snoop RFC, Single 128-Bit Quad URF Port, FFMA2 &amp; Real LDS.128 Audit</h2>
+        <p class="post-excerpt">
+          Bare-metal SASS on <code>B300</code> (<code>sm_103a</code>) &amp; <code>SM120</code> (<code>sm_120a</code>) confirms <strong>Huerta et al. (MICRO 2025)</strong>'s <code>2</code>-bank <code>R%2</code> / <code>1×1024b</code> port / <code>6</code>-entry <code>(3×2)</code> RFC baseline on Blackwell (resolving <code>zartbot</code>'s 3-way self-contradiction), adds a <strong>deterministic 1-insn cross-bank overlap buffer</strong> (<code>max(1.50, (6k−4)/2k)</code>) &amp; <code>P2_C0(S=2)</code> SM120-vs-B300 delta (<code>2.50</code> vs <code>2.00c</code> @ <code>W=1</code>, vanishing @ <code>W=4</code>), and exposes a <strong>P0 universal zero-write-snoop RFC hazard across ALL pipes</strong> (<code>MOV/FADD/FFMA/IADD3/IMAD/LDS/SHFL/MUFU</code> + self-overwriting <code>FFMA R16, R16.reuse</code> → silent <code>STALE 11.0</code> @ <code>S≥6</code>; commutative <code>FADD</code> flip proves read-eviction; <code>hi[45]=0</code> flushes even @ <code>W=1</code>) plus a <strong><code>MOV</code> FP32↔INT32 pipe flip</strong> (<code>4c/5c ↔ 5c/4c</code>); 74 clean-room configs prove Blackwell's URF has a <strong>single 128-bit-aligned quad read port <code>UR[4k:4k+3]</code></strong> (<code>II = max(II_ALU, |{UR&gt;&gt;2}|)</code>, issuing <strong>Precision Errata for Note #020</strong>); quantifies B300 <code>FFMA2</code>'s 6-read port wall (<code>3c→2c</code> via 1 <code>.reuse</code>/<code>UR</code>/dup) &amp; <code>IMAD.WIDE.U32</code>'s <code>5c</code> same-parity wall (0 <code>src2</code> dedup); and closes with an honest <strong>real SMEM-backed <code>LDS.128</code> + SM120 <code>400 W</code> TDP audit</strong> (<code>.reuse</code> worth <code>+33.7–37.8%</code> real SGEMM &amp; <code>+15.1%</code> <code>FFMA2</code>, while <code>opt</code> vs <code>ptxas</code> collapses from <code>+11.8–14.8%</code> reg-only / <code>+14.14%</code> iso-clock → <code>+6.40%</code> TDP &amp; <code>−5.99%</code> pJ/op down to <code>+0.55–2.58%</code>, with naive <code>h0→h1</code> regressing <code>−3.7%</code>).
+        </p>
+        <pre class="ascii-strip"><span class="dm">RF &amp; RFC:</span>      <span class="hi">2-bank R%2 + 1-insn overlap</span> · <span class="rd">ZERO write-snoop ALL pipes (S≥6 stale)</span> · <span class="em">hi[45]=0 flushes @ W=1</span> · <span class="hi">MOV 4c↔5c flip</span>
+<span class="dm">URF &amp; Audit:</span>   <span class="em">Single 128b URF Quad UR[4k:4k+3] (#020 errata)</span> · <span class="hi">FFMA2 3c→2c · IMAD.WIDE 5c→4c</span> · <span class="em">LDS.128 +37.8% · TDP −5.99% pJ</span></pre>
+      </a>
 
       <a class="post-item" href="posts/b300-sts128-7-8-throttle-quad-coalescer-and-yield-cure.html">
         <div class="post-meta">
