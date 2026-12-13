@@ -1,0 +1,863 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>#021 Blackwell L1D/L2 Replacement Laws, Rescuing LDG.E.NA, B300's Free −154 W L2::64B Savings &amp; Scale-Factor Edge Parity — blackwellsmatter.com</title>
+<meta name="description" content="Bare-metal silicon characterization of NVIDIA B300 (sm_103a) and RTX PRO 6000 (sm_120a): B300's silent L2::NONE = 128 B over-fetch vs free −153.6 W GPU / −79.0 W HBM3e savings via explicit L2::64B (−112.6 W / −59.1 W + +2.0% BW on real unpadded 4 GiB BF16 EmbeddingBag), L2::256B saturation collapse (−33..−37% BW, 2.64x HBM3e mJ/GB), linear HBM3e_W ≈ 100 + 28.3 W/(TB/s) law vs SM120 32 B default / 128 B clamp; Blackwell L1D 1-bit reuse FSM (R=1x2-sec == R=2x1-sec) vs pure 16-way LRU L2, hardwired 1/16-way .EL floor at P=0 &amp; ceil(P/way) quantization (B300 64 MiB -> 9/16 = 71.16 MiB), 100% rescue of LDG.E.NA.128 via desc[0x16f/0x14f], .v8 (.ENL2.256), and APW; plus Note #015 Addendum with 0/542 bit-exact scale-factor edge diffs across MXFP8, MXFP4, NVFP4 &amp; patched E0M3.">
+<link rel="stylesheet" href="../assets/style.css?v=3">
+<script src="../assets/site.js?v=3" defer></script>
+</head>
+<body>
+<!--email_off-->
+
+<header class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="../index.html">blackwellsmatter<span>.com</span></a>
+    <div class="nav-right">
+      <nav class="nav-links">
+        <a href="../index.html#posts" class="active">notes</a>
+        <a href="../index.html#tools">tools</a>
+        <a href="../card.html">cards</a>
+      </nav>
+      <div class="measured-pill"><span class="dot-live"></span>MEASURED</div>
+    </div>
+  </div>
+</header>
+
+<article class="article">
+  <div class="article-crumb"><a href="../index.html">← blackwellsmatter.com</a> / #021 · 2026-12-13</div>
+
+  <header class="article-head">
+    <div class="article-kicker">
+      <span>note #021 · b300 l2::64b free −154 w · l1d 1-bit fsm &amp; l2 lru · ldg.e.na rescue · #015 sf parity addendum</span>
+      <span>hgx b300 sm_103a (148 sm, 126.5 mib l2) · rtx pro 6000 sm_120a (188 sm, 128 mib l2) · cuda 13.3 / 13.2</span>
+    </div>
+    <h1 class="article-title">Blackwell Cache Replacement Laws, Rescuing <code>LDG.E.NA</code>, B300's Free <code>−154 W</code> <code>L2::64B</code> Power Savings &amp; Scale-Factor Edge Parity</h1>
+    <p class="article-sub">B300 L2::NONE = 128 B wastes 73–79 W HBM3e / 142–154 W GPU vs explicit L2::64B · Real 4 GiB unpadded BF16 EmbeddingBag saves −112.6 W GPU / −59.1 W HBM3e + +2.0% BW · L2::256B collapses BW −33..−37% (2.64× mJ/GB, 0% seq gain) · HBM3e_W ≈ 100 + 28.3 W/(TB/s) vs SM120 32 B default / 128 B clamp · L1D 1-bit SLRU FSM (R=1×2-sec == R=2×1-sec) vs pure LRU L2 · 1/16-way .EL floor @ P=0 &amp; B300 64 MiB→9/16 (71.16 MiB) · LDG.E.NA.128 100% rescued via desc[0x16f/0x14f], .v8 (.ENL2.256) &amp; APW · Addendum to #015: 0 diffs across 4 formats, exhaustive 256-val UE4M3 &amp;0x7F &amp; ±2^254 tree</p>
+    <div class="telemetry-grid">
+      <div><div class="t-val em">−153.6 W / −112.6 W</div><div class="t-lbl">B300 L2::64B FREE SAVINGS</div><div class="t-sub">−79.0 W HBM3e (sparse) · −59.1 W +2.0% BW (4 GiB Bag)</div></div>
+      <div><div class="t-val">−37% · 2.64×</div><div class="t-lbl">L2::256B SATURATION CLIFF</div><div class="t-sub">6.7–7.0 TB/s wall · 180.3 vs 68.2 mJ/GB · 0.0% seq gain</div></div>
+      <div><div class="t-val">100% RESCUE</div><div class="t-lbl">LDG.E.NA + desc[0x16f/14f]</div><div class="t-sub">Cures silent 1-way .EF · .v8 (.ENL2) &amp; APW · 1/16 P=0 floor</div></div>
+      <div><div class="t-val">0 / 542 DIFFS</div><div class="t-lbl">SF EDGE PARITY (#015 ADD.)</div><div class="t-sub">4 fmts incl. E0M3 · 256-val UE4M3 &amp;0x7F · ±2^254 tree</div></div>
+    </div>
+  </header>
+
+  <h2><span class="idx">01</span> B300's Silent <code>128 B</code> Default Over-Fetch, Free <code>−113 W</code> to <code>−154 W</code> Savings via <code>L2::64B</code> &amp; the <code>L2::256B</code> Collapse</h2>
+  <p>
+    Every global load on Blackwell emits an L2 sector-promotion hint — or leaves it omitted (<code>L2::NONE</code>). Conventional wisdom treats <code>L2::NONE</code> as minimal <code>32 B</code> sector fetch and treats <code>L2::64B</code> / <code>L2::128B</code> / <code>L2::256B</code> as progressive prefetch escalators (<a href="https://github.com/gau-nernst/gn-kernels/blob/main/docs/data_movement.md"><code>gau-nernst/gn-kernels</code></a>; <a href="https://gh.evko.io/crucible-notes/ptxas/sass-isa/memory-model.html"><code>gh.evko.io/crucible-notes</code></a>). Bare-metal hardware measurements across <strong>HGX B300 (<code>sm_103a</code>, 148 SMs, <code>126.50 MiB</code> L2, <code>288 GB</code> HBM3e, CUDA 13.3.73)</strong> and <strong>RTX PRO 6000 Blackwell Workstation Edition (<code>sm_120a</code>, 188 SMs, <code>128.00 MiB</code> L2, <code>96 GB</code> GDDR7, CUDA 13.2.86)</strong> prove that datacenter and workstation Blackwell obey <strong>opposite silicon defaults</strong>:
+  </p>
+  <ul>
+    <li><strong>B300 (<code>sm_103a</code>, HBM3e):</strong> Omitting the hint (<code>L2::NONE</code>) silently promotes every miss to a full <strong><code>128 B</code> (4-sector)</strong> HBM3e fetch — bit-for-bit identical in both cold-DRAM latency and HBM3e rail power to explicit <code>L2::128B</code> (to within <code>0.1 W</code>!). Supplying explicit <strong><code>L2::64B</code> (<code>LDG.E.LTC64B</code>) actively shrinks</strong> L2 fills down to <code>64 B</code> (2 sectors), while <code>L2::256B</code> (<code>LDG.E.LTC256B</code>) genuinely prefetches the adjacent <code>128 B</code> cache line (<code>256 B</code> total). Companion <a href="blackwell-tma-oob-bypass-home-die-utmapf-and-swizzle-traps.html">Note #022</a> independently observes the exact same B300 <code>L2_NONE == 128 B</code> vs <code>L2_64B</code> behavior on partial X-OOB TMA loads.</li>
+    <li><strong>SM120 (<code>sm_120a</code>, GDDR7):</strong> <code>L2::NONE</code> fetches a single <strong><code>32 B</code> sector</strong>, <code>L2::64B</code> promotes to <code>64 B</code>, <code>L2::128B</code> promotes to <code>128 B</code>, and <strong><code>L2::256B</code> is hardware-clamped at <code>128 B</code></strong> — never crossing the <code>128 B</code> cache-line boundary.</li>
+  </ul>
+
+<pre><span class="cm">// Verified zero-spill SASS (vf1_b300.sass &amp; vf1_sm120.sass · LDL = 0, STL = 0 · 36/36 BIT-EXACT)</span>
+<span class="kw">LDG.E.128.STRONG.{GPU,SM}</span>        R12, desc[UR6][R12.64] ;  <span class="cm">/* L2::NONE -> B300: 128 B!  SM120:  32 B  */</span>
+<span class="hi">LDG.E.LTC64B.128.STRONG.{GPU,SM}</span> R12, desc[UR6][R12.64] ;  <span class="cm">/* L2::64B  -> B300:  64 B!  SM120:  64 B  */</span>
+<span class="kw">LDG.E.LTC128B.128.STRONG.{GPU,SM}</span>R12, desc[UR6][R12.64] ;  <span class="cm">/* L2::128B -> B300: 128 B   SM120: 128 B  */</span>
+<span class="rd">LDG.E.LTC256B.128.STRONG.{GPU,SM}</span>R12, desc[UR6][R12.64] ;  <span class="cm">/* L2::256B -> B300: 256 B!  SM120: 128 B* */</span></pre>
+
+  <h3>Cold-DRAM Pointer-Chase Sector Promotion Proof (<code>1 GiB</code> Double-Flush)</h3>
+  <p>
+    Running a single-thread pointer chase after a clean <code>1 GiB</code> L2 flush across strides of <code>32 B</code>, <code>64 B</code>, and <code>128 B</code> exposes the exact hardware promotion width via the <code>mod 4</code> latency pattern (where cold DRAM costs <code>~860–901 cy</code> and an L2-promoted neighbor hits in <code>323–325 cy</code> on B300 or <code>374–375 cy</code> on SM120, identical for both <code>ld.global.cg</code> and default <code>ld.global.ca</code>):
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Stride (<code>ld.global.ca</code>)</th>
+        <th>L2 Hint</th>
+        <th class="num">B300 Mean (cy)</th>
+        <th>B300 <code>mod4</code> Pattern (cy)</th>
+        <th class="num">SM120 Mean (cy)</th>
+        <th>SM120 <code>mod4</code> Pattern (cy)</th>
+        <th>Decoded Fetch Width</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>Seq 32B</code></td>
+        <td><code>L2::NONE</code></td>
+        <td class="num"><code>463.1</code></td>
+        <td><code>[882, 323, 323, 324]</code></td>
+        <td class="num"><code>874.8</code></td>
+        <td><code>[876, 870, 877, 876]</code></td>
+        <td><strong>B300 = <code>128 B</code> · SM120 = <code>32 B</code></strong></td>
+      </tr>
+      <tr class="hl">
+        <td><code>Seq 32B</code></td>
+        <td><strong><code>L2::64B</code></strong></td>
+        <td class="num"><strong><code>597.7</code></strong></td>
+        <td><strong><code>[871, 323, 872, 324]</code></strong></td>
+        <td class="num"><code>630.4</code></td>
+        <td><code>[883, 374, 889, 375]</code></td>
+        <td><strong>B300 shrinks to <code>64 B</code>!</strong> · SM120 <code>64 B</code></td>
+      </tr>
+      <tr>
+        <td><code>Seq 32B</code></td>
+        <td><code>L2::128B</code></td>
+        <td class="num"><code>463.2</code></td>
+        <td><code>[881, 324, 324, 324]</code></td>
+        <td class="num"><code>504.3</code></td>
+        <td><code>[892, 375, 375, 375]</code></td>
+        <td>Both <code>128 B</code> (B300 <code>== NONE</code>)</td>
+      </tr>
+      <tr>
+        <td><code>Seq 64B</code></td>
+        <td><code>L2::NONE</code></td>
+        <td class="num"><code>596.7</code></td>
+        <td><code>[868, 324, 870, 325]</code></td>
+        <td class="num"><code>872.1</code></td>
+        <td><code>[869, 873, 874, 873]</code></td>
+        <td>B300 over-fetches 2nd <code>64 B</code>!</td>
+      </tr>
+      <tr class="hl">
+        <td><code>Seq 64B</code></td>
+        <td><strong><code>L2::64B</code></strong></td>
+        <td class="num"><strong><code>858.6</code></strong></td>
+        <td><strong><code>[852, 862, 862, 858]</code></strong></td>
+        <td class="num"><code>878.7</code></td>
+        <td><code>[879, 880, 878, 879]</code></td>
+        <td><strong>Zero wasted sectors on <code>64 B</code>!</strong></td>
+      </tr>
+      <tr>
+        <td><code>Seq 128B</code></td>
+        <td><code>L2::128B</code></td>
+        <td class="num"><code>861.5</code></td>
+        <td><code>[863, 854, 871, 858]</code></td>
+        <td class="num"><code>884.5</code></td>
+        <td><code>[885, 887, 882, 884]</code></td>
+        <td>Both <code>128 B</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><code>Seq 128B</code></td>
+        <td><code>L2::256B</code></td>
+        <td class="num"><strong><code>705.6</code></strong></td>
+        <td><strong><code>[901, 515, 890, 516]</code></strong></td>
+        <td class="num"><code>885.5</code></td>
+        <td><code>[888, 884, 885, 884]</code></td>
+        <td><strong>B300 = real <code>256 B</code> · SM120 clamped <code>128 B</code></strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>Steady-State (<code>6.5 s</code> AB/BA) Power, HBM3e Rail Energy &amp; Real-World <code>4 GiB</code> BF16 EmbeddingBag</h3>
+  <p>
+    Why has B300's <code>L2::NONE = 128 B</code> over-fetch escaped routine bandwidth profiling? Because random sparse gathers on B300 hit an address/request-rate ceiling around <strong><code>~39–43 billion random rows/s</code></strong> (<code>1,238.6 GB/s ÷ 32 B = 38.7G</code>, <code>2,610.6 ÷ 64 B = 40.8G</code>, <code>5,535.9 ÷ 128 B = 43.2G</code>). Even after <code>L2::NONE</code> silently doubles HBM3e traffic on <code>64 B</code> gathers (<code>2.61 → 5.18 TB/s</code> raw), that raw traffic still fits beneath B300's <code>~6.7–7.2 TB/s</code> HBM3e bandwidth ceiling — so throughput barely moves while the GPU quietly burns <strong><code>+73.5–79.0 W</code> of extra HBM3e rail power and <code>+142.3–153.6 W</code> of total GPU power</strong>!
+  </p>
+  <p>
+    To rule out synthetic strawmen, we tested both controlled Feistel-permuted sparse gathers (with realistic BF16 weight exponents and uniform 32-bit full-entropy bits, across both <code>.cg</code> and default <code>.ca</code>) <strong>and a real-world unpadded <code>4.00 GiB</code> indexed BF16 <code>EmbeddingBag</code> / MoE-Combine kernel</strong> (<code>67,108,864</code> contiguous <code>64 B</code> rows or <code>33,554,432</code> contiguous <code>128 B</code> rows, real <code>int32_t[]</code> index streams, <code>K = 4</code> weighted FP32 FMA combine, BF16 <code>STG</code> to unique output slots). Every measurement ran interleaved <code>AB/BA</code> for <code>6.50–6.51 s</code> steady-state (<code>SM = 2,032 MHz</code> locked, NVML energy counter <code>EngW</code> matching <code>PollW</code> within <code>0.00%–0.24%</code> on unsaturated runs, idle = <code>182.7 W</code> GPU / <code>42.1 W</code> hardware HBM3e rail via <code>NVML_POWER_SCOPE_MEMORY=2</code>):
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>B300 Workload (<code>6.5 s</code> AB/BA)</th>
+        <th>L2 Hint</th>
+        <th class="num">Useful BW (GB/s)</th>
+        <th class="num">GPU <code>EngW</code></th>
+        <th class="num">HBM3e Rail</th>
+        <th class="num">Raw HBM3e</th>
+        <th class="num">HBM3e <code>mJ/GB</code></th>
+        <th>Measured Delta vs <code>L2::NONE</code></th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>TrueSparse-32B(cg)</code> (BF16)</td>
+        <td><code>L2::NONE</code></td>
+        <td class="num"><code>1,237.6</code></td>
+        <td class="num"><code>757.4 W</code></td>
+        <td class="num"><code>243.2 W</code></td>
+        <td class="num"><code>4.95 TB/s</code> (<code>4×</code>)</td>
+        <td class="num"><code>196.49</code></td>
+        <td>Baseline (<code>4×</code> over-fetch)</td>
+      </tr>
+      <tr class="hl">
+        <td><code>TrueSparse-32B(cg)</code> (BF16)</td>
+        <td><strong><code>L2::64B</code></strong></td>
+        <td class="num"><strong><code>1,238.6</code></strong></td>
+        <td class="num"><strong><code>618.2 W</code></strong></td>
+        <td class="num"><strong><code>170.4 W</code></strong></td>
+        <td class="num"><code>2.48 TB/s</code> (<code>2×</code>)</td>
+        <td class="num"><strong><code>137.55</code></strong></td>
+        <td><strong><code>−139.2 W</code> GPU · <code>−72.8 W</code> HBM (<code>−30%</code>)</strong></td>
+      </tr>
+      <tr>
+        <td><code>TrueSparse-32B(cg)</code> (BF16)</td>
+        <td><code>L2::256B</code></td>
+        <td class="num"><code>829.5</code></td>
+        <td class="num"><code>778.6 W</code></td>
+        <td class="num"><code>287.2 W</code></td>
+        <td class="num"><code>6.64 TB/s</code> (<code>8×</code> SAT)</td>
+        <td class="num"><code>346.28</code></td>
+        <td><code>−33.0%</code> BW · <code>2.52×</code> HBM <code>mJ/GB</code> vs <code>64B</code></td>
+      </tr>
+      <tr>
+        <td><code>TrueSparse-64B(cg)</code> (<strong>Full-Entropy</strong>)</td>
+        <td><code>L2::NONE</code></td>
+        <td class="num"><code>2,588.0</code></td>
+        <td class="num"><code>858.3 W</code></td>
+        <td class="num"><code>257.1 W</code></td>
+        <td class="num"><code>5.18 TB/s</code> (<code>2×</code>)</td>
+        <td class="num"><code>99.33</code></td>
+        <td><code>+36.0 W</code> GPU / <code>+10.8 W</code> HBM entropy</td>
+      </tr>
+      <tr class="hl">
+        <td><code>TrueSparse-64B(cg)</code> (<strong>Full-Entropy</strong>)</td>
+        <td><strong><code>L2::64B</code></strong></td>
+        <td class="num"><strong><code>2,610.6</code></strong></td>
+        <td class="num"><strong><code>704.7 W</code></strong></td>
+        <td class="num"><strong><code>178.1 W</code></strong></td>
+        <td class="num"><code>2.61 TB/s</code> (<code>1×</code>)</td>
+        <td class="num"><strong><code>68.22</code></strong></td>
+        <td><strong><code>−153.6 W</code> GPU · <code>−79.0 W</code> HBM3e!</strong></td>
+      </tr>
+      <tr>
+        <td><code>TrueSparse-64B(cg)</code> (<strong>Full-Entropy</strong>)</td>
+        <td><code>L2::256B</code></td>
+        <td class="num"><code>1,686.4</code></td>
+        <td class="num"><code>860.8 W</code></td>
+        <td class="num"><code>304.0 W</code></td>
+        <td class="num"><code>6.75 TB/s</code> (<code>4×</code> SAT)</td>
+        <td class="num"><strong><code>180.26</code></strong></td>
+        <td><strong><code>−35.4%</code> BW · <code>2.64×</code> HBM <code>mJ/GB</code> vs <code>64B</code>!</strong></td>
+      </tr>
+      <tr>
+        <td><code>TrueSparse-64B(cg)</code> (BF16)</td>
+        <td><code>NONE / 128B</code></td>
+        <td class="num"><code>2,588 / 2,588</code></td>
+        <td class="num"><code>822.3 / 822.9 W</code></td>
+        <td class="num"><code>246.3 / 246.2 W</code></td>
+        <td class="num"><code>5.18 TB/s</code> (<code>2×</code>)</td>
+        <td class="num"><code>95.17 / 95.11</code></td>
+        <td><code>L2::NONE == L2::128B</code> to <code>0.1 W</code> HBM3e!</td>
+      </tr>
+      <tr class="hl">
+        <td><code>TrueSparse-64B(cg)</code> (BF16)</td>
+        <td><strong><code>L2::64B</code></strong></td>
+        <td class="num"><strong><code>2,610.7</code></strong></td>
+        <td class="num"><strong><code>680.0 W</code></strong></td>
+        <td class="num"><strong><code>172.8 W</code></strong></td>
+        <td class="num"><code>2.61 TB/s</code> (<code>1×</code>)</td>
+        <td class="num"><strong><code>66.17</code></strong></td>
+        <td><strong><code>−142.3 W</code> GPU · <code>−73.5 W</code> HBM3e</strong></td>
+      </tr>
+      <tr class="hl">
+        <td><code>TrueSparse-64B(ca)</code> (<strong>Default <code>.ca</code></strong>)</td>
+        <td><code>NONE → 64B</code></td>
+        <td class="num"><code>2,593 → 2,611</code></td>
+        <td class="num"><strong><code>826.1 → 682.0 W</code></strong></td>
+        <td class="num"><strong><code>246.7 → 172.6 W</code></strong></td>
+        <td class="num"><code>5.19 → 2.61 TB/s</code></td>
+        <td class="num"><code>95.17 → 66.11</code></td>
+        <td><strong><code>−144.1 W</code> GPU · <code>−74.1 W</code> HBM (<code>.ca == .cg</code>)</strong></td>
+      </tr>
+      <tr>
+        <td><code>TrueSparse-128B(cg)</code> (BF16)</td>
+        <td><code>NONE / 256B</code></td>
+        <td class="num"><code>5,536 / 3,501</code></td>
+        <td class="num"><code>939.7 / 876.7 W</code></td>
+        <td class="num"><code>247.6 / 289.3 W</code></td>
+        <td class="num"><code>5.54 / 7.00 TB/s</code></td>
+        <td class="num"><code>44.73 / 82.62</code></td>
+        <td><code>256B</code> collapses BW <strong><code>−36.8%</code></strong> (<code>1.85×</code> <code>mJ/GB</code>)</td>
+      </tr>
+      <tr>
+        <td><code>Seq-128B(cg)</code> (BF16)</td>
+        <td><code>NONE / 256B</code></td>
+        <td class="num"><code>7,171 / 7,182</code></td>
+        <td class="num"><code>1,045 / 1,063 W</code></td>
+        <td class="num"><code>307.9 / 308.8 W</code></td>
+        <td class="num"><code>7.17 / 7.18 TB/s</code></td>
+        <td class="num"><code>42.94 / 42.99</code></td>
+        <td><strong><code>0.0%</code> sequential gain</strong> from <code>L2::256B</code>!</td>
+      </tr>
+      <tr>
+        <td><strong><code>RealBag-64B-BF16(ca)</code></strong> (<code>4 GiB</code> unpadded)</td>
+        <td><code>L2::NONE</code></td>
+        <td class="num"><code>2,123.1</code></td>
+        <td class="num"><code>839.0 W</code></td>
+        <td class="num"><code>243.5 W</code></td>
+        <td class="num"><code>~4.8 TB/s</code></td>
+        <td class="num"><code>114.69</code></td>
+        <td>Real indexed <code>K=4</code> BF16 gather + <code>STG</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>RealBag-64B-BF16(ca)</code></strong> (<code>4 GiB</code> unpadded)</td>
+        <td><strong><code>L2::64B</code></strong></td>
+        <td class="num"><strong><code>2,165.2</code></strong></td>
+        <td class="num"><strong><code>726.4 W</code></strong></td>
+        <td class="num"><strong><code>184.4 W</code></strong></td>
+        <td class="num"><code>~2.7 TB/s</code></td>
+        <td class="num"><strong><code>85.17</code></strong></td>
+        <td><strong><code>−112.6 W</code> GPU · <code>−59.1 W</code> HBM · <code>+2.0%</code> BW!</strong></td>
+      </tr>
+      <tr>
+        <td><strong><code>RealBag-64B-BF16(ca)</code></strong> (<code>4 GiB</code> unpadded)</td>
+        <td><code>L2::256B</code></td>
+        <td class="num"><code>1,945.2</code></td>
+        <td class="num"><code>840.8 W</code></td>
+        <td class="num"><code>259.3 W</code></td>
+        <td class="num"><code>~7.8 TB/s</code> (SAT)</td>
+        <td class="num"><code>133.28</code></td>
+        <td><code>−10.2%</code> BW vs <code>64B</code> · <code>1.56×</code> HBM <code>mJ/GB</code></td>
+      </tr>
+      <tr>
+        <td><strong><code>RealBag-128B-BF16(ca)</code></strong> (<code>4 GiB</code> unpadded)</td>
+        <td><code>NONE / 64B / 256B</code></td>
+        <td class="num"><code>4,248 / 4,248 / 3,596</code></td>
+        <td class="num"><code>989 / 989 / 970 W</code></td>
+        <td class="num"><code>261.8 / 262.4 / 286.5 W</code></td>
+        <td class="num"><code>1× / 1× / 2×</code></td>
+        <td class="num"><code>61.6 / 61.8 / 79.7</code></td>
+        <td><strong><code>0.0%</code> <code>64B</code> penalty on <code>128 B</code> rows</strong> · <code>256B</code> <code>−15.4%</code></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <figure class="fig">
+    <img src="../assets/figs/fig_b300_ltc64b_power_and_realbag.png" alt="Panel A: B300 6.5 s steady-state GPU and HBM3e rail power plus useful bandwidth across L2::NONE (=128B), L2::64B, and L2::256B for TrueSparse-64B full-entropy (-153.6 W GPU / -79.0 W HBM3e, 2.64x mJ/GB on 256B), TrueSparse-64B BF16 (-142.3 W / -73.5 W, 128B == NONE to 0.1 W), and real-world 4 GiB unpadded indexed BF16 EmbeddingBag (-112.6 W GPU / -59.1 W HBM3e + +2.0% BW). Panel B: Linear physical saturation law HBM3e_W ≈ 100 + 28.3 * Raw_TB/s (R^2 > 0.99) with HBM3e saturation wall at 6.7-7.2 TB/s, full-entropy +11-16 W HBM3e toggling premium, and B300 vs SM120 silicon default divergence.">
+    <figcaption><strong>Figure 1.</strong> (A) B300 <code>6.5 s</code> steady-state AB/BA NVML energy power (<code>EngW</code>) and hardware HBM3e rail power (<code>NVML_POWER_SCOPE_MEMORY=2</code>): switching from bare <code>L2::NONE</code> (<code>= 128 B</code>) to explicit <code>L2::64B</code> saves <strong><code>−153.6 W</code> GPU / <code>−79.0 W</code> HBM3e</strong> on full-entropy <code>64 B</code> gathers, <strong><code>−142.3 W / −73.5 W</code></strong> on BF16, and <strong><code>−112.6 W / −59.1 W</code> plus <code>+2.0%</code> useful BW</strong> on a real unpadded <code>4 GiB</code> indexed BF16 <code>EmbeddingBag</code> — while <code>L2::256B</code> hits the HBM3e wall and inflates energy up to <strong><code>2.64×</code></strong> (<code>180.3</code> vs <code>68.2 mJ/GB</code>). (B) Every active BF16 operating point collapses onto a single linear physical law, <code>HBM3e_W ≈ 100 W + 28.3 W/(TB/s) × Raw_HBM3e_TB/s</code> (<code>R² &gt; 0.99</code>), with full-entropy 32-bit bits adding a <code>+11–16 W</code> HBM3e (<code>+36–43 W</code> GPU) bus-toggling premium; inset contrasts B300 (<code>128 B</code> default, real <code>256 B</code>) against SM120 (<code>32 B</code> default, <code>128 B</code> clamp).</figcaption>
+  </figure>
+
+  <p>
+    <strong>The Linear HBM3e Physical Law &amp; SM120 Contrast:</strong> Across all active BF16 kernels on B300, hardware HBM3e rail power obeys <strong><code>HBM3e_W ≈ 100 W (active PHY floor) + 28.3 W/(TB/s) × Raw_HBM3e_TB/s</code></strong> (<code>R² &gt; 0.99</code>; idle = <code>42.1 W</code>). Because full-entropy 32-bit random bits toggle twice as many HBM3e and crossbar bitlines as realistic BF16 exponent distributions, they sit <code>+11–16 W</code> HBM3e (<code>+36–43 W</code> total GPU) above the BF16 line — underscoring why real weight distributions matter for power modeling. On <strong>SM120 (GDDR7)</strong>, the optimization rule flips: <code>TrueSparse-32B(cg)</code> is best at bare <code>L2::NONE</code> (<code>649.1 GB/s @ 333.6 W</code>, <code>32 B</code> sector), whereas explicit <code>L2::64B</code> wastes <strong><code>+34.2 W</code></strong> (<code>648.9 GB/s @ 367.8 W</code>) and <code>L2::128B / L2::256B</code> identically collapse to <code>515.1 GB/s</code> (<code>−20.6%</code> BW at <code>2.06 TB/s</code> GDDR7 saturation, <code>380.6–382.0 W</code>). On SM120 <code>RealBag-64B-BF16(ca)</code>, <code>L2::NONE</code> (<code>987.6 GB/s</code>) matches <code>L2::64B</code> (<code>987.4 GB/s</code>), while <code>L2::256B</code> loses <code>−18.0%</code> BW (<code>809.4 GB/s</code>, <code>1.22×</code> worse <code>mJ/GB</code>).
+  </p>
+
+  <h2><span class="idx">02</span> Blackwell L1D 1-Bit Reuse FSM vs L2 Pure Recency (LRU)</h2>
+  <p>
+    Prior work by <a href="https://arxiv.org/abs/2611.13860">arXiv:2611.13860v1</a> (Nov 2026) uncovered that Hopper H20 pairs a scan-resistant 2-tier SLRU L1D cache with a 16-way pure LRU L2 cache. Extending clean-room replacement probes onto both datacenter <strong>B300 (<code>256 KiB</code> = <code>2,048</code> lines L1D; <code>126.50 MiB</code> dual-die L2)</strong> and workstation <strong>SM120 (<code>128 KiB</code> = <code>1,024</code> lines L1D; <code>128.00 MiB</code> monolithic L2)</strong> confirms the same architectural split on Blackwell and pins down the exact <strong>1-bit L1D promotion trigger</strong>:
+  </p>
+
+<pre class="ascii-diagram"><span class="kw">Blackwell L1D 1-Bit Reuse (2-Tier SLRU) FSM — Identical on B300 (256 KiB) &amp; SM120 (128 KiB):</span>
+
+                             ┌──────────────────────────────────────────────────────────┐
+   1st miss (1 sector)       │   <span class="hi">2nd sector fill (R=1×2-sec)</span>  OR  <span class="hi">2nd hit (R=2×1-sec)</span>   │
+   ─────────────────────►  ┌─┴───────────────┐ ──────────────────────────────────────► ┌┴───────────────┐
+                           │  <span class="am">COLD (bit=0)</span>   │                                         │  <span class="kw">HOT (bit=1)</span>   │
+                           │  Victim Pool    │ ◄────────────────────────────────────── │  Scan-Immune   │
+                           └─────────────────┘   Evicted ONLY by ≥2-sec promoted fill  └────────────────┘
+   <span class="cm">• vs 8 MiB (65,536 lines = 32× B300 / 64× SM120 L1D) 1-sec cold scan: R=1×1-sec = 0/16 · R=1×2-sec &amp; R=2×1-sec = 16/16 (100%)!</span>
+   <span class="cm">• vs 4× L1D 2-sec scan: ALL rows (even R=8×1-sec!) = 0/16 (0.0%) → strict 1-bit FSM, zero LFU counter beyond 2 touches.</span></pre>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Cache &amp; Experiment</th>
+        <th>Probe Condition</th>
+        <th class="num">B300 (<code>sm_103a</code>)</th>
+        <th class="num">SM120 (<code>sm_120a</code>)</th>
+        <th>Hardware Law Verified</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>L1D Calibration</strong></td>
+        <td>L1 hit / L2 hit latency</td>
+        <td class="num"><code>41.0 cy / 303.3 cy</code></td>
+        <td class="num"><code>47.0 cy / 356.1 cy</code></td>
+        <td>Sharp <code>180 cy</code> threshold</td>
+      </tr>
+      <tr>
+        <td><strong>L1D vs <code>8 MiB</code> <code>1-sec</code> scan</strong></td>
+        <td><code>R=1 × 1-sec</code> (1 touch)</td>
+        <td class="num"><code>0/16 (0.0%, 324 cy)</code></td>
+        <td class="num"><code>0/16 (0.0%, 373 cy)</code></td>
+        <td>Stays <code>COLD</code>; instantly evicted</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>L1D vs <code>8 MiB</code> <code>1-sec</code> scan</strong></td>
+        <td><strong><code>R=1 × 2-sec</code></strong> (2 sectors, 1 pass)</td>
+        <td class="num"><strong><code>16/16 (100%, 63 cy)</code></strong></td>
+        <td class="num"><strong><code>16/16 (100%, 65 cy)</code></strong></td>
+        <td><strong><code>R=1×2-sec == R=2×1-sec</code> promotion!</strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong>L1D vs <code>8 MiB</code> <code>1-sec</code> scan</strong></td>
+        <td><code>R=1×4-sec</code> · <strong><code>R=2×1-sec</code></strong> · <code>R=8×1-sec</code></td>
+        <td class="num"><strong><code>16/16 (100%, 63 cy)</code></strong></td>
+        <td class="num"><strong><code>16/16 (100%, 65 cy)</code></strong></td>
+        <td>100% immune to <code>65,536</code>-line <code>1-sec</code> scans</td>
+      </tr>
+      <tr>
+        <td><strong>L1D vs <code>4× L1D</code> <code>2-sec</code> scan</strong></td>
+        <td>All targets (incl. <code>R=8 × 1-sec</code>)</td>
+        <td class="num"><code>0/16 (0.0%, 324 cy)</code></td>
+        <td class="num"><code>0/16 (0.0%, 373 cy)</code></td>
+        <td>Strict 1-bit FSM (zero LFU depth)</td>
+      </tr>
+      <tr>
+        <td><strong>L2 Cyclic Working Set</strong></td>
+        <td>SM120 <code>128/130/132/136 MiB</code> Head</td>
+        <td class="num">—</td>
+        <td class="num"><code>99.8 / 74.8 / 49.8 / 0.0%</code></td>
+        <td>Exact 16-way pure recency LRU</td>
+      </tr>
+      <tr>
+        <td><strong>L2 Cyclic Working Set</strong></td>
+        <td>B300 <code>64/80/96/112/128 MiB</code> true Head</td>
+        <td class="num"><code>100 / 96.1 / 25.7 / 2.3 / 2.7%</code></td>
+        <td class="num">—</td>
+        <td>Dual-die replication roll-off <code>~96–104 MiB</code></td>
+      </tr>
+      <tr>
+        <td><strong>L2 Scan Resistance</strong></td>
+        <td><code>Hot=64M (R=1 / R=8)</code> vs <code>256M</code> cold</td>
+        <td class="num"><code>3.1% / 0.0%</code> (tail <code>0.0%</code>)</td>
+        <td class="num"><code>0.0% / 0.0%</code> (all <code>0.0%</code>)</td>
+        <td><strong><code>0%</code> L2 scan resistance</strong> (pure LRU!)</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <strong>Practical L1D/L2 consequence:</strong> In L1D, coalesced <code>≥64 B</code> (2-sector) loads enter promoted immediately — so a single-sector (<code>32 B</code>) streaming table scan cannot thrash hot <code>≥64 B</code> tile state even across <code>8 MiB</code>, while any <code>≥64 B</code> streaming scan enters promoted and wipes L1D clean unless marked <code>L1::no_allocate</code>. Conversely, Blackwell's L2 has <strong>zero scan resistance</strong>: touching a <code>64 MiB</code> tensor <code>8×</code> confers zero protection against a subsequent <code>256 MiB</code> stream unless you explicitly use L2 eviction hints (<code>.EF</code> / <code>.EL</code>). Note also a classic microbenchmark pitfall: because promoted L1D lines resist subsequent <code>1-sec</code> sweeps, failing to flush L1D between consecutive stride sweeps causes stale promoted lines from an earlier pass to falsely look resident during a later <code>stride = 128 B</code> sweep; clean flushed sweeps confirm exact <code>2,048</code>-line (<code>256 KiB</code>) B300 and <code>1,024</code>-line (<code>128 KiB</code>) SM120 capacity boundaries.
+  </p>
+
+  <h2><span class="idx">03</span> Exact 16-Way L2 <code>.EL</code> Quota Staircase (<code>P=0</code> Floor &amp; <code>ceil(P / way_size)</code> Jump)</h2>
+  <p>
+    MICRO 2025 (<a href="https://doi.org/10.1145/3725843.3756116"><code>doi:10.1145/3725843.3756116</code></a>) first reverse-engineered <code>.EF</code> confinement and <code>.EL</code> way-partitioning quotas on Ampere, Ada, and Hopper. Measuring Blackwell's <code>16</code>-way L2 with a clean <code>96 MiB</code> <code>L2::evict_last</code> working set hammered by a <code>512 MiB</code> <code>.ENL2</code> thrash stream across <code>persistingL2CacheSize</code> <code>P ∈ [0, 80 MiB]</code> exposes Blackwell's exact discrete hardware quota law — including two non-obvious edge cases:
+  </p>
+  <ol>
+    <li><strong>Hardwired <code>1/16</code>-way <code>.EL</code> floor even at <code>P = 0 MiB</code>:</strong> When <code>cudaDeviceSetLimit(cudaLimitPersistingL2CacheSize, 0)</code> reports <code>api_got = 0.00 MiB</code>, hardware still reserves <strong>1 full way</strong> (<code>7.97 MiB = 1.00/16</code> on SM120; <code>8.45 MiB = 1.07/16</code> on B300) for <code>L2::evict_last</code> fills! Companion <a href="blackwell-tma-oob-bypass-home-die-utmapf-and-swizzle-traps.html">Note #022</a> independently confirms this exact <code>P = 0</code> pinning floor on <code>UTMAPF L2::evict_last</code>.</li>
+    <li><strong>Discrete <code>ceil(P / way_size)</code> staircase up to <code>10/16</code> ways — causing B300's <code>64 MiB → 9/16</code> jump:</strong> Because B300 has <code>126.50 MiB</code> L2 (<code>7.90625 MiB/way</code>) rather than SM120's power-of-two <code>128.00 MiB</code> (<code>8.00000 MiB/way</code>), every power-of-two request <code>P ∈ {8, 16, 32, 48, 64 MiB}</code> slightly exceeds an integer multiple of <code>7.90625 MiB</code> and rounds <strong>up by an entire extra way</strong>! Asking B300 for <code>64 MiB</code> reserves <code>ceil(64 / 7.90625) = 9/16</code> ways (<code>71.16 MiB</code> API / <code>69.11 MiB</code> measured), whereas SM120 reserves exact <code>8/16</code> ways (<code>64.00 MiB</code> API / <code>63.94 MiB</code> measured). Both chips cap at <code>10/16</code> ways (<code>80.00 MiB</code> SM120 / <code>79.06 MiB</code> B300).</li>
+  </ol>
+
+  <table>
+    <thead>
+      <tr>
+        <th class="num">Requested <code>P</code> (MiB)</th>
+        <th class="num">SM120 API <code>got</code></th>
+        <th class="num">SM120 Meas. Pinned</th>
+        <th class="num">SM120 Ways</th>
+        <th class="num">B300 API <code>got</code></th>
+        <th class="num">B300 Meas. Pinned</th>
+        <th class="num">B300 Ways</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl">
+        <td class="num"><strong><code>0.00</code></strong></td>
+        <td class="num"><code>0.00 MiB</code></td>
+        <td class="num"><strong><code>7.97 MiB</code></strong></td>
+        <td class="num"><strong><code>1.00 / 16</code></strong></td>
+        <td class="num"><code>0.00 MiB</code></td>
+        <td class="num"><strong><code>8.45 MiB</code></strong></td>
+        <td class="num"><strong><code>1.07 / 16</code></strong></td>
+      </tr>
+      <tr>
+        <td class="num"><code>4.00</code></td>
+        <td class="num"><code>8.00 MiB</code></td>
+        <td class="num"><code>7.97 MiB</code></td>
+        <td class="num"><code>1.00 / 16</code></td>
+        <td class="num"><code>7.91 MiB</code></td>
+        <td class="num"><code>7.93 MiB</code></td>
+        <td class="num"><code>1.00 / 16</code></td>
+      </tr>
+      <tr class="hl2">
+        <td class="num"><code>8.00</code></td>
+        <td class="num"><code>8.00 MiB</code></td>
+        <td class="num"><code>7.97 MiB</code></td>
+        <td class="num"><code>1.00 / 16</code></td>
+        <td class="num"><strong><code>15.81 MiB</code></strong></td>
+        <td class="num"><strong><code>14.65 MiB</code></strong></td>
+        <td class="num"><strong><code>1.85 / 16</code> (2)</strong></td>
+      </tr>
+      <tr>
+        <td class="num"><code>16.00</code></td>
+        <td class="num"><code>16.00 MiB</code></td>
+        <td class="num"><code>15.94 MiB</code></td>
+        <td class="num"><code>1.99 / 16</code></td>
+        <td class="num"><code>23.72 MiB</code></td>
+        <td class="num"><code>22.58 MiB</code></td>
+        <td class="num"><code>2.86 / 16</code> (3)</td>
+      </tr>
+      <tr>
+        <td class="num"><code>32.00</code></td>
+        <td class="num"><code>32.00 MiB</code></td>
+        <td class="num"><code>31.97 MiB</code></td>
+        <td class="num"><code>4.00 / 16</code></td>
+        <td class="num"><code>39.53 MiB</code></td>
+        <td class="num"><code>37.23 MiB</code></td>
+        <td class="num"><code>4.71 / 16</code> (5)</td>
+      </tr>
+      <tr>
+        <td class="num"><code>48.00</code></td>
+        <td class="num"><code>48.00 MiB</code></td>
+        <td class="num"><code>48.00 MiB</code></td>
+        <td class="num"><code>6.00 / 16</code></td>
+        <td class="num"><code>55.34 MiB</code></td>
+        <td class="num"><code>53.43 MiB</code></td>
+        <td class="num"><code>6.76 / 16</code> (7)</td>
+      </tr>
+      <tr class="hl">
+        <td class="num"><strong><code>64.00</code></strong></td>
+        <td class="num"><code>64.00 MiB</code></td>
+        <td class="num"><code>63.94 MiB</code></td>
+        <td class="num"><code>7.99 / 16</code> (8)</td>
+        <td class="num"><strong><code>71.16 MiB</code></strong></td>
+        <td class="num"><strong><code>69.11 MiB</code></strong></td>
+        <td class="num"><strong><code>8.74 / 16</code> (9!)</strong></td>
+      </tr>
+      <tr>
+        <td class="num"><code>79 / 80</code> (max)</td>
+        <td class="num"><code>80.00 MiB</code></td>
+        <td class="num"><code>79.97 MiB</code></td>
+        <td class="num"><code>10.00 / 16</code></td>
+        <td class="num"><code>79.06 MiB</code></td>
+        <td class="num"><code>77.56 MiB</code></td>
+        <td class="num"><code>9.81 / 16</code> (10)</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2><span class="idx">04</span> Silent <code>LDG.E.NA</code> / <code>LU</code> / <code>EL</code> Traps — and 100% Hardware Rescue via <code>desc[0x16f/0x14f]</code>, <code>.v8</code> &amp; <code>APW</code></h2>
+  <p>
+    Community SASS references (<a href="https://github.com/gau-nernst/gn-kernels/blob/main/docs/data_movement.md"><code>gau-nernst/gn-kernels</code></a>; <a href="https://gh.evko.io/crucible-notes/ptxas/sass-isa/memory-model.html"><code>gh.evko.io/crucible-notes</code></a>) document the PTX-to-SASS lowerings for <code>.NA</code>, <code>.LU</code>, <code>.EF</code>, <code>.EL</code>, and <code>.ENL2</code>. Probing all 16 qualifier and descriptor combinations live on both B300 and SM120 uncovers <strong>three silent compiler/hardware traps on bare 128-bit (<code>.v4</code>) loads — and four ways to 100% rescue them in silicon</strong>:
+  </p>
+  <ul>
+    <li><strong>Trap 1 &amp; 2 (<code>L1::no_allocate.v4</code> &amp; <code>ld.global.lu.v4</code>):</strong> Bare 128-bit <code>ld.global.L1::no_allocate.v4</code> lowers to <code>LDG.E.NA.128 desc[UR_st]</code> (omitting <code>.ENL2</code>!), which silently confines L2 fills to a <strong>single <code>1/16</code>-way <code>.EF</code> partition</strong> — retaining only <code>49.4%</code> (SM120) / <code>59.8%</code> (B300) of a <code>16 MiB</code> stream! Bare <code>ld.global.lu.v4</code> (<code>LDG.E.LU.128</code>) and bare <code>L1::evict_first.v4</code> (<code>LDG.E.EF.128</code>) suffer the identical 1-way L2 collapse (<code>50.0%</code> SM120 / <code>58.3%–61.9%</code> B300).</li>
+    <li><strong>Trap 3 (<code>L1::evict_last.v4</code>):</strong> Emits <code>LDG.E.EL.128 desc[UR_st]</code> and pins <strong><code>0.0%</code> (SM120) / <code>0.2%</code> (B300)</strong> of a <code>32 MiB</code> tensor in L2 even with <code>P = 48 MiB</code>! The <code>L1::evict_last</code> qualifier only hints L1; L2 pinning strictly requires a <code>L2::cache_hint</code> descriptor (<code>0x14f</code>) or <code>cudaAccessPolicyWindow(Persisting)</code>.</li>
+    <li><strong>The 100% Hardware Rescue Discovery:</strong> Contrary to assuming <code>LDG.E.NA.128</code> hard-overrides L2 policy in silicon, <strong><code>LDG.E.NA.128</code> and <code>LDG.E.EF.128</code> fully honor <code>desc[UR]</code>!</strong> Bare <code>.v4</code> loads only collapse to 1-way <code>.EF</code> under the default stream descriptor because <code>ptxas</code> omits <code>.ENL2</code> on <code>.v4</code> (whereas 256-bit <code>.v8</code> loads automatically emit <code>LDG.E.NA.ENL2.256</code> and <code>LDG.E.EF.ENL2.256</code>!). Supplying <code>createpolicy.fractional.L2::evict_normal</code> (<code>0x16f</code>), <code>L2::evict_last</code> (<code>0x14f</code>), <code>L2::evict_unchanged</code> (<code>0x10f</code>), <code>.v8</code>, or a stream <code>cudaAccessPolicyWindow</code> <strong>100% rescues</strong> <code>LDG.E.NA</code>, <code>LDG.E.LU</code>, and <code>LDG.E.EF</code> on both B300 and SM120!</li>
+  </ul>
+
+<pre><span class="cm">// Verified SASS from vf3_b300.sass &amp; vf3_sm120.sass (exact descriptor bitfield in UR6:UR7!)</span>
+<span class="rd">LDG.E.NA.128</span>      R4, desc[UR8][R4.64] ;                 <span class="cm">/* BARE .v4 TRAP: 49.4% SM120 / 59.8% B300 (1-way .EF!) */</span>
+<span class="hi">LDG.E.NA.ENL2.256</span> R4, R24, desc[UR8][R4.64] ;            <span class="cm">/* .v8 RESCUE: ptxas adds .ENL2 -&gt; 100% / 100% L2!      */</span>
+
+<span class="cm">// Explicit PTX createpolicy.fractional.L2::evict_{normal,last}.b64 pol, 1.0 -&gt; exact SASS lowering:</span>
+UMOV UR6, 0xf0 ;
+USHF.R.U32 UR6, UR6, 0x4, URZ ;                          <span class="cm">/* UR6 = 0xf (fraction = 1.0)                           */</span>
+<span class="hi">UMOV UR7, 0x160</span> ;                                        <span class="cm">/* 0x160=evict_normal · 0x140=evict_last · 0x100=EU     */</span>
+ULOP3.LUT UR7, UR7, 0xf, UR6, 0xf8, !UPT ;               <span class="cm">/* UR7 = 0x16f (EN) or 0x14f (EL) or 0x12f (EF)         */</span>
+USHF.L.U32 UR7, UR7, 0x14, URZ ;                         <span class="cm">/* desc[UR6] hi = 0x16f00000 / 0x14f00000, lo = 0       */</span>
+UMOV UR6, URZ ;
+<span class="hi">LDG.E.NA.128</span>      R4, desc[UR6][R4.64] ;                 <span class="cm">/* 100% RESCUED! 0x16f -&gt; 100% L2 · 0x14f -&gt; 100% PIN!  */</span></pre>
+
+  <table>
+    <thead>
+      <tr>
+        <th>PTX Load / Rescue Mechanism</th>
+        <th>Emitted SASS (<code>sm_120a</code> &amp; <code>sm_103a</code>)</th>
+        <th class="num">L2 Self <code>16M</code> (SM120 / B300)</th>
+        <th class="num"><code>64M .ENL2</code> Surv.</th>
+        <th class="num">Pin <code>32M</code> @ <code>P=48M</code></th>
+        <th>Verified Silicon Verdict</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>ld.global.L1::no_allocate.v4</code> (bare)</td>
+        <td><code>LDG.E.NA.128 desc[UR_st]</code></td>
+        <td class="num"><code>49.4% / 59.8%</code></td>
+        <td class="num"><code>100% / 99.3%</code></td>
+        <td class="num"><code>0.0% / 1.6%</code></td>
+        <td><strong>TRAP:</strong> silent 1-way <code>.EF</code> demotion</td>
+      </tr>
+      <tr>
+        <td><code>ld.global.lu.v4</code> (bare)</td>
+        <td><code>LDG.E.LU.128 desc[UR_st]</code></td>
+        <td class="num"><code>50.0% / 58.3%</code></td>
+        <td class="num"><code>100% / 98.9%</code></td>
+        <td class="num"><code>0.0% / 0.5%</code></td>
+        <td><strong>TRAP:</strong> silent 1-way <code>.EF</code> demotion</td>
+      </tr>
+      <tr>
+        <td><code>ld.global.L1::evict_first.v4</code> (bare)</td>
+        <td><code>LDG.E.EF.128 desc[UR_st]</code></td>
+        <td class="num"><code>50.0% / 61.9%</code></td>
+        <td class="num"><code>100% / 99.6%</code></td>
+        <td class="num"><code>0.0% / 0.0%</code></td>
+        <td><strong>TRAP:</strong> silent 1-way <code>.EF</code> demotion</td>
+      </tr>
+      <tr>
+        <td><code>ld.global.L1::evict_last.v4</code> (bare)</td>
+        <td><code>LDG.E.EL.128 desc[UR_st]</code></td>
+        <td class="num"><code>100% / 100%</code></td>
+        <td class="num"><code>0.0% / 0.0%</code></td>
+        <td class="num"><strong><code>0.0% / 0.2%</code></strong></td>
+        <td><strong>TRAP:</strong> <code>0%</code> L2 pinning (L1-only!)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>L1::no_allocate.v8</code> (256-bit)</strong></td>
+        <td><strong><code>LDG.E.NA.ENL2.256 desc[UR_st]</code></strong></td>
+        <td class="num"><strong><code>100% / 100%</code></strong></td>
+        <td class="num"><code>0.0% / 2.0%</code></td>
+        <td class="num"><code>0.0% / 0.0%</code></td>
+        <td><strong>100% RESCUED</strong> (<code>ptxas</code> adds <code>.ENL2</code>)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>L1::no_alloc + L2::evict_normal</code></strong></td>
+        <td><strong><code>LDG.E.NA.128 desc[0x16f]</code></strong></td>
+        <td class="num"><strong><code>100% / 100%</code></strong></td>
+        <td class="num"><code>0.0% / 0.0%</code></td>
+        <td class="num"><code>0.0% / 3.4%</code></td>
+        <td><strong>100% RESCUED</strong> (honors <code>desc[UR]</code>!)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>L1::no_alloc + L2::evict_last</code></strong></td>
+        <td><strong><code>LDG.E.NA.128 desc[0x14f]</code></strong></td>
+        <td class="num"><strong><code>100% / 100%</code></strong></td>
+        <td class="num"><code>0.0% / 1.6%</code></td>
+        <td class="num"><strong><code>100% / 100%</code></strong></td>
+        <td><strong>L1-BYPASS + 100% L2 PINNING!</strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><code>L1::no_alloc + L2::evict_unchanged</code></td>
+        <td><code>LDG.E.NA.128 desc[0x10f]</code></td>
+        <td class="num"><strong><code>100% / 100%</code></strong></td>
+        <td class="num"><code>0.0% / 0.0%</code></td>
+        <td class="num"><code>0.0% / 2.7%</code></td>
+        <td><strong>100% RESCUED</strong> (normal L2)</td>
+      </tr>
+      <tr>
+        <td><code>L1::no_alloc + L2::evict_first</code></td>
+        <td><code>LDG.E.NA.128 desc[0x12f]</code></td>
+        <td class="num"><code>50.0% / 59.4%</code></td>
+        <td class="num"><code>100% / 99.6%</code></td>
+        <td class="num"><code>0.0% / 0.2%</code></td>
+        <td>Explicit 1-way <code>.EF</code> (as requested)</td>
+      </tr>
+      <tr class="hl2">
+        <td><code>L1::evict_first.v4 + L2::evict_normal</code></td>
+        <td><code>LDG.E.EF.128 desc[0x16f]</code></td>
+        <td class="num"><strong><code>100% / 100%</code></strong></td>
+        <td class="num"><code>0.0% / 2.7%</code></td>
+        <td class="num"><code>0.0% / 0.9%</code></td>
+        <td><strong>100% RESCUED</strong> (<code>.EF</code> honors <code>desc</code>!)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>Bare <code>NA / LU / EF</code> + <code>APW(Normal)</code></strong></td>
+        <td><em>(stream policy window)</em></td>
+        <td class="num"><strong><code>100% / 100%</code></strong></td>
+        <td class="num">—</td>
+        <td class="num"><code>0.0% / 0.2–0.9%</code></td>
+        <td><strong>100% RESCUED</strong> without PTX edits</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>Bare <code>NA / LU / EF</code> + <code>APW(Persisting)</code></strong></td>
+        <td><em>(stream policy window)</em></td>
+        <td class="num"><strong><code>100% / 100%</code></strong></td>
+        <td class="num">—</td>
+        <td class="num"><strong><code>100% / 100%</code></strong></td>
+        <td><strong>100% L2 PINNING</strong> via stream <code>APW</code>!</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <figure class="fig">
+    <img src="../assets/figs/fig_blackwell_l1_l2_fsm_and_na_rescue.png" alt="Panel A: Exact 16-way L2 .EL pinning quota staircase (P = 0 to 80 MiB) showing the hardwired 1/16-way floor at P = 0 (7.97 MiB SM120 / 8.45 MiB B300 despite api_got = 0), B300's ceil(64 / 7.91) = 9/16 way jump (71.16 MiB API / 69.11 MiB measured vs SM120 8/16 = 63.94 MiB), 10/16 hardware cap, and L1D 1-bit SLRU vs L2 pure LRU dichotomy. Panel B1 &amp; B2: Horizontal comparison of the 4 bare .v4 silent traps (49.4-61.9% 1-way .EF collapse on NA/LU/EF and 0% L2 pin on EL) versus 100% hardware rescue via .v8 (LDG.E.NA.ENL2.256), desc[0x16f] (L2::EN), desc[0x14f] (L2::EL 100% pin), APW(Normal), and APW(Persisting).">
+    <figcaption><strong>Figure 2.</strong> (A) Exact 16-way Blackwell L2 <code>.EL</code> pinning staircase across <code>P = 0 → 80 MiB</code>: both chips enforce a hardwired <code>1/16</code>-way floor at <code>P = 0</code> (<code>7.97 MiB</code> SM120 / <code>8.45 MiB</code> B300) and quantize via <code>max(1, min(10, ceil(P / way_size)))</code>, causing B300's <code>7.90625 MiB</code> way size to jump to <code>9/16</code> ways (<code>71.16 MiB</code> API / <code>69.11 MiB</code> measured) at <code>P = 64 MiB</code>. (B1–B2) Bare 128-bit <code>LDG.E.NA</code> / <code>LU</code> / <code>EF</code> silently demote L2 to 1-way <code>.EF</code> (<code>49.4%–61.9%</code> on <code>16 MiB</code>), and bare <code>LDG.E.EL</code> achieves <code>0%</code> L2 pinning — yet all four are <strong>100% rescued</strong> on both SM120 and B300 via <code>desc[0x16f]</code> (<code>L2::evict_normal</code>), <code>desc[0x14f]</code> (<code>L2::evict_last</code> = L1-bypass + <code>100%</code> L2 pin!), <code>.v8</code> (<code>LDG.E.NA.ENL2.256</code>), or <code>cudaAccessPolicyWindow</code>.</figcaption>
+  </figure>
+
+<pre><span class="cm">// Drop-in PTX recipe: L1-bypass (L1::no_allocate) with full normal L2 OR 100% L2 pinning!</span>
+uint64_t pol_en, pol_el;
+asm volatile(<span class="hi">"createpolicy.fractional.L2::evict_normal.b64 %0, 1.0;"</span> : "=l"(pol_en));  <span class="cm">// desc[0x16f] -&gt; 100% L2!</span>
+asm volatile(<span class="hi">"createpolicy.fractional.L2::evict_last.b64   %0, 1.0;"</span> : "=l"(pol_el));  <span class="cm">// desc[0x14f] -&gt; 100% PIN!</span>
+asm volatile(<span class="kw">"ld.global.L1::no_allocate.L2::cache_hint.v4.b32 {%0,%1,%2,%3}, [%4], %5;"</span>
+             : "=r"(a),"=r"(b),"=r"(c),"=r"(d) : "l"(ptr), "l"(pol_en));</pre>
+
+  <h2><span class="idx">05</span> Addendum to Note <code>#015</code>: Cross-Arch Scale-Factor Edge-Case Forensics (<code>0</code> Diffs Across All 4 Formats)</h2>
+  <p>
+    In <a href="b300-sm120-bit-exact-determinism-and-native-w4a8.html">Note #015</a>, we proved bit-exact numerical parity between datacenter <strong>B300 <code>tcgen05</code> (<code>UTCQMMA</code> / <code>UTCOMMA</code>)</strong> and workstation <strong>SM120 <code>QMMA.SF</code> / <code>OMMA.SF</code></strong> across normal randomized matrices and a real <code>Qwen3-8B</code> rollout. Here we close the remaining adversarial corner cases for all <strong>4 block-scaled formats</strong> — <code>MXFP8</code> (<code>UE8M0</code>), <code>MXFP4</code> (<code>UE8M0</code>), <code>NVFP4</code> (<code>UE4M3</code>), and undocumented <strong><code>NVINT4 E0M3</code> (<code>UE4M3</code>)</strong> (verified live on SM120 by binary-patching <code>vf4_e0m3_sm120.cubin</code>: <code>lo = 0x709016180c04747f</code>, <code>hi = 0x004ff00000043e04 → 0x004ff0000004fe04</code>, producing exact <code>7 × 7 = 49 = 0x42440000</code> rather than <code>E2M1</code> <code>6 × 6 = 36 = 0x42100000</code>, matching native B300 <code>UTCOMMA.BLOCK16 idesc(af=0, bf=0)</code>).
+  </p>
+  <p>
+    Across all <strong><code>30</code> targeted edge cases</strong> plus an <strong>exhaustive <code>512</code>-output sweep</strong> (testing every single byte <code>0x00..0xFF</code> of <code>UE4M3</code> on both <code>NVFP4</code> and <code>NVINT4 E0M3</code>), B300 and SM120 agree with <strong><code>0 / 542</code> bit differences</strong>:
+  </p>
+
+<pre class="ascii-diagram"><span class="kw">Blackwell Block-Scaled Internal Reduction Datapath (Bit-Exact on B300 tcgen05 == SM120 QMMA.SF/OMMA.SF):</span>
+
+  Scale Decode:   <span class="hi">UE4M3</span> ──► <span class="kw">scale &amp; 0x7F</span> (bit 7 hard-masked to 0: 0/128 diffs across all 256 bytes!)
+                  <span class="hi">UE8M0</span> ──► 2^(s − 127) · <span class="rd">s == 0xFF (UE8M0) or (s &amp; 0x7F) == 0x7F (UE4M3) → 0x7fffffff</span>
+                                          <span class="rd">even when ALL data A == B == 0.0 and for ANY C ∈ {±0, +1, ±Inf, qNaN}!</span>
+
+  Wide-Exponent   Block 0 (+2^254) ─┐  align C (+1.0) against max_exp = 254 (shifts C completely out!)
+  1-Atom Tree:    Block 1 (−2^254) ─┴──► (+2^254) + (−2^254) + shifted(C) = <span class="kw">0x00000000 (+0.0)</span>!
+  2-Step MMA:     Step 0 (+2^254)  ──► FP32 acc saturates to <span class="am">0x7f800000 (+Inf)</span> ──► Step 1 (−2^254) = <span class="am">+Inf</span>!</pre>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Format</th>
+        <th>Adversarial Edge-Case Probe</th>
+        <th class="num">B300 (<code>tcgen05</code>)</th>
+        <th class="num">SM120 (<code>QMMA/OMMA.SF</code>)</th>
+        <th>Verified Hardware Law</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl">
+        <td><strong>All 4 Formats</strong></td>
+        <td><code>0.0 × 0.0 × NaN_scale</code> (<code>C ∈ {±0, +1, ±Inf, 0x7fc00000}</code>)</td>
+        <td class="num"><strong><code>0x7fffffff</code></strong></td>
+        <td class="num"><strong><code>0x7fffffff</code></strong></td>
+        <td>Canonical all-ones qNaN overrides <code>0.0</code> &amp; all <code>C</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>NVFP4</code> (<code>UE4M3</code>)</strong></td>
+        <td><strong>Exhaustive <code>256</code>-byte sweep (<code>0x00..0xFF</code>)</strong></td>
+        <td class="num"><strong><code>0/128</code> · <code>0xd6a7ff80</code></strong></td>
+        <td class="num"><strong><code>0/128</code> · <code>0xd6a7ff80</code></strong></td>
+        <td><strong>Bit-7 hard-masked (<code>scale &amp; 0x7F</code>)</strong>; <code>0x38==0xB8</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>NVINT4 E0M3</code></strong></td>
+        <td><strong>Exhaustive <code>256</code>-byte sweep (patched SM120!)</strong></td>
+        <td class="num"><strong><code>0/128</code> · <code>0x7cd7ff80</code></strong></td>
+        <td class="num"><strong><code>0/128</code> · <code>0x7cd7ff80</code></strong></td>
+        <td><code>7×7=49</code> exact; <strong><code>scale &amp; 0x7F</code></strong>; <code>0x7F/0xFF=0x7fffffff</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><code>MXFP4</code> (1-atom)</td>
+        <td><code>+2^254 + (−2^254)</code> with <code>C = +0.0</code> <strong>and</strong> <code>C = +1.0</code></td>
+        <td class="num"><strong><code>0x00000000</code></strong></td>
+        <td class="num"><strong><code>0x00000000</code></strong></td>
+        <td>Wide-exp tree cancels <code>±2^254</code>; <strong><code>C=+1.0</code> shifts out!</strong></td>
+      </tr>
+      <tr>
+        <td><code>MXFP8</code> (2-step)</td>
+        <td>Step 0 <code>+2^254</code> then Step 1 <code>−2^254</code></td>
+        <td class="num"><code>0x7f800000 (+Inf)</code></td>
+        <td class="num"><code>0x7f800000 (+Inf)</code></td>
+        <td>FP32 acc overflows between atoms → sticky <code>+Inf</code></td>
+      </tr>
+      <tr>
+        <td><code>MXFP8 / MXFP4</code></td>
+        <td><code>C = +Inf + (−2^254)</code> &amp; <code>C = −Inf + (+2^254)</code></td>
+        <td class="num"><code>+Inf / −Inf</code></td>
+        <td class="num"><code>+Inf / −Inf</code></td>
+        <td>Finite wide-exp block never turns <code>±Inf</code> into NaN</td>
+      </tr>
+      <tr>
+        <td><code>MXFP8</code></td>
+        <td><code>UE8M0=0x00 × 0x7F × (2^-9)^2</code></td>
+        <td class="num"><code>0x00000010</code></td>
+        <td class="num"><code>0x00000010</code></td>
+        <td>Exact FP32 subnormal preserved (no FTZ!)</td>
+      </tr>
+      <tr>
+        <td><code>MXFP8</code></td>
+        <td>Deep neg underflow <code>0x00 × 0x00 × (−1)</code></td>
+        <td class="num"><code>0x00000000</code></td>
+        <td class="num"><code>0x00000000</code></td>
+        <td>Underflows to <code>+0.0</code> (never <code>−0.0</code>)</td>
+      </tr>
+      <tr>
+        <td><code>MXFP8</code></td>
+        <td>Scale cancel <code>0x00 × 0xFE</code> &amp; <code>2^254 × 0.0</code></td>
+        <td class="num"><code>0x3f800000 / 0x0</code></td>
+        <td class="num"><code>0x3f800000 / 0x0</code></td>
+        <td>Exact <code>1.0</code> &amp; <code>0.0</code> on both chips</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2><span class="idx">06</span> Prior-Art Attribution, <code>compute-sanitizer</code> Audit &amp; Engineering Checklist</h2>
+  <p>
+    To maintain strict separation between prior literature and new Blackwell measurements, the table below maps every subsystem in this note to its prior art and verified new delta:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Topic</th>
+        <th>Prior Art Explicitly Credited</th>
+        <th>New Blackwell (<code>sm_103a</code> &amp; <code>sm_120a</code>) Contribution</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>B300 <code>L2::64B</code> Power &amp; <code>L2::256B</code> Collapse</strong></td>
+        <td><a href="https://github.com/gau-nernst/gn-kernels/blob/main/docs/data_movement.md"><code>gau-nernst/gn-kernels</code></a> &amp; <a href="https://gh.evko.io/crucible-notes/ptxas/sass-isa/memory-model.html"><code>evko.io</code></a> (<code>.LTC*</code> mnemonics); <a href="blackwell-tma-oob-bypass-home-die-utmapf-and-swizzle-traps.html">Note #022</a> (B300 TMA X-OOB <code>L2_NONE=128B</code>)</td>
+        <td><strong>100% NEW</strong> <code>6.5 s</code> NVML + hardware HBM3e rail quantification (<code>−153.6 W / −79.0 W</code> sparse; <code>−112.6 W / −59.1 W + +2.0%</code> BW on real <code>4 GiB</code> BF16 <code>EmbeddingBag</code>), <code>L2::256B</code> collapse (<code>−33..−37%</code> BW, <code>2.64× mJ/GB</code>), linear <code>HBM3e_W ≈ 100 + 28.3 W/(TB/s)</code> law, bus-toggling entropy delta (<code>+36–43 W</code>), and SM120 <code>32 B</code> / <code>128 B</code> clamp divergence.</td>
+      </tr>
+      <tr>
+        <td><strong>L1D 1-Bit SLRU &amp; L2 Pure LRU</strong></td>
+        <td><a href="https://arxiv.org/abs/2611.13860">arXiv:2611.13860v1</a> (Nov 2026: Hopper H20 SLRU L1D &amp; 16-way pure LRU L2)</td>
+        <td>Extends to Blackwell (<code>GB300</code>/<code>GB202</code>), proves exact <code>R=1×2-sec == R=2×1-sec</code> 1-bit equivalence vs <code>8 MiB</code> <code>1-sec</code> scans, and measures B300 dual-die L2 replication roll-off (<code>~96–104 MiB</code>).</td>
+      </tr>
+      <tr>
+        <td><strong>16-Way L2 <code>.EL</code> Quota &amp; <code>LDG.E.NA</code> Rescue</strong></td>
+        <td>MICRO 2025 (<a href="https://doi.org/10.1145/3725843.3756116"><code>doi:10.1145/3725843.3756116</code></a>, Ampere/Ada/Hopper <code>.EF/.EL</code>); <code>gau-nernst</code>/<code>evko.io</code>; <a href="blackwell-tma-oob-bypass-home-die-utmapf-and-swizzle-traps.html">Note #022</a> (<code>UTMAPF .EL</code> <code>P=0</code> floor)</td>
+        <td>Quantifies Blackwell <code>10/16</code> cap, <code>P=0</code> <code>1/16</code>-way floor, B300 <code>64M → 9/16 (71.16M)</code> jump, and proves <strong>100% rescue</strong> of <code>LDG.E.NA.128</code> / <code>LDG.E.EF.128</code> via <code>desc[0x16f/0x14f]</code>, <code>.v8</code> (<code>.ENL2.256</code>), and <code>APW</code>.</td>
+      </tr>
+      <tr>
+        <td><strong>Scale-Factor Edge Parity</strong></td>
+        <td><a href="b300-sm120-bit-exact-determinism-and-native-w4a8.html">Note #015</a> (<code>B300 == SM120</code> normal matrices &amp; <code>Qwen3-8B</code> rollout)</td>
+        <td><strong>100% NEW</strong> <code>0/542</code> cross-arch edge-case proof across all 4 formats incl. patched SM120 <code>OMMA.SF E0M3</code>, exhaustive <code>256</code>-val <code>UE4M3 &amp; 0x7F</code> mask, <code>0×NaN=0x7fffffff</code>, and <code>±2^254</code> wide-exponent tree.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>Clean-Room SASS &amp; <code>compute-sanitizer</code> Verification Matrix</h3>
+  <table>
+    <thead>
+      <tr>
+        <th>Clean-Room Harness</th>
+        <th class="num">SASS Spills (<code>LDL</code>/<code>STL</code>)</th>
+        <th class="num">B300 <code>memcheck</code></th>
+        <th>Bit-Exact / Parity Gate</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>vf1_b300</code> / <code>vf1_sm120</code> (LTC Power + <code>RealBag</code> + PChase)</td>
+        <td class="num"><code>0</code> B300 / <code>0</code> SM120</td>
+        <td class="num"><strong><code>0 errors</code></strong> (<code>2.92 s / 2.32 s</code>)</td>
+        <td><code>PASS 36/36 BIT-EXACT (bad=0)</code></td>
+      </tr>
+      <tr>
+        <td><code>vf2_b300</code> / <code>vf2_sm120</code> (L1D 1-Bit FSM)</td>
+        <td class="num"><code>0</code> B300 / <code>0</code> SM120</td>
+        <td class="num"><strong><code>0 errors</code></strong> (<code>8.83 s</code>)</td>
+        <td><code>16/16</code> vs <code>0/16</code> confirmed both chips</td>
+      </tr>
+      <tr>
+        <td><code>vf3_b300</code> / <code>vf3_sm120</code> (L2 LRU, Quota &amp; <code>NA</code> Rescue)</td>
+        <td class="num"><code>0</code> B300 / <code>0</code> SM120</td>
+        <td class="num"><strong><code>0 errors</code></strong> (<code>3.42 s</code>)</td>
+        <td><code>100%</code> rescue via <code>desc</code> / <code>.v8</code> / <code>APW</code></td>
+      </tr>
+      <tr>
+        <td><code>vf4_b300</code> / <code>vf4_sm120</code> + <code>vf4_e0m3_sm120.cubin</code></td>
+        <td class="num"><code>0</code> B300 / <code>0</code> SM120</td>
+        <td class="num"><strong><code>0 errors</code></strong> (<code>0.61 s</code>)</td>
+        <td><code>0</code> diffs (<code>30</code> cases + <code>512</code> sweep)</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="callout amber">
+    <div class="callout-title">Production Checklist for Blackwell Kernel Authors</div>
+    <p>
+      <strong>1. Add explicit <code>L2::64B</code> to B300 sparse <code>≤64 B</code> gathers (and never use <code>L2::256B</code> on sparse loads):</strong> On B300, switching bare <code>ld.global</code> (<code>L2::NONE = 128 B</code>) to <code>L2::64B</code> saves <strong><code>−112.6 W</code> to <code>−153.6 W</code> GPU / <code>−59.1 W</code> to <code>−79.0 W</code> HBM3e</strong> while improving real <code>64 B</code> BF16 <code>EmbeddingBag</code> BW by <code>+2.0%</code> and incurring <code>0.0%</code> penalty on <code>128 B</code> rows. On SM120, keep <code>L2::NONE</code> (<code>32 B</code> default; <code>L2::64B</code> wastes <code>+34 W</code> on <code>32 B</code> gathers). Never emit <code>L2::256B</code> on random gathers (<code>−33..−37%</code> BW, <code>2.64×</code> HBM3e <code>mJ/GB</code> on B300; <code>0.0%</code> gain on sequential!).<br>
+      <strong>2. Never emit bare <code>L1::no_allocate.v4</code> when you still want L2 reuse:</strong> Bare <code>LDG.E.NA.128</code> silently collapses L2 to 1-way <code>.EF</code> (<code>49–60%</code> retention). Attach <code>createpolicy.fractional.L2::evict_normal</code> (<code>desc[0x16f]</code>) for normal L2, <code>L2::evict_last</code> (<code>desc[0x14f]</code>) for L1-bypass + <code>100%</code> L2 pinning, upgrade to <code>.v8</code> (<code>LDG.E.NA.ENL2.256</code>), or bind a <code>cudaAccessPolicyWindow</code>.<br>
+      <strong>3. Budget B300 L2 persistence in <code>7.90625 MiB</code> way multiples:</strong> Setting <code>P = 0</code> still reserves <code>1/16</code> way for <code>.EL</code> fills, and requesting <code>64 MiB</code> on B300 allocates <code>9/16</code> ways (<code>71.16 MiB</code>) instead of <code>8/16</code> — shrink to <code>63 MiB</code> if you want to leave <code>8/16</code> ways for normal L2 traffic.<br>
+      <strong>4. Guard block-scaled pipelines against stray NaN scale bytes:</strong> A single <code>0xFF</code> (<code>UE8M0</code>) or <code>0x7F/0xFF</code> (<code>UE4M3</code>) scale poisons the output to <code>0x7fffffff</code> even if every activation/weight in the block is exact <code>0.0</code>, and bit 7 of <code>UE4M3</code> is hard-masked to <code>0</code> in silicon on both B300 and SM120.
+    </p>
+  </div>
+
+  <div class="post-nav">
+    <a href="../index.html#posts">← all field notes</a>
+    <a href="blackwell-tma-oob-bypass-home-die-utmapf-and-swizzle-traps.html">#022 tma oob bypass, home-die utmapf &amp; swizzle traps →</a>
+  </div>
+</article>
+
+<footer class="footer">
+  <div class="footer-inner">
+    <div>blackwellsmatter.com · #021 · 2026-12-13</div>
+    <div class="footer-links">
+      <a href="../index.html">notes</a>
+      <a href="../card.html?card=19">x-card</a>
+      <a href="https://github.com/kacper-daftcode/blackwell-isa">blackwell-isa</a>
+      <a href="https://github.com/kacper-daftcode/cubit">cubit</a>
+      <a href="https://github.com/kacper-daftcode/vLLM-Moet">vLLM-Moet</a>
+      <a href="mailto:kacper@daftcode.com">kacper@daftcode.com</a>
+    </div>
+  </div>
+</footer>
+<!--/email_off-->
+</body>
+</html>

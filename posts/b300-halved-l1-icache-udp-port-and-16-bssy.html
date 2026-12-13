@@ -1,0 +1,1025 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>#020 B300's Halved 32 KB L1 I$, Blackwell's Single 64-Bit-Pair URF Port, Shared 4 KB LDCU, All 16 Hardware BSSY Barriers &amp; Direct GTO Preemption — blackwellsmatter.com</title>
+<meta name="description" content="Bare-metal front-end and uniform-datapath characterization of NVIDIA B300 (sm_103a, 148 SMs) vs RTX PRO 6000 Blackwell (sm_120a, 188 SMs) via bit-identical cubit SASS and clean-room CUDA probes: B300's halved 32 KB/TPC L1 I$ (2.46x @ 48 KB W=1) &amp; 5 KB L0 I$, GPC-shared 128 KB L1.5 I$ on BOTH chips (B300 18/12 SMs, SM120 14 SMs), honest W=1..32 megakernel impact (&lt;=1.4% Flash-like vs +7-46% warp-spec &amp; +14-64% branchy state machines), B300's 0.50 op/cy UDP ALU vs full 1.00 op/cy UMOV, Blackwell's single 64-bit-pair URF read port, single-issue SMSP + FFMA2 free UDP shadow, fixed-latency R2UR (8c/10c ignoring W0/B0), SM-shared 4 KB LDCU vs 2 KB LDC + linear divergent LDC serialization, BRXU (78.8c) vs switch16/BRX, all 16 hardware BSSY barriers B0..B15 vs ptxas 12-barrier BMOV cliff, and direct warm-L0 GTO preemption + bit45 yield polarity.">
+<link rel="stylesheet" href="../assets/style.css?v=3">
+<script src="../assets/site.js?v=3" defer></script>
+</head>
+<body>
+<!--email_off-->
+
+<header class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="../index.html">blackwellsmatter<span>.com</span></a>
+    <div class="nav-right">
+      <nav class="nav-links">
+        <a href="../index.html#posts" class="active">notes</a>
+        <a href="../index.html#tools">tools</a>
+        <a href="../card.html">cards</a>
+      </nav>
+      <div class="measured-pill"><span class="dot-live"></span>MEASURED</div>
+    </div>
+  </div>
+</header>
+
+<article class="article">
+  <div class="article-crumb"><a href="../index.html">← blackwellsmatter.com</a> / #020 · 2026-12-13</div>
+
+  <header class="article-head">
+    <div class="article-kicker">
+      <span>note #020 · b300 halved 32 kb l1 i$ · 64b urf port &amp; udp · shared 4 kb ldcu · 16 hw bssy · gto</span>
+      <span>hgx b300 sm_103a (148 sm, cuda 13.3) · rtx pro 6000 sm_120a (188 sm, cuda 13.2) · cubit sass</span>
+    </div>
+    <h1 class="article-title">B300's Halved <code>32 KB</code> L1 I$, Blackwell's Single <code>64</code>-Bit-Pair URF Port, Shared <code>4 KB</code> <code>LDCU</code> &amp; All <code>16</code> Hardware <code>BSSY</code> Barriers</h1>
+    <p class="article-sub">Bit-identical cubit I$ sweep: B300 5 KB L0 / 32 KB/TPC L1 (2.46× @ 48 KB W=1) vs SM120 4 KB / 64 KB · BOTH chips share 128 KB L1.5 per GPC (18/12 &amp; 14 SMs) · honest W=1..32 impact (≤1.4% Flash-like vs +7–46% warp-spec &amp; +14–64% branchy) · single 64b URF read port drops SM120 2-pair UDP to 0.50/cy · B300 halves UDP ALU (0.50/cy) while keeping UMOV=1.00/cy &amp; free FFMA2 shadow · R2UR=8c/10c ignoring W0/B0 · SM-shared 4 KB LDCU vs 2 KB LDC · all 16 HW BSSY barriers B0..B15 (0 BMOV) vs ptxas 12-barrier cliff · direct warm-L0 GTO + bit45 yield proof</p>
+    <div class="telemetry-grid">
+      <div><div class="t-val em">32 KB · 2.46×</div><div class="t-lbl">B300 HALVED L1 I$</div><div class="t-sub">32 vs 64 KB/TPC (5 vs 4 KB L0) · ≤1.4% Flash vs +14–64% branchy W≤16</div></div>
+      <div><div class="t-val">0.50 / 1.00</div><div class="t-lbl">UDP ALU, UMOV &amp; 64B URF</div><div class="t-sub">B300 halves ALU (UMOV=1.00) · 2-pair URF caps SM120 @ 0.50 · FFMA2 free</div></div>
+      <div><div class="t-val">16 HW vs 12</div><div class="t-lbl">BSSY B0..B15 &amp; BRXU</div><div class="t-sub">cubit B0..B15 linear (0 BMOV) vs ptxas +330c @ 13th · BRXU 78.8c (0 BTB)</div></div>
+      <div><div class="t-val">4 KB SM · GTO</div><div class="t-lbl">LDCU SCOPE &amp; SCHEDULER</div><div class="t-sub">LDCU 4 KB/SM shared (10c) vs LDC 2 KB (28c) · direct B300 GTO + bit45</div></div>
+    </div>
+  </header>
+
+  <h2><span class="idx">01</span> B300's Halved <code>32 KB/TPC</code> L1 I$, GPC-Shared <code>128 KB</code> L1.5 on Both Chips &amp; Honest <code>W = 1..32</code> Impact</h2>
+  <p>
+    Prior Blackwell execution maps (<a href="sm120-alu-subunits.html">Note #005</a>, <a href="b300-sm103a-execution-map.html">Note #007</a>, <a href="b300-rf-ports-tmem-dualdie-and-pcie-tma.html">Note #011</a>, and <a href="blackwell-tmu-half-bus-tcgen05-overlap-and-rt-cores.html">Note #019</a>) exposed deep backend asymmetries between datacenter <strong>HGX B300 (<code>GB300</code>, <code>sm_103a</code>, 148 SMs, CUDA 13.3 <code>V13.3.73</code>)</strong> and workstation <strong>RTX PRO 6000 Blackwell (<code>GB202</code>, <code>sm_120a</code>, 188 SMs, CUDA 13.2 <code>V13.2.86</code>)</strong>. What happens upstream in the <strong>instruction fetch, uniform datapath, constant cache, convergence barrier, and warp scheduler front-end</strong>? Early workstation analyses from <strong><code>zartbot</code></strong> (SM120 Parts <code>03</code> &amp; <code>07</code>) and <a href="https://chipsandcheese.com/"><strong>Chips and Cheese</strong></a> (consumer <code>GB10</code>) documented SM120's <code>4 KB</code> L0 / <code>64 KB</code> L1 I$ and consumer front-end caches, but neither probed datacenter B300, multi-SM GPC I$ sharing, or direct bare-metal SASS via <a href="https://github.com/kacper-daftcode/cubit"><code>cubit</code></a>.
+  </p>
+  <p>
+    To eliminate <code>100%</code> of <code>nvcc 13.3</code> vs <code>nvcc 13.2</code> codegen and alignment artifacts, we assembled <strong>bit-for-bit identical <code>cubit</code> straight-line <code>FFMA</code> loops</strong> (<code>L_LOOP</code> pinned to exact PC <code>0x200</code>, identical <code>0x3f00000004047823</code> <code>[Y:S01] FFMA R{r}, R{r}, 0.5, R25.reuse</code> bodies, <code>0</code> spills, <code>0</code> <code>FFMA2</code>) spanning <code>4 KB → 144 KB</code> on both GPUs. The curve exposes a sharp datacenter-vs-workstation front-end trade-off: <strong>B300 increases per-SMSP L0 I$ from <code>4 KB</code> to <code>5 KB</code>, but halves per-TPC L1 I$ from <code>64 KB</code> to <code>32 KB</code> and halves straight-line L1.5 I$ streaming rate to <code>6.0 B/cy</code> (vs SM120's <code>~13–16 B/cy</code>)</strong>, producing a <strong><code>2.46×</code> single-warp CPI cliff at <code>48 KB</code></strong> (<code>2.8096</code> vs <code>1.1426</code>).
+  </p>
+
+<pre class="ascii-diagram"><span class="kw">Blackwell Instruction Cache Hierarchy (RedTeam-H Verified via cubit + 2-CTA %smid Full-Chip Scans)</span>
+
+  <span class="hi">GB202 · RTX PRO 6000 (sm_120a · 188 SMs · 12 GPCs)</span>       <span class="rd">GB300 · HGX B300 (sm_103a · 148 SMs · 8 GPCs)</span>
+  ┌────────────────────────────────────────────────┐       ┌────────────────────────────────────────────────┐
+  │ L0 I$   :  4 KB / SMSP  (cliff 4→5 KB)         │       │ L0 I$   :  5 KB / SMSP  (cliff 5→6 KB)  <span class="hi">+25%</span>   │
+  │ L1 I$   : 64 KB / TPC   (2 SMs · cliff 64→72K) │       │ L1 I$   : 32 KB / TPC   (2 SMs · 32→36K) <span class="rd">0.50×</span>  │
+  │ L1.5 I$ : 128 KB / GPC  (shared · 14 SMs GPC0) │       │ L1.5 I$ : 128 KB / GPC  (18 SMs GPC1 / 12 GPC0)│
+  │   └─ streaming: ~13–16 B/cy (1.23 cpi @ 72 KB) │       │   └─ streaming: 6.0 B/cy (2.81 cpi @ 48 KB)    │
+  └────────────────────────────────────────────────┘       └────────────────────────────────────────────────┘
+  <span class="cm">CRITICAL: BOTH chips share 128 KB L1.5 I$ per GPC! B300's regression is halved 32 KB L1 + 6.0 B/cy L1.5 + port saturation.</span></pre>
+
+  <table>
+    <thead>
+      <tr>
+        <th class="num">Exact <code>.text</code></th>
+        <th class="num">SM120 <code>W=1</code> (cpi)</th>
+        <th class="num">B300 <code>W=1</code> (cpi)</th>
+        <th class="num"><strong>B300 / SM120</strong></th>
+        <th class="num">SM120 <code>W=16</code> (/SMSP)</th>
+        <th class="num">B300 <code>W=16</code> (/SMSP)</th>
+        <th class="num">SM120 <code>W=32</code> (/SMSP)</th>
+        <th class="num">B300 <code>W=32</code> (/SMSP)</th>
+        <th>Silicon Boundary Diagnosed</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td class="num"><code>4 KB</code></td>
+        <td class="num"><code>1.0475</code></td>
+        <td class="num"><code>1.0473</code></td>
+        <td class="num"><code>1.00×</code></td>
+        <td class="num"><code>1.0080</code></td>
+        <td class="num"><code>1.0105</code></td>
+        <td class="num"><code>1.0055</code></td>
+        <td class="num"><code>1.0041</code></td>
+        <td>Both L0 I$ hit</td>
+      </tr>
+      <tr>
+        <td class="num"><code>5 KB</code></td>
+        <td class="num"><strong><code>1.1621</code></strong></td>
+        <td class="num"><code>1.0397</code></td>
+        <td class="num"><code>0.89×</code></td>
+        <td class="num"><code>1.0191</code></td>
+        <td class="num"><code>1.0095</code></td>
+        <td class="num"><code>1.0210</code></td>
+        <td class="num"><code>1.0043</code></td>
+        <td><strong>SM120 L0 cliff (<code>4→5 KB</code>)</strong></td>
+      </tr>
+      <tr>
+        <td class="num"><code>6 KB</code></td>
+        <td class="num"><code>1.1475</code></td>
+        <td class="num"><strong><code>1.0663</code></strong></td>
+        <td class="num"><code>0.93×</code></td>
+        <td class="num"><code>1.0355</code></td>
+        <td class="num"><code>1.0136</code></td>
+        <td class="num"><code>1.0187</code></td>
+        <td class="num"><code>1.0075</code></td>
+        <td><strong>B300 L0 cliff (<code>5→6 KB</code>)</strong></td>
+      </tr>
+      <tr>
+        <td class="num"><code>28 KB</code></td>
+        <td class="num"><code>1.1262</code></td>
+        <td class="num"><code>1.0402</code></td>
+        <td class="num"><code>0.92×</code></td>
+        <td class="num"><code>1.0593</code></td>
+        <td class="num"><code>1.0255</code></td>
+        <td class="num"><code>1.0286</code></td>
+        <td class="num"><code>1.0094</code></td>
+        <td>Both L1 I$ hit</td>
+      </tr>
+      <tr>
+        <td class="num"><code>32 KB</code></td>
+        <td class="num"><code>1.1291</code></td>
+        <td class="num"><code>1.1403</code></td>
+        <td class="num"><code>1.01×</code></td>
+        <td class="num"><code>1.1189</code></td>
+        <td class="num"><code>1.0325</code></td>
+        <td class="num"><code>1.0414</code></td>
+        <td class="num"><code>1.0149</code></td>
+        <td>B300 L1 edge</td>
+      </tr>
+      <tr class="hl">
+        <td class="num"><strong><code>36 KB</code></strong></td>
+        <td class="num"><code>1.1321</code></td>
+        <td class="num"><strong><code>2.1208</code></strong></td>
+        <td class="num"><strong><code>1.87×</code></strong></td>
+        <td class="num"><code>1.0905</code></td>
+        <td class="num"><code>1.0964</code></td>
+        <td class="num"><code>1.0373</code></td>
+        <td class="num"><code>1.0486</code></td>
+        <td><strong>B300 halved L1 cliff (<code>32→36 KB</code>)!</strong></td>
+      </tr>
+      <tr class="hl">
+        <td class="num"><strong><code>48 KB</code></strong></td>
+        <td class="num"><strong><code>1.1426</code></strong></td>
+        <td class="num"><strong><code>2.8096</code></strong></td>
+        <td class="num"><strong><code>2.46×</code></strong></td>
+        <td class="num"><code>1.0486</code></td>
+        <td class="num"><code>1.1759</code></td>
+        <td class="num"><code>1.0333</code></td>
+        <td class="num"><code>1.1087</code></td>
+        <td><strong>B300 in L1.5 (<code>6.0 B/cy</code>); SM120 in L1</strong></td>
+      </tr>
+      <tr>
+        <td class="num"><code>60 KB</code></td>
+        <td class="num"><code>1.1508</code></td>
+        <td class="num"><code>2.8302</code></td>
+        <td class="num"><code>2.46×</code></td>
+        <td class="num"><code>1.0577</code></td>
+        <td class="num"><code>1.1959</code></td>
+        <td class="num"><code>1.0319</code></td>
+        <td class="num"><code>1.1143</code></td>
+        <td>B300 in L1.5; SM120 in L1</td>
+      </tr>
+      <tr>
+        <td class="num"><code>64 KB</code></td>
+        <td class="num"><strong><code>1.2324</code></strong></td>
+        <td class="num"><strong><code>2.8484</code></strong></td>
+        <td class="num"><strong><code>2.31×</code></strong></td>
+        <td class="num"><code>1.0711</code></td>
+        <td class="num"><code>1.1661</code></td>
+        <td class="num"><code>1.0439</code></td>
+        <td class="num"><code>1.1212</code></td>
+        <td>SM120 L1 edge</td>
+      </tr>
+      <tr>
+        <td class="num"><code>72 KB</code></td>
+        <td class="num"><code>1.2329</code></td>
+        <td class="num"><code>2.8680</code></td>
+        <td class="num"><code>2.33×</code></td>
+        <td class="num"><code>1.1128</code></td>
+        <td class="num"><code>1.1948</code></td>
+        <td class="num"><code>1.0669</code></td>
+        <td class="num"><code>1.1629</code></td>
+        <td>SM120 L1.5 streams @ <code>~13–16 B/cy</code></td>
+      </tr>
+      <tr>
+        <td class="num"><code>128 KB</code></td>
+        <td class="num"><code>1.5768</code></td>
+        <td class="num"><code>3.2138</code></td>
+        <td class="num"><code>2.04×</code></td>
+        <td class="num"><code>1.2126</code></td>
+        <td class="num"><code>1.2556</code></td>
+        <td class="num"><code>1.1733</code></td>
+        <td class="num"><code>1.2289</code></td>
+        <td>Both L1.5 edge</td>
+      </tr>
+      <tr class="hl2">
+        <td class="num"><strong><code>144 KB</code></strong></td>
+        <td class="num"><strong><code>4.6282</code></strong></td>
+        <td class="num"><strong><code>6.6158</code></strong></td>
+        <td class="num"><strong><code>1.43×</code></strong></td>
+        <td class="num"><code>1.2619</code></td>
+        <td class="num"><code>1.6947</code></td>
+        <td class="num"><code>1.2455</code></td>
+        <td class="num"><code>1.2998</code></td>
+        <td><strong>Both GPC L1.5 cliff (<code>128→144 KB</code>)</strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>Exact Full-Chip 2-CTA Hardware Sharing Map: BOTH Chips Share <code>128 KB</code> L1.5 per GPC</h3>
+  <p>
+    Using clean-room <code>%smid</code>-pinned 2-CTA probes (<code>grid = nSM</code>, inactive CTAs immediately exit and signal departure, runtime branch control verified <code>0%</code> branch elimination via <code>cuobjdump</code>), we scanned every SM pair against anchor SMs on both dies. Every hardware sharing domain snapped out with zero overlap between sharer and non-sharer cycle distributions:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Chip &amp; Pair Distance</th>
+        <th><code>(SM_A, SM_B)</code></th>
+        <th class="num"><code>2×24 KB</code> Br (<code>same→disj</code>)</th>
+        <th class="num"><code>2×48 KB</code> Br (<code>same→disj</code>)</th>
+        <th class="num"><code>2×80/112 KB</code> Br (<code>same→disj</code>)</th>
+        <th class="num"><code>2×80/112 KB</code> St (<code>same→disj</code>)</th>
+        <th>Proven Hardware Sharing</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl">
+        <td><strong>B300</strong> · Same TPC</td>
+        <td><code>(SM 2, SM 3)</code></td>
+        <td class="num"><code>25.85 → 48.32 / 54.69</code></td>
+        <td class="num"><code>58.02 → 73.41 / 75.16</code></td>
+        <td class="num"><code>72.34 → 143.05 / 145.47</code></td>
+        <td class="num"><code>22.27 → 41.42 / 35.95</code></td>
+        <td>Shares <code>32 KB</code> L1 + <code>128 KB</code> L1.5</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>B300</strong> · Diff TPC, Same GPC 1</td>
+        <td><code>(SM 2, SM 18)</code></td>
+        <td class="num"><code>25.86 → 25.86 / 28.52</code></td>
+        <td class="num"><code>57.93 → 58.01 / 59.37</code></td>
+        <td class="num"><strong><code>72.23 → 127.68 / 134.94</code></strong></td>
+        <td class="num"><strong><code>22.19 → 45.90 / 44.36</code></strong></td>
+        <td>Separate L1; <strong>SHARES <code>128 KB</code> L1.5!</strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>B300</strong> · Diff TPC, Same GPC 1 (far)</td>
+        <td><code>(SM 2, SM 34)</code></td>
+        <td class="num"><code>25.86 → 25.86 / 28.55</code></td>
+        <td class="num"><code>57.94 → 58.00 / 54.70</code></td>
+        <td class="num"><strong><code>72.08 → 133.64 / 130.47</code></strong></td>
+        <td class="num"><strong><code>22.05 → 43.87 / 40.36</code></strong></td>
+        <td>Separate L1; <strong>SHARES <code>128 KB</code> L1.5!</strong></td>
+      </tr>
+      <tr>
+        <td><strong>B300</strong> · Diff GPC, Same Die 0</td>
+        <td><code>(SM 2, SM 4)</code></td>
+        <td class="num"><code>25.86 → 25.86 / 28.51</code></td>
+        <td class="num"><code>58.06 → 58.05 / 54.75</code></td>
+        <td class="num"><code>72.31 → 72.34 / 68.74</code></td>
+        <td class="num"><code>22.27 → 22.28 / 17.72</code></td>
+        <td>Separate L1 &amp; Separate L1.5</td>
+      </tr>
+      <tr>
+        <td><strong>B300</strong> · Diff Die</td>
+        <td><code>(SM 2, SM 0)</code></td>
+        <td class="num"><code>25.86 → 25.86 / 28.54</code></td>
+        <td class="num"><code>58.04 → 58.08 / 53.10</code></td>
+        <td class="num"><code>72.34 → 72.33 / 65.65</code></td>
+        <td class="num"><code>22.27 → 22.28 / 16.49</code></td>
+        <td>Separate L1 &amp; Separate L1.5</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>SM120</strong> · Same TPC</td>
+        <td><code>(SM 0, SM 1)</code></td>
+        <td class="num"><code>28.67 → 28.70 / 31.48</code></td>
+        <td class="num"><strong><code>30.52 → 70.56 / 74.73</code></strong></td>
+        <td class="num"><code>69.94 → 183.05 / 206.26</code></td>
+        <td class="num"><code>16.82 → 41.91 / 41.21</code></td>
+        <td>Shares <code>64 KB</code> L1 + <code>128 KB</code> L1.5</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>SM120</strong> · Diff TPC, Same GPC 0</td>
+        <td><code>(SM 0, SM 24..145)</code></td>
+        <td class="num"><code>28.67 → 28.67 / 31.36</code></td>
+        <td class="num"><code>30.52 → 30.52 / 32.99</code></td>
+        <td class="num"><strong><code>69.94 → 129.8–135.5 / 151–160</code></strong></td>
+        <td class="num"><strong><code>16.82 → 33.39–33.75 / 28.9–31.6</code></strong></td>
+        <td>Separate L1; <strong>SHARES <code>128 KB</code> L1.5 (<code>2.0×</code>)!</strong></td>
+      </tr>
+      <tr>
+        <td><strong>SM120</strong> · Other 11 GPCs (174 SMs)</td>
+        <td><code>(SM 0, non-GPC0)</code></td>
+        <td class="num"><code>28.67 → 28.67 / 31.36</code></td>
+        <td class="num"><code>30.52 → 30.52 / 33.02</code></td>
+        <td class="num"><code>69.94 → 70.4–71.2</code></td>
+        <td class="num"><code>16.82 → 16.82</code></td>
+        <td>Separate L1 &amp; Separate L1.5 (<code>0%</code> delta)</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <ul>
+    <li><strong>B300 exact GPC membership matches <a href="b300-15-16-gpc-clock-stretcher-ce-l2-and-vmm.html">Note #016</a> <code>100%</code>:</strong> <code>SM 2</code> shares L1 I$ solely with <code>{3}</code> (<code>1</code> peer = <code>1 TPC</code>) and shares L1.5 I$ with <strong>exactly <code>17</code> other SMs (<code>18 SMs = 9 TPCs = GPC 1</code>)</strong>: <code>{2,3, 18,19, 34,35, 50,51, 66,67, 80,81, 94,95, 108,109, 122,123}</code> (<code>sharer_cpb = 128.45–145.64</code> vs <code>nonsharer_cpb = 69.25–78.31</code>). <code>SM 0</code> shares L1.5 with <strong>exactly <code>11</code> peers (<code>12 SMs = 6 TPCs = harvested GPC 0</code>)</strong>: <code>{0,1, 16,17, 32,33, 48,49, 64,65, 142,143}</code>.</li>
+    <li><strong>SM120 L1.5 I$ is ALSO GPC-shared (<code>14 SMs</code> in harvested GPC 0):</strong> Scanning <code>SM 0</code> against all <code>187</code> peers at <code>2×112 KB = 224 KB</code> lit up <strong>exactly <code>13</code> peers (<code>14 SMs = 7 TPCs</code>)</strong>: <code>{0,1, 24,25, 48,49, 72,73, 96,97, 120,121, 144,145}</code> — jumping straight-line <code>16.82 → 33.75</code> (<code>2.0×</code>) and branchy <code>69.94 → 135.5 / 160.1</code> — while all <code>174</code> SMs in the other <code>11</code> GPCs stayed frozen at <code>16.82</code>. Putting <code>4</code> disjoint <code>48 KB</code> ways (<code>192 KB</code>) inside SM120 GPC 0 (<code>{0, 1, 24, 25}</code>) jumps <code>31.98 → 122.07 cyc/blk</code>. <em>Methodology trap caught during audit:</em> GB202 uses SMID stride <code>24</code> per GPC; because <code>24 % 4 == 0</code> and <code>24 % 8 == 0</code>, naive <code>smid % 4</code> or <code>smid % 8</code> code-way assignment accidentally places only <code>2</code> unique ways per SM120 GPC (<code>≤ 96 KB &lt; 128 KB</code>), creating a false illusion of TPC-private L1.5!</li>
+    <li><strong>B300 GPC L1.5 port saturation below <code>128 KB</code> capacity:</strong> Inside B300 GPC 1 at <code>2×48 KB = 96 KB</code> (which fits inside <code>128 KB</code> L1.5), disjoint vs lockstep stays nearly flat for <code>N = 2..8</code> SMs (<code>75.2 → 76.7 → 79.8 cyc/blk</code> vs <code>58–60</code>), then climbs steeply at <code>N = 12 → 16 → 18</code> SMs (<code>104.0 → 127.9 → 143.3</code>, and <code>169.7</code> full-chip) because <code>12–18</code> SMs simultaneously miss their halved <code>32 KB</code> L1 without lockstep coalescing and saturate GPC L1.5 ports. By contrast, true capacity overflow (<code>4×48 KB = 192 KB</code>) already hits <code>171.2 cyc/blk</code> at just <code>N = 4</code> SMs.</li>
+  </ul>
+
+  <h3>Anti-Strawman Real-World Megakernel Impact Across <code>W = 1..32</code></h3>
+  <p>
+    Does a <code>2.46×</code> single-warp straight-line <code>FFMA</code> I$ cliff mean every real <code>48 KB</code> B300 megakernel runs <code>2.5×</code> slower? <strong>No — and publishing that strawman would mislead kernel engineers.</strong> We built three realistic zero-<code>NaN</code>, zero-spill (<code>STL/LDL = 0</code>) megakernel archetypes spanning <code>W = 1, 4, 8, 16, 32</code> warps/SM on both chips:
+  </p>
+
+  <figure>
+    <img src="../assets/figs/fig_b300_icache_and_realistic_impact.png" alt="Byte-identical cubit instruction cache curve 4 KB to 144 KB showing B300 halved 32 KB L1 I$ and honest W=1..32 megakernel impact">
+    <figcaption><strong>Figure 1.</strong> <em>Left (A):</em> Bit-identical <code>cubit</code> straight-line <code>FFMA</code> I$ sweep from <code>4 KB</code> to <code>144 KB</code> proving SM120's <code>4→5 KB</code> L0 and <code>64→72 KB</code> L1 cliffs vs B300's <code>5→6 KB</code> L0 and halved <code>32→36 KB</code> L1 cliff (<code>2.46×</code> at <code>48 KB</code>, <code>W = 1</code>), plus the shared <code>128→144 KB</code> per-GPC L1.5 cliff on both chips and B300 <code>W = 32</code> multi-warp hiding. <em>Right (B):</em> Honest B300 slowdown crossing <code>32 KB</code> L1 across <code>W = 1..32</code>: homogeneous Flash-like compute stays <code>≤ 1.4%</code>, while low-occupancy 4-role warp-specialized roles (<code>+7–20%</code>, up to <code>+46%</code> heavy) and branchy <code>512 B</code> state machines (<code>+14–64%</code> through <code>W = 16</code>) suffer severe real regressions.</figcaption>
+  </figure>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Realistic Megakernel Archetype (<code>nan = 0</code>, <code>0</code> spills)</th>
+        <th class="num">Exact <code>.text</code></th>
+        <th class="num"><code>W = 1</code> (SM120 / B300)</th>
+        <th class="num"><code>W = 4</code> (SM120 / B300)</th>
+        <th class="num"><code>W = 8</code> (SM120 / B300)</th>
+        <th class="num"><code>W = 16</code> (SM120 / B300)</th>
+        <th class="num"><code>W = 32</code> (SM120 / B300)</th>
+        <th>Honest B300 <code>32 KB</code> L1 Verdict</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>A. Homogeneous Flash-Like</strong> (<code>FFMA+EX2+LDS/STS</code>, cyc/tile/SMSP)</td>
+        <td class="num"><code>20.3 KB</code></td>
+        <td class="num"><code>71.78 / 63.02</code></td>
+        <td class="num"><code>73.36 / 63.05</code></td>
+        <td class="num"><code>36.94 / 31.98</code></td>
+        <td class="num"><code>20.40 / 18.31</code></td>
+        <td class="num"><code>14.82 / 14.34</code></td>
+        <td>Baseline (<code>&lt;32 KB</code>); B300 wins via <code>2×</code> SFU</td>
+      </tr>
+      <tr>
+        <td>↳ Same, unrolled past B300 <code>32 KB</code> L1</td>
+        <td class="num"><code>36.6 KB</code></td>
+        <td class="num"><code>71.66 / 63.24</code></td>
+        <td class="num"><code>73.29 / 63.98</code></td>
+        <td class="num"><code>37.01 / 32.30</code></td>
+        <td class="num"><code>20.36 / 18.22</code></td>
+        <td class="num"><code>14.74 / 14.30</code></td>
+        <td><strong>Only <code>+0.3%..+1.4%</code> @ <code>W=1..8</code>, <code>0%</code> @ <code>W≥16</code></strong></td>
+      </tr>
+      <tr>
+        <td>↳ Same, unrolled to <code>45.3 / 67.1 KB</code></td>
+        <td class="num"><code>45.3 / 67.1 KB</code></td>
+        <td class="num"><code>71.64 / 63.15</code></td>
+        <td class="num"><code>73.31 / 63.84</code></td>
+        <td class="num"><code>36.96 / 32.24</code></td>
+        <td class="num"><code>20.32 / 18.21</code></td>
+        <td class="num"><code>14.71 / 14.30</code></td>
+        <td>Compute (<code>~5 B/cy</code> fetch) hides <code>6.0 B/cy</code> L1.5</td>
+      </tr>
+      <tr>
+        <td><strong>B. 4-Role Warp-Specialized</strong> (<code>disj</code> vs <code>same_role0</code>, cpi/SMSP)</td>
+        <td class="num"><code>19.9 KB</code> (<code>4×5</code>)</td>
+        <td class="num">—</td>
+        <td class="num"><code>+0.5% / −0.1%</code></td>
+        <td class="num"><code>+1.4% / −0.1%</code></td>
+        <td class="num"><code>+0.0% / +0.3%</code></td>
+        <td class="num"><code>−0.1% / +0.3%</code></td>
+        <td>Both fit inside L1</td>
+      </tr>
+      <tr class="hl2">
+        <td>↳ <code>4×9 KB</code> (<code>&gt;32 KB</code> B300 L1, <code>&lt;64 KB</code> SM120)</td>
+        <td class="num"><code>35.4 KB</code></td>
+        <td class="num">—</td>
+        <td class="num"><code>+0.0% / </code><strong><code>+7.1%</code></strong></td>
+        <td class="num"><code>−0.0% / </code><strong><code>+4.2%</code></strong></td>
+        <td class="num"><code>+0.1% / +0.2%</code></td>
+        <td class="num"><code>+0.1% / +0.1%</code></td>
+        <td><strong>Real <code>+7–20%</code> low-occ cliff (<code>+46%</code> heavy MUFU/SMEM)</strong></td>
+      </tr>
+      <tr class="hl2">
+        <td>↳ <code>4×11.5 KB</code> (<code>&gt;32 KB</code> B300 L1, <code>&lt;64 KB</code> SM120)</td>
+        <td class="num"><code>45.9 KB</code></td>
+        <td class="num">—</td>
+        <td class="num"><code>+0.5% / </code><strong><code>+19.6%</code></strong></td>
+        <td class="num"><code>+0.0% / </code><strong><code>+8.6%</code></strong></td>
+        <td class="num"><code>+0.0% / +2.0%</code></td>
+        <td class="num"><code>−0.1% / −0.1%</code></td>
+        <td>Survives at <code>W=4..8</code>; hidden at <code>W=16..32</code></td>
+      </tr>
+      <tr>
+        <td><strong>C. Branchy <code>512 B</code>-Block State Machine</strong> (cpi/SMSP)</td>
+        <td class="num"><code>24.0 KB</code></td>
+        <td class="num"><code>3.48 / 2.94</code></td>
+        <td class="num"><code>3.50 / 2.97</code></td>
+        <td class="num"><code>1.93 / 1.71</code></td>
+        <td class="num"><code>1.31 / 1.21</code></td>
+        <td class="num"><code>1.15 / 1.11</code></td>
+        <td>Baseline (<code>&lt;32 KB</code> L1)</td>
+      </tr>
+      <tr class="hl">
+        <td>↳ <code>43.1 KB</code> (<code>&gt;32 KB</code> B300, <code>&lt;64 KB</code> SM120)</td>
+        <td class="num"><code>43.1 KB</code></td>
+        <td class="num"><code>3.60 / </code><strong><code>4.18 (+41.9%)</code></strong></td>
+        <td class="num"><code>3.62 / </code><strong><code>4.27 (+43.6%)</code></strong></td>
+        <td class="num"><code>1.96 / </code><strong><code>2.22 (+29.5%)</code></strong></td>
+        <td class="num"><code>1.33 / </code><strong><code>1.39 (+14.3%)</code></strong></td>
+        <td class="num"><code>1.14 / 1.13 (+2.3%)</code></td>
+        <td><strong>Strong cliff survives through <code>W=16</code>!</strong></td>
+      </tr>
+      <tr class="hl">
+        <td>↳ <code>55.4 KB</code> (<code>&gt;32 KB</code> B300, <code>&lt;64 KB</code> SM120)</td>
+        <td class="num"><code>55.4 KB</code></td>
+        <td class="num"><code>3.37 / </code><strong><code>4.77 (+62.3%)</code></strong></td>
+        <td class="num"><code>3.39 / </code><strong><code>4.87 (+64.1%)</code></strong></td>
+        <td class="num"><code>1.86 / </code><strong><code>2.51 (+46.3%)</code></strong></td>
+        <td class="num"><code>1.27 / </code><strong><code>1.50 (+23.7%)</code></strong></td>
+        <td class="num"><code>1.12 / 1.11 (+0.2%)</code></td>
+        <td><strong>SM120 beats B300 <code>1.4×</code> (<code>W=1..8</code>), <code>1.18×</code> (<code>W=16</code>)</strong></td>
+      </tr>
+      <tr>
+        <td>↳ <code>84.0 KB</code> (<code>&gt;64 KB</code> both chips)</td>
+        <td class="num"><code>84.0 KB</code></td>
+        <td class="num"><code>5.76 / 5.12</code></td>
+        <td class="num"><code>5.66 / 5.16</code></td>
+        <td class="num"><code>2.96 / 2.61</code></td>
+        <td class="num"><code>1.61 / 1.54</code></td>
+        <td class="num"><code>1.14 / 1.13</code></td>
+        <td>Both in L1.5; B300 retakes lead via <code>2×</code> SFU</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2><span class="idx">02</span> B300 Half-Rate UDP ALU, Single <code>64</code>-Bit-Pair URF Port, Full-Rate <code>UMOV</code> &amp; <code>FFMA2</code> Shadow</h2>
+  <p>
+    Prior SM120 commentary (<code>zartbot</code> Part <code>07</code>) extrapolated Turing/Ampere assumptions to suggest the Uniform Datapath (UDP) executes "for free" alongside vector arithmetic. Bare-metal <code>cubit</code> SASS with <code>4</code> completely disjoint <code>UR</code> chains (<code>UR4..UR11</code>, <code>UPT</code> discard, <code>[B------:R-:W-:Y:S01]</code>, <code>0</code> barriers, loop counter in <code>UR16</code>) overturns that assumption on <strong>both</strong> chips and exposes three fundamental Blackwell front-end silicon laws:
+  </p>
+  <ol>
+    <li><strong>Strictly Single-Issue SMSP (Zero UDP || Vector Dual-Issue):</strong> Interleaving <code>1:1 UIADD3 + FFMA</code> costs <strong><code>2.055 cyc/pair</code> on SM120 and <code>2.073 cyc/pair</code> on B300</strong> — literally <code>0%</code> dual-issue. Forcing a zero-stall <code>S00</code> pair (<code>[-:S00] UIADD3</code> → <code>[Y:S01] FFMA</code> or <code>FFMA2</code>) triggers a <strong><code>60.13</code>-cycle (B300) / <code>62.16</code>-cycle (SM120) hardware stall/trap</strong>.</li>
+    <li><strong>B300 Halved the UDP ALU Pipe — Not <code>UMOV</code> — and Shadows It Under <code>FFMA2</code>:</strong> Standalone <code>UIADD3</code>, <code>ULOP3</code>, <code>UIMAD</code>, and <code>ULEA</code> with <code>1</code> register + immediate run at <code>1.027 cyc/op</code> (<code>1.00 op/cy</code>) on SM120, but drop to <strong><code>2.052 cyc/op</code> (<code>0.50 op/cy</code>) on B300</strong>. Yet <strong><code>UMOV</code> (both immediate and reg-to-reg) runs at full <code>1.032 cyc/op</code> (<code>1.00 op/cy</code>) on B300</strong> (<code>1.030</code> on SM120), proving B300 specifically halved the uniform ALU execution pipe while keeping uniform issue at <code>1.00/cy</code>. Interleaving <code>1:1 UIADD3 + FFMA2</code> on B300 stays at <strong><code>2.073 cyc/pair</code></strong> — because <code>FFMA2</code> already occupies <code>2.032 cyc</code> on the vector pipe, <strong>one uniform ALU op fits <code>100%</code> free in every <code>FFMA2</code> shadow</strong> (whereas <code>2:1 UIADD3 + FFMA</code> hits B300's <code>2×2 = 4.145 cyc</code> UDP ALU ceiling vs SM120's <code>3.093 cyc</code>).</li>
+    <li><strong>Blackwell's Single <code>64</code>-Bit-Pair URF Read Port (<code>UR[2k]:UR[2k+1]</code>):</strong> RedTeam-H's register-pair sweep revealed a hidden uniform register-file bottleneck shared by <strong>both</strong> SM120 and B300. On SM120, <code>1.00 op/cy</code> (<code>1.027–1.028 cyc/op</code>) holds <em>only</em> for 1-register/immediate ops (<code>UR+imm</code>), identical-source ops (<code>UR4+UR4</code>), or operands inside the <strong>same 64-bit aligned pair</strong> (<code>UR4+UR5</code>, <code>UR6+UR7</code>). The moment a uniform op reads <strong>2 distinct 64-bit aligned pairs</strong> (<code>UR4+UR9</code>, <code>UR4+UR10</code>, <code>UR4+UR8</code>, <code>UR4+UR12</code>), <strong>SM120 drops immediately to <code>0.50 op/cy</code> (<code>2.022–2.035 cyc/op</code>) — identical to B300 (<code>2.036–2.052</code>)!</strong> Reading <strong>3 distinct 64-bit pairs</strong> (<code>UR4+UR9+UR14</code>) drops <strong>both</strong> GPUs to <strong><code>0.33 op/cy</code> (<code>3.041</code> SM120 / <code>3.067</code> B300)</strong>.</li>
+  </ol>
+
+<pre class="ascii-diagram"><span class="kw">Updated Exact Blackwell SMSP Uniform + Vector Cost Model</span> (<code>cubit</code> verified, <code>W = 16</code>):
+
+  T_SMSP(n_U, n_V) = max( n_U + n_V,  Σ_i max( II_ALU(i), r_64(i) ),  n_V · II_V )
+
+  where:
+    <span class="hi">II_ALU(i)</span> = 1.0 (SM120) vs <span class="rd">2.0 (B300)</span> for UIADD3 / ULOP3 / UIMAD / ULEA
+              = <span class="hi">1.0 on BOTH chips</span> for UMOV (imm &amp; reg-reg)!
+    <span class="am">r_64(i)</span>   ∈ {1, 2, 3} distinct non-cached 64-bit aligned UR pairs UR[2k]:UR[2k+1] read by op i
+    <span class="hi">II_V</span>      = 1.0 (FFMA) · 2.0 (B300 FFMA2) · 4.0 (B300 MUFU.EX2) vs 8.0 (SM120 MUFU.EX2)</pre>
+
+  <table>
+    <thead>
+      <tr>
+        <th><code>cubit</code> Microbenchmark (<code>W = 16</code>, 4 warps/SMSP)</th>
+        <th class="num">SM120 (cyc/op)</th>
+        <th class="num">B300 (cyc/op)</th>
+        <th>Silicon Law Diagnosed</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl">
+        <td><code>UIADD3 / ULOP3 / UIMAD / ULEA</code> (1-reg + imm)</td>
+        <td class="num"><strong><code>1.027</code></strong></td>
+        <td class="num"><strong><code>2.052</code></strong></td>
+        <td><strong>B300 halves UDP ALU pipe (<code>0.50</code> vs <code>1.00 op/cy</code>)</strong></td>
+      </tr>
+      <tr>
+        <td><code>UIADD3</code> same 64b pair (<code>UR4+UR5</code>) or <code>UR4+UR4</code></td>
+        <td class="num"><code>1.028</code></td>
+        <td class="num"><code>2.036</code></td>
+        <td><code>r_64 = 1</code> (single 64b URF read → SM120 <code>1.00/cy</code>)</td>
+      </tr>
+      <tr class="hl2">
+        <td><code>UIADD3 / ULOP3 / UIMAD / ULEA</code> 2 distinct 64b pairs (<code>UR4+UR9</code>, <code>UR4+UR12</code>)</td>
+        <td class="num"><strong><code>2.022–2.035</code></strong></td>
+        <td class="num"><strong><code>2.036–2.052</code></strong></td>
+        <td><strong>NEW: Single 64b URF read port caps SM120 at <code>0.50/cy</code>!</strong></td>
+      </tr>
+      <tr>
+        <td><code>UIADD3</code> 3 distinct 64b pairs (<code>UR4+UR9+UR14</code>)</td>
+        <td class="num"><code>3.041</code></td>
+        <td class="num"><code>3.067</code></td>
+        <td><code>r_64 = 3</code> → <code>0.33 op/cy</code> on BOTH chips</td>
+      </tr>
+      <tr class="hl2">
+        <td><code>UMOV</code> (immediate &amp; reg-to-reg)</td>
+        <td class="num"><strong><code>1.030</code></strong></td>
+        <td class="num"><strong><code>1.032</code></strong></td>
+        <td><strong>NEW: Full <code>1.00 op/cy</code> on B300 (issue slot not halved!)</strong></td>
+      </tr>
+      <tr>
+        <td><code>FFMA</code> / <code>FFMA2</code> / <code>MUFU.EX2</code> (vector baselines)</td>
+        <td class="num"><code>1.027 / — / 8.126</code></td>
+        <td class="num"><code>1.029 / 2.032 / 4.063</code></td>
+        <td>B300 doubles SFU (<code>2× MUFU</code>) + adds 2-cyc <code>FFMA2</code></td>
+      </tr>
+      <tr class="hl">
+        <td><code>1:1 UIADD3 + FFMA</code> (cyc/pair)</td>
+        <td class="num"><strong><code>2.055</code></strong></td>
+        <td class="num"><strong><code>2.073</code></strong></td>
+        <td><strong><code>0%</code> dual-issue — falsifies <code>zartbot</code> "free UDP"!</strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><code>1:1 UIADD3 + FFMA2</code> (cyc/pair, B300)</td>
+        <td class="num">—</td>
+        <td class="num"><strong><code>2.073</code></strong></td>
+        <td><strong><code>100%</code> free UDP shadow under 2-cyc <code>FFMA2</code>!</strong></td>
+      </tr>
+      <tr>
+        <td><code>2:1 UIADD3 + FFMA</code> (cyc/triple)</td>
+        <td class="num"><code>3.093</code></td>
+        <td class="num"><strong><code>4.145</code></strong></td>
+        <td>B300 hits <code>2×2 = 4 cyc</code> UDP ALU ceiling</td>
+      </tr>
+      <tr>
+        <td><code>S00</code> dual-issue probe (<code>[-:S00] UIADD3</code> → <code>FFMA/FFMA2</code>, <code>W=1</code>)</td>
+        <td class="num"><strong><code>62.16</code></strong></td>
+        <td class="num"><strong><code>60.13</code></strong></td>
+        <td>No dual-issue; <code>~60</code>-cycle stall/trap penalty</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>Exact 1-Cycle Forwarding Latencies &amp; the Scoreboard-Ignoring <code>R2UR</code> Landmine</h3>
+  <p>
+    Sweeping producer stall counts <code>S01..S12</code> in <code>cubit</code> yields a razor-sharp 1-cycle flip from stale to fresh data on every uniform/vector crossing (identical on B300 and SM120). Crucially, testing <code>R2UR</code> both <em>without</em> barriers (<code>W- / B-</code>) and <em>with</em> an explicit write/wait barrier pair (<code>[W0:Sxx] R2UR UR8, R10</code> → <code>[B0] UIADD3/FFMA</code>) proves that <strong><code>R2UR</code> completely ignores hardware dependency scoreboards <code>W0/B0</code></strong> — returning identical stale values at <code>S01..S07</code> (<code>UIADD3</code>) and <code>S01..S09</code> (<code>FFMA</code>) even when guarded by <code>W0→B0</code>!
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Producer → Consumer Edge</th>
+        <th class="num">Exact Fresh Stall (SM120)</th>
+        <th class="num">Exact Fresh Stall (B300)</th>
+        <th>Scoreboard Behavior (<code>W0 → B0</code>)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>UIADD3 (UR) → UIADD3 (UR)</code></td>
+        <td class="num"><code>4 cyc</code> (<code>S04</code>)</td>
+        <td class="num"><code>4 cyc</code> (<code>S04</code>)</td>
+        <td>Fixed-latency URF bypass</td>
+      </tr>
+      <tr>
+        <td><code>UIADD3 (UR) → FFMA / FFMA2</code></td>
+        <td class="num"><code>6 cyc</code> (<code>S06</code>)</td>
+        <td class="num"><code>6 cyc</code> (<code>S06</code>)</td>
+        <td>Fixed-latency UR→Vec read</td>
+      </tr>
+      <tr>
+        <td><code>IADD3 (R) → R2UR</code></td>
+        <td class="num"><code>4 cyc</code> (<code>S04</code>)</td>
+        <td class="num"><code>4 cyc</code> (<code>S04</code>)</td>
+        <td>Fixed-latency INT→R2UR</td>
+      </tr>
+      <tr>
+        <td><code>FFMA (R) → R2UR</code></td>
+        <td class="num"><code>5 cyc</code> (<code>S05</code>)</td>
+        <td class="num"><code>5 cyc</code> (<code>S05</code>)</td>
+        <td>Fixed-latency FP→R2UR</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>R2UR (UR) → UIADD3</code></strong> (<code>nosb</code> <em>and</em> <code>withsb W0→B0</code>!)</td>
+        <td class="num"><strong><code>8 cyc</code> (<code>S08</code>)</strong></td>
+        <td class="num"><strong><code>8 cyc</code> (<code>S08</code>)</strong></td>
+        <td><strong>IGNORES <code>W0/B0</code>! Stale <code>0x1</code> @ <code>S01..S07</code> even WITH <code>W0→B0</code></strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>R2UR (UR) → FFMA</code></strong> (<code>nosb</code> <em>and</em> <code>withsb W0→B0</code>!)</td>
+        <td class="num"><strong><code>10 cyc</code> (<code>S10</code>)</strong></td>
+        <td class="num"><strong><code>10 cyc</code> (<code>S10</code>)</strong></td>
+        <td><strong>IGNORES <code>W0/B0</code>! Stale <code>0x3f800000</code> @ <code>S01..S09</code> WITH <code>W0→B0</code></strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+<pre><span class="cm">// Bare-metal cubit SASS landmine (rt2_udp &amp; rt4_surgical) — R2UR ignores W0/B0!</span>
+[B------:R-:W0:Y:S06] <span class="rd">R2UR</span> UR10, R23 ;          <span class="cm">/* BUG! S06 &lt; 8: W0 does NOT stall consumer → reads STALE UR10! */</span>
+[B0-----:R-:W-:Y:S06] UIMAD UR8, UR10, UR5, URZ ; <span class="cm">/* silently computes stale_UR10 * stride on BOTH B300 &amp; SM120 */</span>
+
+[B------:R-:W-:Y:<span class="hi">S10</span>] <span class="hi">R2UR</span> UR10, R23 ;          <span class="cm">/* SAFE: explicit stall &gt;= 8 (for UDP) or &gt;= 10 (for Vector)! */</span>
+[B------:R-:W-:Y:S06] UIMAD UR8, UR10, UR17, URZ ; <span class="cm">/* guaranteed fresh UR10 on BOTH B300 &amp; SM120 */</span></pre>
+
+  <h2><span class="idx">03</span> Constant Cache Separation: SM-Shared <code>4 KB</code> <code>LDCU</code> (<code>L0UC</code>) vs <code>2 KB</code> <code>LDC</code> (<code>L1C</code>) &amp; Divergent Serialization</h2>
+  <p>
+    Blackwell physically splits uniform constant loads (<code>LDCU</code>) and vector constant loads (<code>LDC</code>) into two distinct on-SM caches, neither supporting <code>IMC</code> immediate constant-bank folding nor <code>LDC.128</code>. Pointer-chasing <code>LDCU.64 UR8, c[0x3][UR8]</code> in <code>cubit</code> confirms a <strong><code>4 KB</code>, <code>64 B</code>-line <code>L0UC</code> cache</strong> hitting in <strong><code>9.7–10.6 cyc</code></strong> (e.g., <code>9.96 / 10.40 cyc</code> at <code>2–4 KB</code> on B300; <code>10.06 / 10.56 cyc</code> on SM120; <code>8 KB</code> at <code>128 B</code> stride touches <code>64</code> lines = <code>4 KB</code> and still hits at <code>10.85 / 11.05 cyc</code>!), jumping to <strong><code>37.8 cyc</code> (B300) / <code>43.9 cyc</code> (SM120)</strong> in L1.5C at <code>6–8 KB</code>.
+  </p>
+  <p>
+    <strong>Crucial Scope Proof (<code>4 KB</code> SHARED PER SM — NOT Private per SMSP):</strong> Earlier drafts risked misclassifying <code>L0UC</code> as "<code>4 KB</code> private per SMSP (<code>16 KB/SM</code>)" after hitting the exact <code>[W0:S06] R2UR</code> bug shown above: reading stale <code>UR10 = 0x3f000000</code> made <code>0x3f000000 × 0x1000 ≡ 0 (mod 2^32)</code> so all 4 warps silently chased region <code>0</code>! Fixing <code>R2UR</code> to <code>S10</code> and dumping every warp's final pointer sink (<code>wsinks</code>) proves unequivocally that <strong><code>L0UC</code> is <code>4 KB</code> SHARED ACROSS ALL 4 SMSPs PER SM</strong> on both B300 and SM120 (matching its single shared <code>4.06 cyc/op</code> SM port):
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th class="num"><code>LDCU.64</code> Region / Warp <code>f</code></th>
+        <th class="num"><code>W = 1</code> (1 SMSP) SM120 / B300</th>
+        <th class="num"><code>W = 2</code> (2 SMSPs) SM120 / B300</th>
+        <th class="num"><code>W = 4</code> (4 SMSPs) SM120 / B300</th>
+        <th>Verified 4-Warp Sinks (<code>wsinks</code>)</th>
+        <th><code>W = 4</code> SM Total &amp; Cache State</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td class="num"><code>512 B</code></td>
+        <td class="num"><code>92.2k / 92.0k</code></td>
+        <td class="num"><code>92.2k / 92.0k</code></td>
+        <td class="num"><code>92.2k / 92.0k</code> (<code>11.2 c/hop</code>)</td>
+        <td><code>0xc0:0x380:0x540:0x680</code></td>
+        <td><code>2 KB</code> → <strong>L0UC HIT</strong></td>
+      </tr>
+      <tr class="hl2">
+        <td class="num"><strong><code>1,024 B</code></strong></td>
+        <td class="num"><code>93.3k / 92.8k</code></td>
+        <td class="num"><code>93.3k / 92.9k</code></td>
+        <td class="num"><strong><code>93.3k / 94.0k</code> (<code>11.4 c/hop</code>)</strong></td>
+        <td><code>0x40:0x740:0xa00:0xdc0</code></td>
+        <td><strong><code>4 KB</code> → L0UC HIT</strong></td>
+      </tr>
+      <tr class="hl">
+        <td class="num"><strong><code>1,536 B</code></strong></td>
+        <td class="num"><code>94.3k / 93.7k</code></td>
+        <td class="num"><code>94.3k / 93.8k</code> (<code>3 KB</code> HIT)</td>
+        <td class="num"><strong><code>353.9k / 304.6k</code> (<code>43.2 / 37.2 c</code>)</strong></td>
+        <td><code>0x2c0:0x900:0x1180:0x1480</code></td>
+        <td><strong><code>6 KB</code> → L0UC MISS!</strong></td>
+      </tr>
+      <tr class="hl">
+        <td class="num"><strong><code>2,048 B</code></strong></td>
+        <td class="num"><code>95.3k / 94.5k</code></td>
+        <td class="num"><strong><code>95.3k / 94.7k</code> (<code>4 KB</code> HIT)</strong></td>
+        <td class="num"><strong><code>354.4k / 305.1k</code> (<code>43.3 / 37.2 c</code>)</strong></td>
+        <td><code>0x0:0x800:0x1000:0x1800</code></td>
+        <td><strong><code>8 KB</code> → L0UC MISS!</strong></td>
+      </tr>
+      <tr class="hl">
+        <td class="num"><strong><code>4,096 B</code></strong></td>
+        <td class="num"><strong><code>99.3k / 98.0k</code> (<code>4 KB</code> HIT)</strong></td>
+        <td class="num"><strong><code>356.3k / 306.8k</code> (<code>8 KB</code> MISS!)</strong></td>
+        <td class="num"><strong><code>356.3k / 306.8k</code> (<code>16 KB</code> MISS!)</strong></td>
+        <td><code>0x0:0x1000:0x2000:0x3000</code></td>
+        <td><strong>PROVES <code>4 KB</code> SHARED PER SM!</strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>Vector <code>LDC</code> (<code>2 KB/SM</code> Shared) &amp; Exact Linear Divergent <code>LDC.32</code> Serialization</h3>
+  <p>
+    Vector constant loads (<code>LDC</code>) traverse a separate, smaller <strong><code>2 KB/SM</code> shared cache</strong> hitting in <strong><code>28.27–28.53 cyc</code> (B300) / <code>29.32–29.63 cyc</code> (SM120)</strong> up to <code>2,048 B</code> and jumping cleanly at <code>2,560 B</code> to <strong><code>110.18 / 124.22 cyc</code></strong> (4-SMSP disjoint confirms <code>4×512 B = 2 KB</code> hits at <code>28.15 / 29.17 cyc</code> while <code>4×1024 B = 4 KB</code> misses at <code>110.11 / 124.13 cyc</code>). Worse, whenever warp lanes read <code>U</code> distinct addresses via <code>LDC.32</code> — <strong>even <code>4 B</code>-strided words inside the exact same <code>64 B</code> cache line</strong> — Blackwell serializes every unique lane address with zero intra-line coalescing:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th class="num">Unique Addresses <code>U</code></th>
+        <th class="num">B300 Lat <code>st=4 B</code> (cyc)</th>
+        <th class="num">SM120 Lat <code>st=4 B</code> (cyc)</th>
+        <th class="num">B300 Lat <code>st=64 B</code> (cyc)</th>
+        <th class="num">SM120 Lat <code>st=64 B</code> (cyc)</th>
+        <th class="num">B300 <code>W=4</code> Tput (cyc/op)</th>
+        <th class="num">SM120 <code>W=4</code> Tput (cyc/op)</th>
+        <th>Exact Hardware Law</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td class="num"><code>1</code></td>
+        <td class="num"><code>28.050</code></td>
+        <td class="num"><code>29.062</code></td>
+        <td class="num"><code>28.078</code></td>
+        <td class="num"><code>29.092</code></td>
+        <td class="num"><code>9.431</code></td>
+        <td class="num"><code>9.498</code></td>
+        <td>Uniform vector constant broadcast</td>
+      </tr>
+      <tr>
+        <td class="num"><code>2</code></td>
+        <td class="num"><code>39.048</code></td>
+        <td class="num"><code>40.061</code></td>
+        <td class="num"><code>39.097</code></td>
+        <td class="num"><code>40.113</code></td>
+        <td class="num"><code>16.058</code></td>
+        <td class="num"><code>17.316</code></td>
+        <td><code>+11.00 cyc</code> per extra unique addr</td>
+      </tr>
+      <tr>
+        <td class="num"><code>4</code></td>
+        <td class="num"><code>61.046</code></td>
+        <td class="num"><code>62.058</code></td>
+        <td class="num"><code>61.134</code></td>
+        <td class="num"><code>62.157</code></td>
+        <td class="num"><code>32.030</code></td>
+        <td class="num"><code>32.039</code></td>
+        <td>Exact <code>8.00 × U</code> <code>W=4</code> tput</td>
+      </tr>
+      <tr>
+        <td class="num"><code>8</code></td>
+        <td class="num"><code>105.040</code></td>
+        <td class="num"><code>106.053</code></td>
+        <td class="num"><code>105.263</code></td>
+        <td class="num"><code>106.307</code></td>
+        <td class="num"><code>64.034</code></td>
+        <td class="num"><code>64.042</code></td>
+        <td>Exact <code>base + 11.00×(U−1)</code></td>
+      </tr>
+      <tr>
+        <td class="num"><code>16</code></td>
+        <td class="num"><code>193.030</code></td>
+        <td class="num"><code>194.042</code></td>
+        <td class="num"><code>193.518</code></td>
+        <td class="num"><code>194.608</code></td>
+        <td class="num"><code>128.063</code></td>
+        <td class="num"><code>128.072</code></td>
+        <td><code>16 × 64 B = 1 KB</code> still hits L1C</td>
+      </tr>
+      <tr class="hl">
+        <td class="num"><strong><code>32</code></strong></td>
+        <td class="num"><strong><code>369.028</code></strong></td>
+        <td class="num"><strong><code>370.044</code></strong></td>
+        <td class="num"><strong><code>2,993.075</code></strong></td>
+        <td class="num"><strong><code>3,410.086</code></strong></td>
+        <td class="num"><strong><code>256.104</code></strong></td>
+        <td class="num"><strong><code>256.048</code></strong></td>
+        <td><strong><code>st=64 B</code> blows <code>2 KB</code> L1C → <code>3.0–3.4k cyc</code>!</strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2><span class="idx">04</span> <code>BRXU</code> vs <code>switch16</code> vs <code>BRX</code>, Bidirectional <code>brx.idx</code> Demotion &amp; All <code>16</code> Hardware <code>BSSY</code> Barriers (<code>B0..B15</code>)</h2>
+  <p>
+    Interpreter-style persistent megakernels rely heavily on indirect dispatch and deeply nested reconvergent control flow. Probing <code>brx.idx</code>, C <code>switch</code> (16-way), and divergent <code>BRX</code> across constant, periodic, and LCG-random target streams proves <strong>zero Branch Target Buffer (BTB) prediction</strong> on both Blackwell dies — and exposes a subtle compiler demotion hazard present in <strong>both <code>nvcc 13.2</code> and <code>nvcc 13.3</code></strong>:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Indirect Dispatch Kernel (<code>rt3_cuda</code>, <code>W = 1</code>)</th>
+        <th class="num">Const (B300 / SM120)</th>
+        <th class="num">Periodic (B300 / SM120)</th>
+        <th class="num">Random (B300 / SM120)</th>
+        <th>Verified SASS &amp; Behavior</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl2">
+        <td><strong><code>BRXU</code></strong> (<code>k_brxu_vec_acc</code>, vector accumulator)</td>
+        <td class="num"><strong><code>79.04 / 79.04</code></strong></td>
+        <td class="num"><strong><code>78.79 / 78.79</code></strong></td>
+        <td class="num"><strong><code>78.79 / 78.79</code></strong></td>
+        <td><code>LDCU + BRXU</code> on BOTH · <strong><code>0 BTB</code></strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>brx.idx</code></strong> (<code>k_brxu_both_unif</code>, uniform acc + idx)</td>
+        <td class="num"><code>79.05 / </code><strong><code>108.08</code></strong></td>
+        <td class="num"><code>79.38 / </code><strong><code>108.58</code></strong></td>
+        <td class="num"><code>79.39 / </code><strong><code>108.58</code></strong></td>
+        <td><strong>SM120 <code>nvcc 13.2</code> demotes to <code>LDC + BRX</code>!</strong> (bidirectional trap across <code>13.2/13.3</code>)</td>
+      </tr>
+      <tr>
+        <td>C <code>switch16</code> (16-way branch tree)</td>
+        <td class="num"><code>103.04 / 104.04</code></td>
+        <td class="num"><code>105.04 / 106.04</code></td>
+        <td class="num"><code>105.02 / 106.02</code></td>
+        <td><code>0 BRXU / 0 BRX</code> · <code>+24–27 cyc</code> slower than <code>BRXU</code></td>
+      </tr>
+      <tr>
+        <td>Divergent <code>BRX</code> (<code>U = 1 / 2 / 4 / 8 / 16</code> targets)</td>
+        <td class="num" colspan="3"><strong>B300:</strong> <code>123.8 / 200.6 / 354.1 / 661.1 / 1275.1</code> &nbsp;·&nbsp; <strong>SM120:</strong> <code>125.8 / 203.6 / 359.1 / 670.1 / 1292.1</code></td>
+        <td>Strict linear serialization: <strong><code>+77–78 cyc / extra target</code></strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+<pre><span class="cm">// Verified SASS from rt3_cuda_sm120.sass — why k_brxu_vec_acc stays fast (78.8c) while k_brxu_both_unif demotes (108.6c):</span>
+<span class="hi">/* k_brxu_vec_acc (78.79 cyc) */</span>   LDCU UR4, c[0x2][UR4] ;  →  <span class="hi">BRXU UR4 -0x160 ;</span>   <span class="cm">/* uniform jump table! */</span>
+<span class="rd">/* k_brxu_both_unif (108.58c) */</span>   LDC  R2,  c[0x2][R6] ;   →  <span class="rd">BRX  R2  -0x150 ;</span>   <span class="cm">/* ptxas demoted to vector LDC+BRX! */</span></pre>
+
+  <p>
+    <em>Compiler fix:</em> Because <code>ptxas</code>'s uniform-vs-vector live-range heuristic flips unpredictably between <code>nvcc 13.2</code> and <code>nvcc 13.3</code> when both index and payload are uniform, keeping the payload accumulator in a vector register (<code>k_brxu_vec_acc</code>) reliably emits <code>LDCU + BRXU</code> at <code>78.8 cyc</code> on both toolchains.
+  </p>
+
+  <h3>Proving All <code>16</code> Hardware Convergence Barriers (<code>B0..B15</code>) Exist in Silicon vs <code>ptxas</code>'s <code>12</code>-Barrier Spill Cliff</h3>
+  <p>
+    Prior blog notes (<code>zartbot</code> SM120 Parts <code>03/07</code>) observed <code>BSSY</code> spilling on an earlier test case around depth <code>≥ 8</code> without separating compiler allocation policy from physical hardware registers. We audited exact live <code>BSSY</code> depth <code>D_live = 9..15</code> in <code>nvcc</code> (<code>k_rt_bssy_d10..d16</code>, where the innermost <code>if/else</code> folds to predicated ops so nesting depth <code>D</code> needs <code>D−1</code> live <code>BSSY</code>s) and then bypassed <code>ptxas</code> completely using <code>cubit</code> with proper reconvergent CFGs (<code>BSSY B{d}, L_SYNC_{d}</code>; <code>BRA L_SYNC_{d}</code>; <code>BSYNC B{d}</code>) holding <strong><code>D_live = 11..16</code> barriers (<code>B0..B15</code>) simultaneously live with genuine 32-lane peel-off divergence</strong>:
+  </p>
+
+  <figure>
+    <img src="../assets/figs/fig_blackwell_udp_urf_and_bssy16.png" alt="Blackwell UDP throughput and 64-bit-pair URF read port law alongside ptxas 12-barrier BMOV cliff vs cubit 16 hardware barriers B0..B15 and BRXU dispatch">
+    <figcaption><strong>Figure 2.</strong> <em>Left (A):</em> Blackwell <code>cubit</code> UDP throughput (<code>W = 16</code>): B300 halves <code>UIADD3/ULOP3/UIMAD/ULEA</code> to <code>0.50 op/cy</code> (<code>2.05 cyc</code>) while keeping <code>UMOV = 1.00 op/cy</code> (<code>1.03 cyc</code>) and shadowing <code>1:1 UDP + FFMA2</code> completely free (<code>2.07 cyc/pair</code>); meanwhile Blackwell's single <code>64</code>-bit-pair URF read port drops SM120 2-pair reg-reg ops (<code>UR4+UR9</code>) to <code>0.50 op/cy</code> (<code>2.035 cyc</code>) and 3-pair ops to <code>0.33 op/cy</code> on both GPUs. <em>Right (B):</em> <code>ptxas</code> caps allocation at <code>12</code> barriers (<code>B0..B11</code>), hitting a <code>6× BMOV</code> cliff (<code>+330/+333 cyc</code> div, <code>+252/+212 cyc</code> non-div) at <code>D_live = 13</code>, whereas <code>cubit</code> proves silicon physically implements all <code>16</code> full-speed barriers <code>B0..B15</code> (<code>+111/+112 cyc/lvl</code> linear, <code>0 BMOV</code>s!). Inset: indirect dispatch latency (<code>BRXU 78.8c</code> vs <code>switch16 103–106c</code> vs <code>BRX 124–126c</code>, zero BTB).</figcaption>
+  </figure>
+
+  <table>
+    <thead>
+      <tr>
+        <th class="num">Live <code>BSSY</code>s (<code>D_live</code>)</th>
+        <th class="num"><code>ptxas</code> B300 Non-Div / Div (<code>Δ</code>)</th>
+        <th class="num"><code>ptxas</code> SM120 Non-Div / Div (<code>Δ</code>)</th>
+        <th class="num"><code>ptxas</code> <code>BMOV</code>s</th>
+        <th class="num"><code>cubit</code> HW <code>B0..B{D−1}</code> B300 (<code>Δ</code>)</th>
+        <th class="num"><code>cubit</code> HW <code>B0..B{D−1}</code> SM120 (<code>Δ</code>)</th>
+        <th>Silicon vs Compiler Verdict</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td class="num"><code>11</code> (<code>B0..B10</code>)</td>
+        <td class="num"><code>698.2 / 1248.2</code> (<code>+60 / +113</code>)</td>
+        <td class="num"><code>709.3 / 1269.3</code> (<code>+61 / +115</code>)</td>
+        <td class="num"><code>0</code></td>
+        <td class="num"><code>1145</code></td>
+        <td class="num"><code>1157</code></td>
+        <td>Clean linear hardware allocation</td>
+      </tr>
+      <tr class="hl2">
+        <td class="num"><strong><code>12</code> (<code>B0..B11</code>)</strong></td>
+        <td class="num"><code>758.2 / 1364.2</code> (<code>+60 / +116</code>)</td>
+        <td class="num"><code>770.3 / 1387.3</code> (<code>+61 / +118</code>)</td>
+        <td class="num"><strong><code>0</code></strong></td>
+        <td class="num"><code>1256</code> (<code>+111</code>)</td>
+        <td class="num"><code>1269</code> (<code>+112</code>)</td>
+        <td><strong>Exact <code>ptxas</code> register ceiling (<code>maxB = 11</code>)</strong></td>
+      </tr>
+      <tr class="hl">
+        <td class="num"><strong><code>13</code> (<code>B0..B12</code>)</strong></td>
+        <td class="num"><strong><code>1010.2 / 1694.2</code> (<code>+252 / +330</code>)</strong></td>
+        <td class="num"><strong><code>982.3 / 1720.3</code> (<code>+212 / +333</code>)</strong></td>
+        <td class="num"><strong><code>6</code></strong></td>
+        <td class="num"><strong><code>1367</code> (<code>+111</code>)</strong></td>
+        <td class="num"><strong><code>1381</code> (<code>+112</code>)</strong></td>
+        <td><strong><code>ptxas</code> spills via <code>6× BMOV</code>; HW <code>B12</code> has ZERO cliff!</strong></td>
+      </tr>
+      <tr>
+        <td class="num"><code>14</code> (<code>B0..B13</code>)</td>
+        <td class="num"><code>1168.2 / 1930.2</code> (<code>+158 / +236</code>)</td>
+        <td class="num"><code>1156.3 / 1979.3</code> (<code>+174 / +259</code>)</td>
+        <td class="num"><code>12</code></td>
+        <td class="num"><code>1478</code> (<code>+111</code>)</td>
+        <td class="num"><code>1493</code> (<code>+112</code>)</td>
+        <td><code>ptxas</code> adds <code>+6 BMOV</code>/lvl; HW <code>B13</code> linear</td>
+      </tr>
+      <tr>
+        <td class="num"><code>15</code> (<code>B0..B14</code>)</td>
+        <td class="num"><code>1334.2 / 2177.2</code> (<code>+166 / +247</code>)</td>
+        <td class="num"><code>1330.3 / 2241.3</code> (<code>+174 / +262</code>)</td>
+        <td class="num"><code>18</code></td>
+        <td class="num"><code>1592</code> (<code>+114</code>)</td>
+        <td class="num"><code>1605</code> (<code>+112</code>)</td>
+        <td><code>0 STL/LDL</code> (spills to GPRs); HW <code>B14</code> linear</td>
+      </tr>
+      <tr class="hl2">
+        <td class="num"><strong><code>16</code> (<code>B0..B15</code>)</strong></td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td class="num"><strong><code>1700</code> (<code>+108</code>)</strong></td>
+        <td class="num"><strong><code>1717</code> (<code>+112</code>)</strong></td>
+        <td><strong>ALL <code>16</code> HW barriers proven live (<code>0 BMOV</code>, exact 32-lane sinks!)</strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+<pre><span class="cm">// ptxas 13th live BSSY spill (rt3_cuda_sm120.sass — 6x BMOV per spilled barrier, 0 STL/LDL):</span>
+/*0550*/  <span class="rd">BMOV.32.CLEAR</span> R4, B0 ;             <span class="cm">/* save live B0 → GPR R4 */</span>
+/*0560*/  BSSY.RECONVERGENT B0, 0x6b0 ;      <span class="cm">/* reuse B0 for 13th nested barrier */</span>
+/*0570*/  <span class="rd">BMOV.32.CLEAR</span> R7, B0 ;             <span class="cm">/* stash inner barrier into GPR R7 */</span>
+/*0590*/  <span class="rd">BMOV.32</span> B0, R4 ;                   <span class="cm">/* restore outer B0 ... then swap again at BSYNC (+330c div)! */</span>
+
+<span class="cm">// cubit direct hardware proof (rt4b_sm103a/bssy_clean_16.sass — ALL 16 B0..B15 live simultaneously, 0 BMOV!):</span>
+[B------:R-:W-:Y:S06] <span class="hi">BSSY B12, L_SYNC_12 ;</span>  <span class="cm">/* B12..B15 execute at full linear speed (+111/+112 cyc/lvl) */</span>
+...                                           <span class="cm">/* 32-lane checksums: 0x1001, 0x3203, ..., 0x10f10, 0x21000 */</span>
+[B------:R-:W-:Y:S06] <span class="hi">BSSY B15, L_SYNC_15 ;</span>  <span class="cm">/* memcheck = 0 errors on B300 &amp; SM120! */</span></pre>
+
+  <p>
+    <strong>Architectural takeaway:</strong> Blackwell silicon physically implements <strong>all <code>16</code> full-speed convergence barrier registers (<code>B0..B15</code>)</strong>. The <code>12</code>-barrier cliff (<code>B0..B11</code>) is strictly a <strong><code>ptxas</code> compiler/ABI allocation ceiling</strong> reserving <code>B12..B15</code>, and when exceeded <code>ptxas</code> spills barriers into general-purpose registers via <code>6× BMOV.32</code> instructions per level (<code>0 STL/LDL</code>) at <code>+212–333 cyc</code> per level.
+  </p>
+
+  <h2><span class="idx">05</span> Direct Warm-L0 <code>clock64()</code> Proof of Blackwell GTO Preemption &amp; <code>bit45</code> Yield Polarity</h2>
+  <p>
+    In 128-bit Blackwell SASS control words, bit <code>109</code> of the 128-bit instruction (bit <code>45</code> of the high 64-bit word, printed by <code>cubit</code> as <code>Y</code> vs <code>-</code>) is the warp-scheduler yield hint. Using a <strong>2-pass warm-L0 <code>cubit</code> tracer</strong> on SMSP <code>0</code> (<code>wid % 4 == 0</code>) — where Pass <code>0</code> loads <code>100%</code> of the trace body into L0 I$ and Pass <code>1</code> executes <code>BAR.SYNC.DEFER_BLOCKING</code> followed immediately by <code>MEMBAR.SC.CTA</code> (applying <a href="blackwell-clc-arbiter-nanosleep-and-defer-blocking.html">Note #017</a>'s exact barrier slip-past cure so all warps release on the same cycle!) before logging <code>16</code> <code>CS2R SR_CLOCKLO</code> timestamps — we obtained clean, noise-free proofs of both <strong><code>bit45</code> polarity</strong> and <strong>Greedy-Then-Oldest (GTO) preemption</strong> on B300 and SM120:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Warm-L0 SMSP 0 Trace (<code>rt4_surgical</code>)</th>
+        <th class="num"><code>bit45</code> (hi-word)</th>
+        <th class="num">B300 Switches</th>
+        <th class="num">SM120 Switches</th>
+        <th>Observed Execution Pattern on Silicon</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl2">
+        <td><code>clean_y1_s01</code> (<code>W = 16</code>, 4 warps/SMSP)</td>
+        <td class="num"><strong><code>1</code> (<code>Y:S01</code>)</strong></td>
+        <td class="num"><strong><code>3 / 63</code></strong></td>
+        <td class="num"><strong><code>3 / 63</code></strong></td>
+        <td><strong>Theoretical min!</strong> Every warp runs all <code>16</code> steps in 1 unbroken <code>75</code>-cyc burst</td>
+      </tr>
+      <tr class="hl2">
+        <td><code>clean_y1_s01</code> (<code>W = 32</code>, 8 warps/SMSP)</td>
+        <td class="num"><strong><code>1</code> (<code>Y:S01</code>)</strong></td>
+        <td class="num"><strong><code>7 / 127</code></strong></td>
+        <td class="num"><strong><code>7 / 127</code></strong></td>
+        <td><strong>Theoretical min!</strong> All <code>8</code> warps run uninterrupted back-to-back bursts</td>
+      </tr>
+      <tr class="hl">
+        <td><code>clean_y0_s01</code> (<code>W = 16</code>, flip ONLY bit 45!)</td>
+        <td class="num"><strong><code>0</code> (<code>-:S01</code>)</strong></td>
+        <td class="num"><strong><code>62 / 63</code></strong></td>
+        <td class="num"><strong><code>63 / 63</code></strong></td>
+        <td><strong>Immediate fine-grain interleaving</strong> (yields every step!)</td>
+      </tr>
+      <tr class="hl">
+        <td><code>clean_y0_s01</code> (<code>W = 32</code>, flip ONLY bit 45!)</td>
+        <td class="num"><strong><code>0</code> (<code>-:S01</code>)</strong></td>
+        <td class="num"><strong><code>124 / 127</code></strong></td>
+        <td class="num"><strong><code>123 / 127</code></strong></td>
+        <td><code>123–127 / 127</code> switches across <code>rt3/rt4</code> on both GPUs</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <strong>Direct B300 GTO Preemption Trace (<code>clean_gto_0_12</code>):</strong> To distinguish <strong>Greedy-Then-Oldest (GTO)</strong> from both <strong>Loose Round-Robin (LRR)</strong> and <strong>FIFO-ready</strong> on B300, we injected two calibrated <code>MUFU.EX2</code> sleeps into Pass <code>1</code> on SMSP <code>0</code>: <code>W0</code> sleeps after <code>k=1</code> (<code>7× MUFU</code>) and <code>W12</code> sleeps after <code>k=8</code> (<code>4× MUFU</code>), while <code>W8</code> runs uninterrupted. Once <code>W8</code> finishes at <code>t = 1114</code>, both <code>W0</code> (ready earlier, waiting since <code>t ≈ 932</code>, and less recently run) and <code>W12</code> (ready <strong>57 cycles later</strong> at <code>t ≈ 989</code>, having run <em>more</em> recently than <code>W0</code>) are ready simultaneously:
+  </p>
+
+<pre class="ascii-diagram"><span class="kw">Direct Warm-L0 B300 GTO Preemption Proof</span> (<code>clean_gto_0_12_W16</code>, SMSP 0, <code>sw = 7</code>, <code>memcheck = 0 err</code>):
+
+  t =   0..414 :  W4   runs k0..k15 (exits)
+  t = 830..867 :  W12(k0..1) → W8(k0..1) → W0(k0..1) [<span class="am">W0 sleeps @ t=867 → wakes t≈932</span>]
+  t = 879..949 :  W12  runs k2..k8                   [<span class="hi">W12 sleeps @ t=949 → wakes t≈989 (+57 cyc LATER!)</span>]
+  t = 961..1114:  W8   runs k2..k15 (exits; both W0 &amp; W12 are now READY in SMSP 0!)
+  t = <span class="hi">1161..1228</span>: <span class="hi">W12@1161(k9)x7</span>  ◄── <span class="kw">OLDEST WARP W12 IMMEDIATELY PREEMPTS EARLIER-READY W0!</span>
+  t = 1295..1452: W0@1295(k2)x14  ◄── W0 runs only after W12 completes (rules out BOTH LRR &amp; FIFO-ready!)
+
+  <span class="cm">Replicated identically on SM120 (clean_gto_4_8_W16): W12@218(k9)x7 preempts waiting W0@309(k2)x14 (sw = 9)!</span></pre>
+
+  <h2><span class="idx">06</span> Prior-Art Comparison &amp; Practical Rules for <code>cubit</code> &amp; <code>vLLM-Moet</code></h2>
+  <p>
+    Every finding in this note is orthogonal to published Notes <code>#001–#019</code> and either characterizes previously unmeasured datacenter B300 silicon or corrects published SM120 assumptions:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Front-End Subsystem</th>
+        <th>Prior Art (<code>zartbot</code> SM120 <code>{03,07}</code> · <a href="https://chipsandcheese.com/">Chips and Cheese</a> GB10)</th>
+        <th>What Note #020 Proves New or Corrects</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>L0 / L1 / L1.5 I$</strong></td>
+        <td><code>zartbot</code> Part <code>03</code> measured SM120 <code>4 KB</code> L0 / <code>64 KB</code> L1; Chips and Cheese analyzed consumer GB10. Neither probed B300 or multi-SM GPC topology.</td>
+        <td><strong>New on B300:</strong> Halved <code>32 KB/TPC</code> L1 (<code>2.46×</code> @ <code>48 KB</code>, byte-identical <code>cubit</code>), <code>5 KB</code> L0, <code>6.0 B/cy</code> L1.5, GPC L1.5 port saturation at <code>96 KB</code>, exact per-GPC <code>128 KB</code> L1.5 maps on <strong>both</strong> chips (<code>18/12</code> &amp; <code>14</code> SMs), and honest <code>W=1..32</code> megakernel impact.</td>
+      </tr>
+      <tr>
+        <td><strong>UDP, URF &amp; Single-Issue</strong></td>
+        <td><code>zartbot</code> Part <code>07</code> suggested U-datapath runs "free" alongside vector math without <code>1:1 UIADD3+FFMA</code> SASS measurements.</td>
+        <td><strong>Corrects <code>zartbot</code> + New on B300:</strong> Strictly single-issue SMSP (<code>2.06–2.07c/pair</code>, <code>S00 = 60–62c</code>); B300 halves UDP ALU (<code>0.50/cy</code>) while keeping <code>UMOV = 1.00/cy</code> &amp; <code>100%</code> free <code>FFMA2</code> shadow; <strong>new single 64b URF read port</strong> capping 2-pair SM120 ops at <code>0.50/cy</code>; scoreboard-ignoring <code>R2UR = 8c/10c</code>.</td>
+      </tr>
+      <tr>
+        <td><strong>Constant Caches</strong></td>
+        <td>Prior notes reported generic constant latency without separating <code>LDCU</code> vs <code>LDC</code> via <code>cubit</code> or measuring divergent <code>LDC.32</code> serialization.</td>
+        <td><strong>New on both dies:</strong> Separate <strong>SM-shared <code>4 KB</code> <code>LDCU</code></strong> (<code>9.7–10.6c</code>, <code>64 B</code> line) vs <strong>SM-shared <code>2 KB</code> <code>LDC</code></strong> (<code>28.1–29.6c</code>), plus exact <code>base + 11.00×(U−1)</code> and <code>8.00×U</code> divergent <code>LDC.32</code> serialization even inside 1 cache line.</td>
+      </tr>
+      <tr>
+        <td><strong><code>BRXU</code>, <code>BSSY</code> &amp; GTO</strong></td>
+        <td><code>zartbot</code> Parts <code>03/07</code> noted <code>BSSY</code> spills around <code>≥ 8</code> on an earlier case without testing <code>B0..B15</code> directly or B300 <code>BRXU</code>/GTO.</td>
+        <td><strong>Corrects <code>zartbot</code> + New HW Proof:</strong> Exact <code>ptxas</code> cliff at <code>13th</code> live <code>BSSY</code> (<code>B0..B11</code>, <code>6× BMOV</code>) while <strong><code>cubit</code> proves all <code>16</code> HW barriers <code>B0..B15</code> run full speed</strong>; <code>BRXU 78.8c</code> (0 BTB) + bidirectional <code>brx.idx</code> demotion; direct warm-L0 GTO + <code>bit45</code> traces.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <ul>
+    <li><strong>B300 Megakernel Code Budget (<code>vLLM-Moet</code>):</strong> Do not panic over unrolling homogeneous straight-line FlashAttention compute loops past <code>32 KB</code> (<code>≤ 1.4%</code> delta across all <code>W = 1..32</code>). <em>Do</em> aggressively keep <strong>low-occupancy (<code>W ≤ 8</code>) warp-specialized roles</strong> and <strong>branchy state machines (<code>W ≤ 16</code>)</strong> inside <strong><code>≤ 32 KB/TPC</code></strong> on B300 (half of SM120's <code>64 KB/TPC</code> budget) to avoid <code>+14–64%</code> L1 miss regressions and <code>12–18</code>-SM GPC L1.5 port saturation.</li>
+    <li><strong>Blackwell Uniform Datapath Scheduling (<a href="https://github.com/kacper-daftcode/cubit"><code>cubit</code></a>):</strong> Pack hot 2-register SM120 uniform pairs into aligned <code>UR[2k]:UR[2k+1]</code> slots so <code>r_64 = 1</code>; on B300, interleave <code>1:1</code> uniform ALU ops behind <code>2</code>-cycle <code>FFMA2</code> to recover <code>100%</code> free UDP shadow, use <code>UMOV</code> freely at <code>1.00/cy</code>, and <em>always</em> schedule explicit <code>S08</code> (UDP consumer) / <code>S10</code> (vector consumer) after <code>R2UR</code> instead of relying on <code>W0/B0</code>.</li>
+    <li><strong>Constant Cache, Dispatch &amp; Barriers:</strong> Keep hot SM-wide constant tables inside <code>4 KB</code> (<code>LDCU</code>) — shared across all 4 SMSPs, not <code>16 KB</code>! — and never index <code>__constant__</code> with lane-divergent offsets (move to SMEM or <code>LDG</code> before <code>U ≥ 4</code>). For <code>brx.idx</code>, keep the payload accumulator in a vector register to block <code>BRXU→BRX</code> demotion, and use <code>B12..B15</code> freely in custom <code>cubit</code> cubins when <code>&gt;12</code> live barriers are needed.</li>
+  </ul>
+
+  <h2><span class="idx">07</span> Adversarial Red-Team Corrections, Honest Limitations &amp; Sanitizer Matrix</h2>
+  <div class="callout amber">
+    <div class="callout-title">Two Falsified Initial Hypotheses Caught by Clean-Room Audit &amp; Honest Boundaries</div>
+    <p>
+      <strong>1. SM120 L1.5 I$ is NOT TPC-private (fixed before publication):</strong> Early multi-SM sweeps using <code>smid % 4</code> and <code>smid % 8</code> suffered modular aliasing against GB202's 12-GPC stride (<code>24 % 4 == 0</code>, <code>24 % 8 == 0</code>), assigning only <code>2</code> ways per SM120 GPC. Clean-room <code>%smid</code>-pinned 2-CTA scans proved <strong>both B300 (<code>18/12 SMs</code>) and SM120 (<code>14 SMs</code>) share <code>128 KB</code> L1.5 I$ per GPC</strong>.<br>
+      <strong>2. <code>LDCU</code>'s <code>4 KB</code> <code>L0UC</code> is NOT private per SMSP (fixed before publication):</strong> An initial 4-warp probe used <code>[W0:S06] R2UR UR10, R23</code> before <code>UIMAD</code>, falling into <code>R2UR</code>'s own 8-cycle no-scoreboard trap and aliasing all 4 warps onto region <code>0</code>. With <code>S10</code> and per-warp sink verification (<code>wsinks</code>), <strong><code>L0UC</code> is strictly <code>4 KB</code> shared per SM</strong> on both GPUs.<br>
+      <strong>3. Honest scope of <code>FFMA2</code> &amp; <code>W = 32</code> I$ hiding:</strong> At full occupancy (<code>W = 32</code>), multi-warp latency hiding flattens even our branchy <code>512 B</code> state machine's B300 L1 penalty to <code>≤ 2.3%</code>; and <code>FFMA2</code> free UDP shadowing applies specifically to <code>sm_103a</code>/<code>sm_100a</code> datacenter Blackwell (SM120 has no <code>FFMA2</code>).<br>
+      <strong>4. Clean-room <a href="https://docs.nvidia.com/compute-sanitizer/ComputeSanitizer/index.html"><code>compute-sanitizer --tool memcheck</code></a> audit:</strong> All 4 clean-room B300 suites (<code>rt1b_topo_b300</code>, <code>rt1c_realworld_b300</code>, <code>rt3_cuda_b300</code>, and <code>rt_runner_b300</code> executing every <code>rt2</code> + <code>rt4</code> <code>cubit</code> cubin including <code>B0..B15</code> and warm-L0 GTO traces) passed with <strong><code>0 errors</code></strong>.
+    </p>
+  </div>
+
+  <div class="post-nav">
+    <a href="../index.html">← all notes</a>
+    <a href="blackwell-tmu-half-bus-tcgen05-overlap-and-rt-cores.html">#019 half-bus tmu, tcgen05 || tex &amp; rt cores →</a>
+  </div>
+</article>
+
+<footer class="footer">
+  <div class="footer-inner">
+    <div>blackwellsmatter.com · #020 · 2026-12-13</div>
+    <div class="footer-links">
+      <a href="../index.html">notes</a>
+      <a href="../card.html?card=18">x-card</a>
+      <a href="https://github.com/kacper-daftcode/cubit">cubit</a>
+      <a href="https://github.com/kacper-daftcode/blackwell-isa">blackwell-isa</a>
+      <a href="https://github.com/kacper-daftcode/vLLM-Moet">vLLM-Moet</a>
+      <a href="mailto:kacper@daftcode.com">kacper@daftcode.com</a>
+    </div>
+  </div>
+</footer>
+<!--/email_off-->
+</body>
+</html>

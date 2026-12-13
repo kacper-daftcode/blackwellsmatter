@@ -1,0 +1,779 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>#023 B300's 7/8 STS.128 Throttle (+15.7% Cure), 4-Lane-Quad Broadcast Coalescer, 192 KB TMA BDP &amp; 1-Bit SM120 yield=0 Fix — blackwellsmatter.com</title>
+<meta name="description" content="Bare-metal SMEM, async-copy, and warp-collective characterization on NVIDIA B300 (sm_103a, 148 SMs) and RTX PRO 6000 Blackwell (sm_120a, 188 SMs): B300's indestructible 7/8 (112.0 B/cy) STS.128/STSM.x4 hardware throttle (verified 64x-unrolled and ELF binary-patched [Y:S01] rbar=7) cured for +13.93%–+15.67% full-chip epilogue speedup via 2x STS.64 / 2x STSM.x2; SM120's 0.50 LSU/SHFL cut making 2-way 32-bit bank conflicts 100% free; exact 4-lane quad ({4k..4k+3}, <=2 unique/quad) broadcast coalescer law (LDSM.x4 exempt); ATOMS.POPC.INC.32 (6.96 cy) vs 3,146 cy FP32/BF16x2 ATOMS.CAST.SPIN; B300 L2-hot 1D TMA 192 KB/SM BDP proof (31.66 TB/s beating all LDGSTS.cg.128) + 2–4 KB Cold-DRAM crossover; SM120 split-warp SHFL || FFMA 1-bit hi[45] yield=0 cure (eta 1.00 -> 1.86/1.92, -45.9%/-47.8% wall); and B300's integer CREDUX.MAX.S32 vs legacy REDUX.SUM.S32 split.">
+<link rel="stylesheet" href="../assets/style.css?v=3">
+<script src="../assets/site.js?v=3" defer></script>
+</head>
+<body>
+<!--email_off-->
+
+<header class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="../index.html">blackwellsmatter<span>.com</span></a>
+    <div class="nav-right">
+      <nav class="nav-links">
+        <a href="../index.html#posts" class="active">notes</a>
+        <a href="../index.html#tools">tools</a>
+        <a href="../card.html">cards</a>
+      </nav>
+      <div class="measured-pill"><span class="dot-live"></span>MEASURED</div>
+    </div>
+  </div>
+</header>
+
+<article class="article">
+  <div class="article-crumb"><a href="../index.html">← blackwellsmatter.com</a> / #023 · 2026-12-13</div>
+
+  <header class="article-head">
+    <div class="article-kicker">
+      <span>note #023 · b300 7/8 sts.128 throttle · 4-lane-quad coalescer · 192 kb tma bdp · 1-bit yield=0 cure</span>
+      <span>hgx b300 sm_103a (148 sm) · rtx pro 6000 sm_120a (188 sm) · cuda 13.2 / 13.3 · cubit</span>
+    </div>
+    <h1 class="article-title">B300's Indestructible <code>7/8</code> <code>STS.128</code> Throttle (<code>+15.7%</code> Cure), the 4-Lane-Quad Broadcast Coalescer, <code>192 KB/SM</code> TMA BDP &amp; SM120's 1-Bit <code>yield=0</code> Collective Fix</h1>
+    <p class="article-sub">B300 caps 128-bit SMEM stores at 112.0 B/cy even under 64× unrolling &amp; ELF [Y:S01] rbar=7 patching → 2× STS.64 / 2× STSM.x2 yields +13.93%–+15.67% on 148-SM 64 KB epilogues (0% SM120 regression) · SM120 0.50 LSU/SHFL cut makes 2-way 32-bit bank conflicts free · exact 4-lane quad ({4k..4k+3}, ≤2 unique/quad) broadcast rule (LDSM.x4 exempt) · 6.96 cy POPC.INC vs 3,146 cy BF16x2 ATOMS.CAST.SPIN · B300 L2-hot TMA hits 31.66 TB/s at 192 KB/SM (beating all LDGSTS.cg.128) · flipping hi[45] yield=1→0 on SM120 FFMA jumps 16w SHFL||FFMA η = 1.00 → 1.86 / 1.92 (−45.9%..−47.8% wall)</p>
+    <div class="telemetry-grid">
+      <div><div class="t-val em">7/8 (+15.7%)</div><div class="t-lbl">B300 STS.128 / STSM.x4 WALL</div><div class="t-sub">112.0 B/cy even ELF [Y:S01] · 2× STS.64 / STSM.x2 +13.9–15.7% (0% SM120)</div></div>
+      <div><div class="t-val">≤2 / 4-Lane Quad</div><div class="t-lbl">BROADCAST COALESCER LAW</div><div class="t-sub">pair_b1CF 256B = 255.3 B/cy · 3uniq_q 48B = 127.8 · LDSM.x4 exempt</div></div>
+      <div><div class="t-val">31.66 TB/s</div><div class="t-lbl">B300 L2-HOT TMA BDP</div><div class="t-sub">192 KB/SM (12×16K) beats all LDGSTS.cg (31.57) · 2–4 KB Cold-DRAM</div></div>
+      <div><div class="t-val">1.00 → 1.92</div><div class="t-lbl">1-BIT SM120 YIELD=0 CURE</div><div class="t-sub">hi[45] 1→0 on FFMA: −45.9%..−47.8% wall (+0.40% solo) · beats B300 1.85</div></div>
+    </div>
+  </header>
+
+  <h2><span class="idx">01</span> B300's Indestructible <code>7/8</code> (<code>112.0 B/cy</code>) <code>STS.128</code> / <code>STSM.x4</code> Hardware Throttle &amp; the <code>+15.7%</code> Epilogue Cure</h2>
+  <p>
+    Every Blackwell kernel author assumes conflict-free 128-bit shared-memory stores (<code>STS.128</code>, <code>STSM.16.M88.4</code>, and <code>STSM.16.M88.4.MT88</code>) run at the same <code>128.0 B/cy/SM</code> (<code>32 banks × 4 B/cy</code>) port ceiling as <code>LDS.128</code>. On workstation <strong>RTX PRO 6000 Blackwell (<code>GB202</code>, <code>sm_120a</code>, 188 SMs, CUDA 13.2)</strong>, they do: every 128-bit store saturates at an exact <code>128.0 B/cy/SM</code> (<code>0.25 ops/cy/SM</code>, <code>4.000 cy/op</code>). On datacenter <strong>HGX B300 SXM6 AC (<code>GB300</code>, <code>sm_103a</code>, 148 SMs, CUDA 13.3)</strong>, however, bare-metal probes expose a silent, hardwired silicon ceiling: <strong>back-to-back 128-bit shared-memory stores are throttled to exactly <code>7/8</code> of bank bandwidth — <code>112.0 B/cy/SM</code> (<code>32/7 = 4.571 cy/op</code>), leaving <code>12.5%</code> of the SMEM store pipe idle on every GEMM and FlashAttention epilogue.</strong>
+  </p>
+  <p>
+    Our first adversarial hypothesis was a <code>ptxas</code> control-word or register-reuse artifact. Decoding stock B300 SASS with <a href="https://github.com/kacper-daftcode/cubit"><code>cubit decode</code></a> indeed shows <code>ptxas</code> attaching <code>stall=4, yield=1, rbar=0</code> to back-to-back stores. To eliminate every possible compiler variable, we built clean-room <code>64×</code>-unrolled kernels (single quad, <code>4</code> rotating register quads, volatile and non-volatile, sweeping <code>4–64 warps/SM</code>) AND directly binary-patched the B300 ELF64 <code>.text.*</code> control words on <code>62/64</code> stores per loop — stripping <code>rbar=0 → 7</code>, clearing <code>wait=0x00</code>, and testing <code>[Y:S01]</code>, <code>[NY:S01]</code>, <code>[Y:S02]</code>, and <code>[Y:S04]</code> (all verified <code>0 LDL / 0 STL</code> and <code>0</code> <code>compute-sanitizer memcheck</code> errors):
+  </p>
+
+<pre><span class="cm">// B300 (sm_103a) verified cubin control words via `cubit decode -t sm103a.json`</span>
+<span class="cm">// Stock ptxas 13.3 (stall=4, yield=1 [NO-YIELD], wbar=7, rbar=0, wait=0x00):</span>
+<span class="rd">STS.128</span>        [R10], R4 ;   <span class="cm">/* lo=0x000000040a007388  hi=0x0001e80000000c00 */</span>  → 112.0 B/cy (7/8)
+<span class="rd">STSM.16.M88.4</span>  [R10], R4 ;   <span class="cm">/* lo=0x000000040a007844  hi=0x0001e80000000200 */</span>  → 112.0 B/cy (7/8)
+<span class="hi">STS.64</span>         [R6],  R8 ;   <span class="cm">/* lo=0x0000000806007388  hi=0x0001e80000000a00 */</span>  → 128.0 B/cy (8/8)
+
+<span class="cm">// ELF binary-patched B300 cubin ([B------:R-:W-:Y:S01]: stall=1, yield=0, wbar=7, rbar=7, wait=0x00):</span>
+<span class="rd">STS.128</span>        [R10], R4 ;   <span class="cm">/* lo=0x000000040a007388  hi=0x000fc20000000c00 */</span>  → <span class="rd">STILL 112.0 B/cy!</span>
+<span class="cm">// Proof: 7/8 (32/7 = 4.571 cy/op) is hardwired B300 silicon, NOT a ptxas barrier/stall artifact.</span></pre>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Clean-Room <code>64×</code>-Unrolled Store Kernel (<code>0</code> Spills)</th>
+        <th class="num">B300 <code>4w</code></th>
+        <th class="num">B300 <code>8w</code></th>
+        <th class="num">B300 <code>16w</code></th>
+        <th class="num">B300 <code>32w</code></th>
+        <th class="num">B300 <code>64w</code> (2 CTA)</th>
+        <th class="num">SM120 <code>32w</code> / <code>48w</code></th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>STS.128</code> vol (1 reg quad)</td>
+        <td class="num"><code>111.9</code></td>
+        <td class="num"><code>112.0</code></td>
+        <td class="num"><code>112.0</code></td>
+        <td class="num"><strong><code>112.0</code></strong></td>
+        <td class="num"><strong><code>110.1</code></strong></td>
+        <td class="num"><code>128.0 / 127.8</code></td>
+      </tr>
+      <tr>
+        <td><code>STS.128</code> vol (4 rotating reg quads)</td>
+        <td class="num"><code>108.6</code></td>
+        <td class="num"><code>111.9</code></td>
+        <td class="num"><code>112.0</code></td>
+        <td class="num"><strong><code>112.0</code></strong></td>
+        <td class="num"><strong><code>110.1</code></strong></td>
+        <td class="num"><code>128.0 / 127.8</code></td>
+      </tr>
+      <tr>
+        <td><code>STS.128</code> non-volatile / <code>STSM.x4</code> / <code>STSM.T.x4</code></td>
+        <td class="num"><code>111.9</code></td>
+        <td class="num"><code>112.0</code></td>
+        <td class="num"><code>112.0</code></td>
+        <td class="num"><strong><code>112.0</code></strong></td>
+        <td class="num"><strong><code>110.0–110.1</code></strong></td>
+        <td class="num"><code>128.0 / 127.8</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>ELF-Patched B300 <code>STS.128</code> <code>[Y:S01] rbar=7</code></strong></td>
+        <td class="num"><strong><code>111.9</code></strong></td>
+        <td class="num"><strong><code>112.0</code></strong></td>
+        <td class="num"><strong><code>112.0</code></strong></td>
+        <td class="num"><strong><code>112.0</code></strong></td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>ELF-Patched B300 <code>STSM.x4</code> <code>[Y:S01] rbar=7</code></strong></td>
+        <td class="num"><strong><code>111.9</code></strong></td>
+        <td class="num"><strong><code>112.0</code></strong></td>
+        <td class="num"><strong><code>112.0</code></strong></td>
+        <td class="num"><strong><code>112.0</code></strong></td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+      </tr>
+      <tr>
+        <td>ELF-Patched B300 <code>[NY:S01]</code> / <code>[Y:S02]</code> / <code>[Y:S04]</code></td>
+        <td class="num"><code>111.9</code></td>
+        <td class="num"><code>112.0</code></td>
+        <td class="num"><code>112.0</code></td>
+        <td class="num"><code>112.0</code></td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>2× STS.64</code> (<code>512 B</code> cure)</strong></td>
+        <td class="num"><strong><code>127.9</code></strong></td>
+        <td class="num"><strong><code>128.0</code></strong></td>
+        <td class="num"><strong><code>128.0</code></strong></td>
+        <td class="num"><strong><code>128.0</code></strong></td>
+        <td class="num"><strong><code>127.7</code></strong></td>
+        <td class="num"><strong><code>128.0 / 127.8</code></strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>2× STSM.x2</code> (<code>512 B</code> cure)</strong></td>
+        <td class="num"><strong><code>127.9</code></strong></td>
+        <td class="num"><strong><code>128.0</code></strong></td>
+        <td class="num"><strong><code>128.0</code></strong></td>
+        <td class="num"><strong><code>128.0</code></strong></td>
+        <td class="num"><strong><code>127.8</code></strong></td>
+        <td class="num"><strong><code>128.0 / 127.9</code></strong></td>
+      </tr>
+      <tr>
+        <td><code>LDS.128</code> vol (read control)</td>
+        <td class="num"><code>125.2</code></td>
+        <td class="num"><code>128.0</code></td>
+        <td class="num"><code>128.0</code></td>
+        <td class="num"><code>128.0</code></td>
+        <td class="num"><code>127.8</code></td>
+        <td class="num"><code>128.0 / 127.9</code></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <strong>The cure is a drop-in instruction split:</strong> because 64-bit SMEM stores (<code>STS.64</code> and <code>STSM.x2</code>) run completely unthrottled at <code>0.50 ops/cy/SM = 128.0 B/cy/SM</code> on B300, replacing every 128-bit epilogue store with <code>2× STS.64</code> or <code>2× STSM.x2</code> recovers the full <code>8/8</code> ceiling — and at <code>64 warps/SM</code> (2 CTAs/SM), where B300's 128-bit store drops further to <code>110.0–110.1 B/cy</code>, the gain widens past <code>+15%</code>. Note that <a href="b300-rf-ports-tmem-dualdie-and-pcie-tma.html">Note #011</a> proved <code>STS.128</code> runs concurrently alongside <code>tcgen05</code> MMA with <code>99.6%</code> isolation, but did not measure solo <code>STS.128</code> vs <code>2× STS.64</code>; testing a realistic full-chip <strong><code>148-SM</code> <code>1024 × 64 KB</code> SMEM epilogue</strong> (interleaved AB/BA × 5, bit-exact non-zero checksums) proves the win translates directly into end-to-end throughput with <strong>zero SM120 regression</strong>:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Full-Chip <code>64 KB</code> SMEM-Store Epilogue Pair (Exact Checksum)</th>
+        <th class="num">B300 <code>1 CTA/SM</code> (148 CTAs)</th>
+        <th class="num">B300 <code>2 CTAs/SM</code> (296 CTAs)</th>
+        <th class="num">SM120 <code>1 CTA/SM</code> (188 CTAs, Control)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl">
+        <td><code>1× STS.128</code> → <strong><code>2× STS.64</code></strong> (<code>0x903e4000</code>)</td>
+        <td class="num"><code>32.91</code> → <strong><code>37.49 TB/s (+13.93%)</code></strong></td>
+        <td class="num"><code>32.82</code> → <strong><code>37.96 TB/s (+15.67%)</code></strong></td>
+        <td class="num"><code>67.42</code> vs <code>67.22 TB/s (−0.29%)</code></td>
+      </tr>
+      <tr class="hl">
+        <td><code>1× STSM.x4</code> → <strong><code>2× STSM.x2</code></strong> (<code>0x903e4000</code>)</td>
+        <td class="num"><code>32.91</code> → <strong><code>37.53 TB/s (+14.03%)</code></strong></td>
+        <td class="num"><code>32.83</code> → <strong><code>37.88 TB/s (+15.36%)</code></strong></td>
+        <td class="num"><code>67.07</code> vs <code>67.15 TB/s (+0.12%)</code></td>
+      </tr>
+      <tr class="hl">
+        <td><code>1× STSM.T.x4</code> → <strong><code>2× STSM.T.x2</code></strong> (<code>0xb51917c0</code>)</td>
+        <td class="num"><code>32.87</code> → <strong><code>37.49 TB/s (+14.06%)</code></strong></td>
+        <td class="num"><code>32.84</code> → <strong><code>37.97 TB/s (+15.63%)</code></strong></td>
+        <td class="num"><code>67.11</code> vs <code>67.20 TB/s (+0.14%)</code></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <figure>
+    <img src="../assets/figs/fig_b300_sts128_and_quad_coalescer.png" alt="B300 7/8 STS.128/STSM.x4 throttle, full-chip 64 KB epilogue +13.9–15.7% win, 4-lane-quad broadcast coalescer proof, and SM120 free 2-way 32-bit bank conflicts">
+    <figcaption><strong>Fig. 1 — SMEM Store Throttle, Exact 4-Lane-Quad Broadcast Coalescer &amp; SM120 Free 2-Way Conflicts.</strong> (A1) B300 locks <code>STS.128</code> and <code>STSM.x4</code> at exact <code>7/8 = 112.0 B/cy</code> even after <code>64×</code> unrolling and ELF <code>[Y:S01] rbar=7</code> patching; <code>2× STS.64</code> / <code>2× STSM.x2</code> restore <code>128.0 B/cy</code>. (A2) Full-chip 148-SM 64 KB epilogue delivers <code>+13.93%–+15.67%</code> bit-exact speedup on B300 with <code>0%</code> SM120 regression. (B1) 16-pattern probe falsifies half-warp/quarter-warp models and pins the hardware coalescer to <code>≤ 2</code> unique addresses per 4-lane quad (<code>pair_b1CF</code> passes at <code>255.3 B/cy</code>; 48 B <code>3uniq_q</code> fails at <code>127.8 B/cy</code>; <code>LDSM.x4</code> is exempt). (B2) SM120's <code>0.50</code> LSU cut hides 2-way 32-bit bank conflicts at <code>0.0%</code> loss.</figcaption>
+  </figure>
+
+  <h2><span class="idx">02</span> SM120's <code>0.50</code> LSU/SHFL Issue Cut, <code>+5 cy</code> Pipeline Depth, Free 2-Way Bank Conflicts &amp; Half-Duplex SMEM</h2>
+  <p>
+    Complementing <a href="sm120-alu-subunits.html">Note #005</a>'s SMSP ALU subunit map, sweeping shared-memory and crossbar operations reveals an architectural cut on workstation <code>GB202</code> (SM120) relative to datacenter <code>GB300</code> (B300): <strong>SM120 halves both LSU (<code>LDS.32</code>/<code>STS.32</code>) and <code>SHFL</code> issue throughput from <code>1.00</code> to <code>0.50 ops/cy/SM</code> (<code>0.125 ops/cy/SMSP</code>) and adds <code>+5 cycles</code> of pipeline depth across the MIO/crossbar path</strong> (<code>LDS.32</code> chase: <code>28.02</code> vs <code>23.02 cy</code>; <code>LDSM.x1</code>: <code>28.02</code> vs <code>23.02 cy</code>; <code>LDSM.x4</code>: <code>34.02</code> vs <code>29.02 cy</code>; <code>STS.32→LDS.32</code> roundtrip: <code>33.02</code> vs <code>28.02 cy</code>; <code>STSM.x4→LDSM.x4</code>: <code>51.02</code> vs <code>46.02 cy</code>; <code>SHFL.BFLY</code>: <code>29.01</code> vs <code>24.02 cy</code>; <code>SHFL.IDX_div</code>: <code>31.01</code> vs <code>26.01 cy</code>; widening to <code>+6–8 cy</code> on multi-beat <code>LDS.64</code> <code>32.02 vs 26.02 cy</code> and <code>LDS.128</code> <code>40.02 vs 32.02 cy</code>).
+  </p>
+
+<pre class="ascii-diagram"><span class="kw">SMEM / Crossbar Issue &amp; Bank-Conflict Asymmetry: GB300 (B300) vs GB202 (SM120)</span>
+
+  <span class="hi">GB300 (B300 · sm_103a)</span>                           <span class="am">GB202 (SM120 · sm_120a)</span>
+  ┌─────────────────────────────────────────┐      ┌─────────────────────────────────────────┐
+  │ LSU / SHFL Issue : 1.00 op/cy/SM        │      │ LSU / SHFL Issue : 0.50 op/cy/SM (1/2×) │
+  │ MIO Pipeline     : base (LDS.32 23.0cy) │      │ MIO Pipeline     : +5 cy (LDS.32 28.0cy)│
+  │ 32-bit 2-way (s2): 126.8 → 63.9 (-50%)  │      │ 32-bit 2-way (s2):  63.9 == 63.9 (0%!)  │
+  │ 64-bit / 128-bit : 128.0 B/cy (STS128=7/8)     │ 64-bit / 128-bit : 128.0 B/cy (all 8/8) │
+  │ Read || Write    : HALF-DUPLEX ≤128 B/cy│      │ Read || Write    : HALF-DUPLEX ≤128 B/cy│
+  │ 8B Bank Mode API : SILENT NO-OP (get=1) │      │ 8B Bank Mode API : SILENT NO-OP (get=1) │
+  └─────────────────────────────────────────┘      └─────────────────────────────────────────┘</pre>
+
+  <p>
+    That single <code>0.50 ops/cy/SM</code> LSU bottleneck produces a striking, counter-intuitive consequence for workstation kernels: <strong>2-way bank conflicts on <code>LDS.32</code> and <code>STS.32</code> are 100% FREE on SM120.</strong> Because a conflict-free 32-bit instruction can only issue once every 2 SM cycles (<code>0.50 × 128 B = 64 B/cy</code>), a 2-way bank conflict simply fills the otherwise idle second bank-replay cycle with zero net throughput drop (<code>s1 = 63.9 B/cy == s2 = 63.9 B/cy</code>). On B300 (<code>1.00 ops/cy/SM</code>), the exact same stride-2 pattern slashes throughput in half (<code>−47%</code> on <code>LDS.32</code>, <code>−50%</code> on <code>STS.32</code>). Four-way conflicts (<code>s4</code>) drop both chips identically to <code>31.9–32.0 B/cy</code>. Meanwhile, two long-standing CUDA folklore checks resolve cleanly on both dies:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>SMEM Subsystem Audit Probe (Verified <code>0</code> Spills)</th>
+        <th class="num">B300 (<code>sm_103a</code>)</th>
+        <th class="num">SM120 (<code>sm_120a</code>)</th>
+        <th>Silicon Law</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>LDS.32</code> conflict sweep: <code>s1</code> / <code>s2</code> / <code>s4</code> / <code>s32</code> (<code>B/cy</code>)</td>
+        <td class="num"><code>120.5 / 63.8 / 31.9 / 4.0</code></td>
+        <td class="num"><strong><code>63.9 / 63.9 / 32.0 / 4.0</code></strong></td>
+        <td>SM120 <code>s2</code> = <strong><code>0.0%</code> loss</strong> (vs B300 <code>−47%</code>)</td>
+      </tr>
+      <tr class="hl">
+        <td><code>STS.32</code> conflict sweep: <code>s1</code> / <code>s2</code> / <code>s4</code> / <code>s32</code> (<code>B/cy</code>)</td>
+        <td class="num"><code>126.8 / 63.9 / 32.0 / 4.0</code></td>
+        <td class="num"><strong><code>63.9 / 63.9 / 32.0 / 4.0</code></strong></td>
+        <td>SM120 <code>s2</code> = <strong><code>0.0%</code> loss</strong> (vs B300 <code>−50%</code>)</td>
+      </tr>
+      <tr>
+        <td>Half-Duplex <code>LDS.128 || STS.128</code> Split (all 4 SMSPs, <code>8w..32w</code>)</td>
+        <td class="num"><code>123.4 – 127.8 B/cy</code></td>
+        <td class="num"><code>126.6 – 127.8 B/cy</code></td>
+        <td>Strictly half-duplex <code>≤ 128 B/cy</code></td>
+      </tr>
+      <tr>
+        <td>Half-Duplex <code>LDS.128 + STS.128</code> Same-Warp 1:1 (<code>8w..32w</code>)</td>
+        <td class="num"><code>127.8 – 127.9 B/cy</code></td>
+        <td class="num"><code>127.8 – 127.9 B/cy</code></td>
+        <td>Single shared 128 B/cy bank port</td>
+      </tr>
+      <tr>
+        <td><code>cudaDeviceSetSharedMemConfig(EightByte)</code></td>
+        <td class="num"><code>rc=0, get=1 (4B)</code></td>
+        <td class="num"><code>rc=0, get=1 (4B)</code></td>
+        <td>Silent no-op (<code>LDS.32/64 s2 == 63.8–63.9</code>)</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2><span class="idx">03</span> Cracking Blackwell's Exact 4-Lane-Quad Broadcast Coalescer (<code>255.4 B/cy</code>) &amp; <code>LDSM.x4</code> Exemption</h2>
+  <p>
+    When 32 lanes execute <code>LDS.128</code> on shared addresses, Blackwell's SMEM crossbar doubles effective delivered bandwidth from <code>128 B/cy</code> to <strong><code>255.1–255.4 B/cy/SM</code></strong> (halving the 4-wavefront 128-bit read into 2 wavefronts, cutting 1-warp issue spacing from <code>10.60 → 6.47 cy</code> on B300 and <code>11.08 → 6.83 cy</code> on SM120). A natural misconception — and one that fooled our initial exploration — is that Blackwell coalesces whenever each 16-lane half-warp touches <code>≤ 128 B</code> of unique data (or each 8-lane quarter-warp touches <code>&lt; 8</code> unique lines), which would imply non-broadcast <code>256 B/cy</code> SMEM bandwidth or broad warp-level deduplication.
+  </p>
+  <p>
+    <strong>Both the 16-lane half-warp and 8-lane quarter-warp hypotheses are FALSE.</strong> Our 16-pattern adversarial address probe (pointers held in vector <code>R</code> registers so <code>ptxas</code> cannot promote to uniform <code>UR</code>) pinpoints the exact silicon comparator: <strong>Blackwell runs a local 4-lane quad coalescer over each aligned 4-thread group <code>{4k, 4k+1, 4k+2, 4k+3}</code>, triggering the <code>2×</code> (<code>255.4 B/cy</code>) fast path if and only if EVERY 4-lane quad references <code>≤ 2</code> unique addresses AND the resulting coalesced wavefront is bank-conflict-free.</strong>
+  </p>
+
+<pre class="ascii-diagram"><span class="kw">Blackwell 4-Lane-Quad ({4k..4k+3}) SMEM Broadcast Coalescer Comparator</span>
+
+  Warp 32 lanes split into 8 independent 4-lane quads:  Q0={0..3}  Q1={4..7}  ...  Q7={28..31}
+
+  <span class="hi">PASS (255.1–255.4 B/cy):</span>  pair_b1CF = [0,1,0,1] | [2,3,2,3] | ... | [14,15,14,15]
+                            └─ 16 unique lines (256 B/warp!), NON-adjacent, 0 bank conflicts
+                            └─ Every 4-lane quad has EXACTLY ≤ 2 unique addresses → 2× COALESCED!
+
+  <span class="rd">FAIL (127.8–127.9 B/cy):</span>  3uniq_q   = [0,1,2,0] | [0,1,2,0] | ...   (ONLY 48 B total, 0 conf!)
+                            qw_4+1    = [0,1,2,3] | [0,0,0,0] | ...   (ONLY 64 B total, 0 conf!)
+                            └─ Even though total footprint is 48–64 B (&lt; 128 B/hw!), quad Q0 has
+                               3 or 4 unique addresses &gt; 2 → FAILS comparator → 127.8 B/cy!
+
+  <span class="am">EXEMPT (127.6–127.7 B/cy):</span> LDSM.16.M88.4 (8/8 distinct ops in SASS) → ALWAYS 127.6/127.7 B/cy</pre>
+
+  <p>
+    Notice two additional silicon details exposed by the table below: (1) on <code>LDS.64</code>, B300's <code>1.00 op/cy/SM</code> LSU lets coalesced patterns jump to <strong><code>229.6–252.7 B/cy</code></strong> (<code>237.7 B/cy</code> on <code>pair_adj</code>/<code>bcast_R0</code>, <code>252.7 B/cy</code> on <code>pair_mod2</code>), whereas SM120's <code>0.50 op/cy/SM</code> LSU issue cap clamps <code>LDS.64</code> throughput at <code>127.7 B/cy</code> even though coalescing still trims 1-warp spacing from <code>6.58 → 6.33 cy</code>; and (2) <code>pair_b1</code> (<code>lane &amp; ~2</code>) has only <code>2</code> unique addresses per quad, yet collapses to <code>127.8 B/cy</code> because its coalesced half-warp hits a 2-way bank conflict — proving the coalesced wavefront must also be conflict-free. Finally, verifying zero dead-code/CSE elimination (<code>8/8</code> distinct <code>LDSM.16.M88.4</code> instructions at <code>512 B</code> offsets in SASS) confirms <strong><code>LDSM.x4</code> bypasses the broadcast coalescer entirely</strong> (<code>127.6 / 127.7 B/cy</code> even on <code>bcast_R0</code>).
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Address Pattern (<code>addr = base + idx * EB</code>)</th>
+        <th class="num">Unique / Warp</th>
+        <th class="num">Max Uniq / 4-Lane Quad</th>
+        <th class="num"><code>LDS.128</code> B300 / SM120</th>
+        <th class="num"><code>LDS.64</code> B300</th>
+        <th class="num">Zero-DCE <code>LDSM.x4</code> B300 / SM120</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>unique</code> (<code>lane</code>)</td>
+        <td class="num"><code>32</code></td>
+        <td class="num"><code>4</code></td>
+        <td class="num"><code>127.8 / 127.8</code></td>
+        <td class="num"><code>127.6</code></td>
+        <td class="num"><code>127.6 / 127.7</code></td>
+      </tr>
+      <tr class="hl">
+        <td><code>pair_adj</code> (<code>lane &gt;&gt; 1</code>: <code>0,0,1,1...</code>)</td>
+        <td class="num"><code>16</code></td>
+        <td class="num"><strong><code>2</code></strong></td>
+        <td class="num"><strong><code>255.1 / 255.4</code></strong></td>
+        <td class="num"><strong><code>237.7</code></strong></td>
+        <td class="num"><code>127.6 / 127.7</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>pair_b1CF</code> (<code>0,1,0,1 | 2,3,2,3...</code>, 256 B, 0 conf)</strong></td>
+        <td class="num"><strong><code>16</code></strong></td>
+        <td class="num"><strong><code>2</code></strong></td>
+        <td class="num"><strong><code>255.1 / 255.3</code></strong></td>
+        <td class="num"><strong><code>231.1</code></strong></td>
+        <td class="num"><code>127.6 / 127.7</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>3uniq_q</code> (<code>0,1,2,0</code>, ONLY 48 B total, 0 conf!)</strong></td>
+        <td class="num"><strong><code>3</code></strong></td>
+        <td class="num"><strong><code>3</code></strong></td>
+        <td class="num"><strong><code>127.8 / 127.9</code></strong> <em>(FAIL)</em></td>
+        <td class="num"><code>127.6</code></td>
+        <td class="num"><code>127.6 / 127.7</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>qw_4+1</code> (<code>0,1,2,3, 0,0,0,0</code>, ONLY 64 B, 0 conf!)</strong></td>
+        <td class="num"><strong><code>4</code></strong></td>
+        <td class="num"><strong><code>4</code></strong></td>
+        <td class="num"><strong><code>127.8 / 127.9</code></strong> <em>(FAIL)</em></td>
+        <td class="num"><code>127.6</code></td>
+        <td class="num"><code>127.6 / 127.7</code></td>
+      </tr>
+      <tr>
+        <td><code>qw_b2CF</code> (<code>0,1,2,3×2 | 4..7×2</code>, 128 B/hw, 0 conf)</td>
+        <td class="num"><code>16</code></td>
+        <td class="num"><code>4</code></td>
+        <td class="num"><code>127.8 / 127.8</code> <em>(FAIL)</em></td>
+        <td class="num"><code>127.6</code></td>
+        <td class="num"><code>127.6 / 127.7</code></td>
+      </tr>
+      <tr>
+        <td><code>pair_b1</code> (<code>lane &amp; ~2</code>, 2-way half-warp conf)</td>
+        <td class="num"><code>16</code></td>
+        <td class="num"><code>2</code> <em>(conf!)</em></td>
+        <td class="num"><code>127.8 / 127.9</code> <em>(FAIL)</em></td>
+        <td class="num"><code>127.6</code></td>
+        <td class="num"><code>127.6 / 127.7</code></td>
+      </tr>
+      <tr>
+        <td><code>pair_b4</code> (<code>lane &amp; 15</code>, 256 B/warp)</td>
+        <td class="num"><code>16</code></td>
+        <td class="num"><code>4</code></td>
+        <td class="num"><code>127.8 / 127.9</code> <em>(FAIL)</em></td>
+        <td class="num"><code>127.6</code></td>
+        <td class="num"><code>127.6 / 127.7</code></td>
+      </tr>
+      <tr>
+        <td><code>mod4</code> (<code>lane &amp; 3</code>, 64 B total, 0 conf)</td>
+        <td class="num"><code>4</code></td>
+        <td class="num"><code>4</code></td>
+        <td class="num"><code>127.8 / 127.9</code> <em>(FAIL)</em></td>
+        <td class="num"><code>127.6</code></td>
+        <td class="num"><code>127.6 / 127.7</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>mod2</code> (<code>lane &amp; 1</code>: <code>0,1,0,1</code>, 32 B, 0 conf)</strong></td>
+        <td class="num"><strong><code>2</code></strong></td>
+        <td class="num"><strong><code>2</code></strong></td>
+        <td class="num"><strong><code>255.1 / 255.4</code></strong></td>
+        <td class="num"><strong><code>229.6</code></strong></td>
+        <td class="num"><code>127.6 / 127.7</code></td>
+      </tr>
+      <tr class="hl">
+        <td><code>bcast_R0</code> (<code>0</code>, 16 B total)</td>
+        <td class="num"><code>1</code></td>
+        <td class="num"><strong><code>1</code></strong></td>
+        <td class="num"><strong><code>255.1 / 255.4</code></strong></td>
+        <td class="num"><strong><code>237.7</code></strong></td>
+        <td class="num"><code>127.6 / 127.7</code></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2><span class="idx">04</span> Shared-Memory Atomics (<code>ATOMS</code>): <code>6.96 cy</code> <code>POPC.INC</code> vs <code>3,146 cy</code> <code>BF16x2</code> CAS-Spin</h2>
+  <p>
+    Hardware warp-coalesced shared increments (<code>ATOMS.POPC.INC.32</code>) and CAS-emulated floating-point shared atomics predate Blackwell, so the real engineering question is whether Blackwell finally added native hardware FP32/FP16x2/BF16x2 shared-memory ALU atomics — and how GB300 compares quantitatively against GB202. Direct SASS disassembly of clean-room <code>sm_103a</code> and <code>sm_120a</code> binaries gives an unambiguous answer: <strong>zero native floating-point shared-memory atomics exist on Blackwell.</strong> Even <code>BF16x2</code> lowers to an explicit software <code>HADD2.BF16_V2</code> + <code>ATOMS.CAST.SPIN</code> compare-and-swap retry loop, producing a <strong><code>406×–447×</code> same-address latency cliff</strong> against <code>ATOMS.POPC.INC.32</code>:
+  </p>
+
+<pre><span class="cm">// Verified identical SASS lowering on BOTH B300 (sm_103a) and SM120 (sm_120a):</span>
+<span class="hi">ATOMS.POPC.INC.32</span>  RZ, [R8+URZ] ;             <span class="cm">/* sameAddr:    6.96 cy B300 /    7.04 cy SM120 (warp-coalesced!) */</span>
+<span class="am">ATOMS.ADD</span>          RZ, [R8], R3 ;             <span class="cm">/* sameAddr:   56.75 cy B300 /   59.98 cy SM120 (32-way serial!)  */</span>
+<span class="am">ATOMS.ADD</span>          R2, [R8], R11 ;            <span class="cm">/* sameAddr:   74.45 cy B300 /   75.88 cy SM120 (return-val R2)   */</span>
+<span class="rd">HADD2.BF16_V2</span>      R7, R6, R5 ;               <span class="cm">/* BF16x2/FP16x2/FP32: NO native HW float SMEM atomic!            */</span>
+<span class="rd">ATOMS.CAST.SPIN</span>    P0, [R4], R6, R7 ;         <span class="cm">/* sameAddr: 2,822–2,828 cy B300 / 3,142–3,146 cy SM120 (32 rds!) */</span></pre>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Shared Atomic Type (<code>ok=1</code> Bit-Exact)</th>
+        <th>SASS Path</th>
+        <th class="num">Disjoint (B300 / SM120)</th>
+        <th class="num">1-Bank 32-Addr (B300 / SM120)</th>
+        <th class="num">Same-Addr Lat (B300 / SM120)</th>
+        <th class="num">Same-Addr TP (ops/cy)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl">
+        <td><strong><code>INT32_POPC</code> (<code>+1</code>, no ret)</strong></td>
+        <td><code>ATOMS.POPC.INC.32</code></td>
+        <td class="num"><code>6.12 / 6.13 cy</code></td>
+        <td class="num"><code>60.00 / 60.71 cy</code></td>
+        <td class="num"><strong><code>6.96 / 7.04 cy</code></strong></td>
+        <td class="num"><strong><code>0.879 / 0.471</code></strong></td>
+      </tr>
+      <tr>
+        <td><code>INT32_RED</code> (<code>+val</code>, no ret)</td>
+        <td><code>ATOMS.ADD RZ</code></td>
+        <td class="num"><code>6.21 / 6.23 cy</code></td>
+        <td class="num"><code>60.38 / 61.99 cy</code></td>
+        <td class="num"><code>56.75 / 59.98 cy</code></td>
+        <td class="num"><code>0.032 / 0.032</code></td>
+      </tr>
+      <tr>
+        <td><code>INT32_ATOM</code> (<code>+val</code>, ret)</td>
+        <td><code>ATOMS.ADD R</code></td>
+        <td class="num"><code>12.96 / 13.99 cy</code></td>
+        <td class="num"><code>73.60 / 74.94 cy</code></td>
+        <td class="num"><code>74.45 / 75.88 cy</code></td>
+        <td class="num"><code>0.031 / 0.031</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>FP32_ADD</code></strong></td>
+        <td><code>FADD + CAST.SPIN</code></td>
+        <td class="num"><code>98.20 / 107.13 cy</code></td>
+        <td class="num"><code>284.80 / 293.52 cy</code></td>
+        <td class="num"><strong><code>2,827.6 / 3,146.0 cy</code></strong></td>
+        <td class="num"><code>0.003 / 0.003</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>FP16x2_ADD</code></strong></td>
+        <td><code>HADD2 + CAST.SPIN</code></td>
+        <td class="num"><code>93.12 / 103.13 cy</code></td>
+        <td class="num"><code>279.48 / 289.52 cy</code></td>
+        <td class="num"><strong><code>2,822.0 / 3,142.1 cy</code></strong></td>
+        <td class="num"><code>0.003 / 0.003</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>BF16x2_ADD</code></strong></td>
+        <td><code>HADD2.BF16_V2 + SPIN</code></td>
+        <td class="num"><code>93.12 / 103.13 cy</code></td>
+        <td class="num"><code>279.48 / 289.52 cy</code></td>
+        <td class="num"><strong><code>2,822.0 / 3,142.1 cy</code></strong></td>
+        <td class="num"><code>0.003 / 0.003</code></td>
+      </tr>
+    </tbody>
+  </table>
+  <p>
+    Notice also that <code>INT32_POPC</code> retains B300's <code>~2×</code> LSU issue advantage on disjoint/same-address increments (<code>0.879</code> vs <code>0.471 ops/cy/SM</code>), while all non-coalesced 32-way hotspots collapse identically on both dies to <code>0.031–0.032 ops/cy</code> (integer) or <code>0.003 ops/cy</code> (float CAS-spin). For histogramming, MoE router counting, or block-level reductions in shared memory, always keep counts as <code>+1</code> unsigned increments (<code>ATOMS.POPC.INC.32</code>) and never touch shared float atomics — reduce in registers via <code>SHFL.BFLY</code> or B300 <code>CREDUX</code> first.
+  </p>
+
+  <h2><span class="idx">05</span> <code>LDGSTS.E.BYPASS.128</code> vs 1D <code>TMA</code>: B300's <code>192 KB/SM</code> L2-Hot BDP Proof (<code>31.66 TB/s</code>) &amp; Cold-DRAM Crossover</h2>
+  <p>
+    A tempting trap when benchmarking 1D <code>TMA</code> (<code>cp.async.bulk.shared::cta.global</code>) against <code>LDGSTS.E.BYPASS.128</code> (<code>cp.async.cg.shared.global</code>) in B300's <code>126.5 MiB</code> L2 is under-pipelining TMA's bandwidth-delay product (BDP). At <code>1 CTA/SM × 6 stages × 16 KB = 96 KB/SM</code>, 1D TMA stalls at <strong><code>25.64 TB/s</code></strong> — a <strong><code>−19.0%</code> BDP cliff</strong> that makes <code>LDGSTS.cg.128</code> (<code>29.91 TB/s</code> at 96 KB) look permanently faster. At B300's true <code>31.6 TB/s</code> L2 ceiling (<code>~105 B/cy/SM</code> across 148 SMs), <code>96 KB/SM</code> with synchronous single-stage drain simply cannot keep enough L2 read bytes in flight!
+  </p>
+  <p>
+    Raising in-flight SMEM to <strong><code>192 KB/SM</code> (<code>12 × 16 KB</code>, <code>1 CTA/SM</code>, <code>DO_LDS=1</code>, <code>16 MB/SM = 2.37 GB/launch</code>, interleaved AB/BA × 5, bit-exact non-zero checksum <code>0xc0f3b000</code>)</strong> completely overturns that shallow-pipeline artifact: <strong>1D TMA leaps <code>+23.5%</code> from <code>25.64</code> to <code>31.66 TB/s</code> (<code>31,658.4 GB/s</code>), beating EVERY <code>LDGSTS.cg.128</code> configuration</strong> (<code>29.91 TB/s</code> @ 96 KB, <code>31.57 TB/s</code> @ 192 KB 1-CTA, and <code>31.47 TB/s</code> @ 192 KB 2-CTA), while freeing every thread except a single <code>elect.sync</code> lane. Even in L2-hot ragged/scattered traffic, deeply pipelined TMA (<code>16 KB × 3</code> @ 4 CTAs/SM = <code>19,225.6 GB/s</code>; <code>64 KB × 3</code> @ 1 CTA/SM = <code>19,206.6 GB/s</code>) matches and edges out 2-CTA <code>LDGSTS.cg.128</code> (<code>19,216.1 GB/s</code>).
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>B300 L2-Hot Packed Config (<code>8 MiB</code>, <code>16 MB/SM</code>, <code>DO_LDS=1</code>, AB/BA × 5)</th>
+        <th class="num">In-Flight SMEM/SM</th>
+        <th class="num">Median GB/s</th>
+        <th class="num">Min–Max GB/s</th>
+        <th>Checksum</th>
+        <th>Takeaway</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>TMA_1D 16KB × 6</code> (1 CTA/SM)</td>
+        <td class="num"><code>96 KB</code></td>
+        <td class="num"><strong><code>25,642.6</code></strong></td>
+        <td class="num"><code>24,113 – 26,188</code></td>
+        <td><code>0xc0f3b000</code></td>
+        <td>Under-pipelined BDP cliff (<code>−19.0%</code>!)</td>
+      </tr>
+      <tr>
+        <td><code>LDGSTS.cg 16KB × 6</code> (1 CTA/SM)</td>
+        <td class="num"><code>96 KB</code></td>
+        <td class="num"><code>29,913.1</code></td>
+        <td class="num"><code>29,083 – 29,994</code></td>
+        <td><code>0xc0f3b000</code></td>
+        <td>96 KB LDGSTS depth</td>
+      </tr>
+      <tr>
+        <td><code>LDGSTS.cg 16KB × 6</code> (2 CTAs/SM)</td>
+        <td class="num"><code>192 KB</code></td>
+        <td class="num"><code>31,465.8</code></td>
+        <td class="num"><code>31,288 – 31,504</code></td>
+        <td><code>0xc0f3b000</code></td>
+        <td>2-CTA LDGSTS L2 ceiling</td>
+      </tr>
+      <tr>
+        <td><code>TMA_1D 32KB × 6</code> (1 CTA/SM)</td>
+        <td class="num"><code>192 KB</code></td>
+        <td class="num"><code>31,465.8</code></td>
+        <td class="num"><code>30,706 – 31,620</code></td>
+        <td><code>0x85b9d800</code></td>
+        <td>Ties 2-CTA <code>LDGSTS.cg</code></td>
+      </tr>
+      <tr>
+        <td><code>LDGSTS.cg 16KB × 12</code> (1 CTA/SM)</td>
+        <td class="num"><code>192 KB</code></td>
+        <td class="num"><code>31,568.2</code></td>
+        <td class="num"><code>31,402 – 31,814</code></td>
+        <td><code>0xc0f3b000</code></td>
+        <td>Best 1-CTA <code>LDGSTS.cg</code> ceiling</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>TMA_1D 16KB × 12</code> (1 CTA/SM)</strong></td>
+        <td class="num"><strong><code>192 KB</code></strong></td>
+        <td class="num"><strong><code>31,658.4</code></strong></td>
+        <td class="num"><strong><code>31,530 – 31,723</code></strong></td>
+        <td><strong><code>0xc0f3b000</code></strong></td>
+        <td><strong>#1 overall — beats every <code>LDGSTS.cg</code>!</strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <strong>Cold-DRAM (<code>1 GiB</code> zero-wrap, <code>256 MiB</code> L2 flush) byte crossover &amp; L1-bypass proof:</strong> first, on a <code>16 KB</code> L1-hot buffer (1 warp, serial latency per <code>512 B</code>, bit-exact <code>chk=0xf4385000</code>), both chips confirm true L1 bypass on <code>LDGSTS.E.BYPASS.128</code> and 1D <code>TMA</code>: B300 measures <code>LDG.ca+STS = 82.6 cy</code>, <code>LDGSTS.ca.128 = 123.6 cy</code> (L1 hit), vs <strong><code>LDGSTS.cg.128 = 380.0 cy</code></strong> and <strong><code>TMA 1D = 459.1 cy</code></strong> (L2 roundtrip); SM120 measures <code>90.7 / 136.7 / 439.7 / 533.8 cy</code>. Streaming from cold HBM3e / GDDR7 across row widths from <code>512 B</code> to <code>16 KB</code> pins down the exact per-row byte crossover (all rows <code>ok=1</code> bit-exact):
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th class="num">Row Width</th>
+        <th class="num">B300 Packed (<code>cg / TMA 1C / 2C</code>)</th>
+        <th class="num">B300 Ragged (<code>cg / TMA 1C / 2C</code>)</th>
+        <th class="num">SM120 Packed (<code>cg / TMA 1C / 2C</code>)</th>
+        <th class="num">SM120 Ragged (<code>cg / TMA 1C / 2C</code>)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td class="num"><code>512 B</code></td>
+        <td class="num"><strong><code>6,114</code></strong> / <code>5,318</code> / <code>5,876</code></td>
+        <td class="num"><strong><code>6,446</code></strong> / <code>4,751</code> / <code>6,094</code></td>
+        <td class="num"><strong><code>1,897</code></strong> / <code>1,696</code> / <code>1,690</code></td>
+        <td class="num"><strong><code>2,000</code></strong> / <code>1,851</code> / <code>1,850</code></td>
+      </tr>
+      <tr>
+        <td class="num"><code>1 KB</code></td>
+        <td class="num"><code>6,080</code> / <strong><code>6,103</code></strong> / <code>6,094</code></td>
+        <td class="num"><strong><code>6,532</code></strong> / <code>6,364</code> / <code>6,274</code></td>
+        <td class="num"><strong><code>1,892</code></strong> / <code>1,866</code> / <code>1,866</code></td>
+        <td class="num"><strong><code>1,955</code></strong> / <code>1,928</code> / <code>1,907</code></td>
+      </tr>
+      <tr class="hl">
+        <td class="num"><strong><code>2 KB</code></strong></td>
+        <td class="num"><code>6,113</code> / <strong><code>6,165</code></strong> / <code>6,162</code> <em>(TMA!)</em></td>
+        <td class="num"><strong><code>6,458</code></strong> / <code>6,416</code> / <code>6,356</code></td>
+        <td class="num"><strong><code>1,899</code></strong> / <code>1,886</code> / <code>1,879</code></td>
+        <td class="num"><strong><code>1,962</code></strong> / <code>1,940</code> / <code>1,935</code></td>
+      </tr>
+      <tr class="hl">
+        <td class="num"><strong><code>4 KB</code></strong></td>
+        <td class="num"><code>6,084</code> / <code>6,171</code> / <strong><code>6,212</code></strong></td>
+        <td class="num"><code>6,425</code> / <strong><code>6,514</code></strong> / <code>6,287</code> <em>(TMA!)</em></td>
+        <td class="num"><code>1,897</code> / <code>1,894</code> / <strong><code>1,899</code></strong> <em>(TMA!)</em></td>
+        <td class="num"><strong><code>1,947</code></strong> / <code>1,940</code> / <code>1,926</code></td>
+      </tr>
+      <tr>
+        <td class="num"><code>16 KB</code></td>
+        <td class="num"><code>6,087</code> / <strong><code>6,187</code></strong> / <code>6,098</code></td>
+        <td class="num"><strong><code>6,633</code></strong> / <code>6,609</code> / <code>6,628</code> <em>(parity)</em></td>
+        <td class="num"><strong><code>1,900</code></strong> / <code>1,894</code> / <code>1,892</code></td>
+        <td class="num"><code>2,055</code> / <strong><code>2,057</code></strong> / <code>2,006</code></td>
+      </tr>
+    </tbody>
+  </table>
+  <p>
+    <strong>Rule of thumb for Cold-DRAM:</strong> below <code>2 KB</code> per row, per-descriptor TMA issue overhead loses to <code>LDGSTS.cg.128</code> (though <code>2 CTAs/SM</code> rescues B300 <code>512 B</code> ragged TMA by <code>+28%</code>, <code>4,751 → 6,094 GB/s</code>, still short of <code>6,446 GB/s</code>). At <strong><code>≥ 2 KB</code> (B300 packed)</strong> and <strong><code>≥ 4 KB</code> (B300 ragged &amp; SM120 packed; <code>4–16 KB</code> SM120 ragged)</strong>, 1D TMA wins or ties outright while freeing 31/32 lanes for compute.
+  </p>
+
+  <figure>
+    <img src="../assets/figs/fig_tma_bdp_and_sm120_yield_cure.png" alt="B300 L2-hot TMA 192 KB/SM BDP recovery to 31.66 TB/s, 1 GiB Cold-DRAM crossover, and SM120 1-bit yield=0 cure jumping SHFL||FFMA from eta 1.00 to 1.86/1.92">
+    <figcaption><strong>Fig. 2 — B300 <code>192 KB/SM</code> TMA BDP Proof &amp; SM120's 1-Bit <code>yield=0</code> Collective Cure.</strong> (A1) Raising B300 L2-hot 1D TMA from <code>96 KB/SM</code> (<code>25.64 TB/s</code>) to <code>192 KB/SM</code> (<code>12 × 16 KB</code>) unlocks <code>31.66 TB/s</code>, beating every <code>LDGSTS.cg.128</code> config (<code>29.91–31.57 TB/s</code>). (A2) <code>1 GiB</code> zero-wrap Cold-DRAM crossover lies at <code>2 KB</code> (B300 packed) and <code>4 KB</code> (B300 ragged / SM120 packed). (B1) Flipping one control bit (<code>hi[45]: 1→0</code>) on SM120 <code>FFMA</code> cures <code>16w</code> <code>SHFL || FFMA</code> from <code>η = 1.00 → 1.86</code> (<code>1.92</code> at <code>Y0_S2</code>, beating B300 <code>FFMA2</code> <code>1.85</code>!) and <code>32w</code> from <code>1.12 → 1.83</code>, whereas <code>Y1_S2</code> re-starves at <code>32w</code> (<code>1.03</code>). (B2) Live <code>%clock64</code> Gantt showing <code>Tboth</code> plunging from <code>521.5k → 282.0k / 272.4k</code> cycles (<code>−45.9% / −47.8%</code>).</figcaption>
+  </figure>
+
+  <h2><span class="idx">06</span> The 1-Bit <code>yield=0</code> Cure for SM120 <code>SHFL || FFMA</code> Starvation &amp; B300's Integer <code>CREDUX</code> Split</h2>
+  <p>
+    When overlapping warp collectives (<code>SHFL.BFLY</code>) against FP32 math (<code>FFMA</code> on SM120 vs <code>FFMA2</code> on B300) inside the same SMSP, naïve benchmarks can hit two dramatic — and completely separate — compiler traps on SM120.
+  </p>
+
+  <h3>6.1 Intra-Warp Interleaving: True Vector <code>FFMA</code> Hits <code>η = 1.78</code> (Watch Out for <code>ptxas</code> <code>UFFMA</code> Promotion!)</h3>
+  <p>
+    If FP32 accumulators <code>x0..x7</code> are initialized to warp-uniform constants inside a microbenchmark, <code>ptxas 13.2</code> silently promotes <code>fma.rn.f32</code> to scalar Uniform Datapath <strong><code>UFFMA UR, UR, UR, UR</code></strong> (<code>0.50 ops/cy/SMSP</code> — half vector rate!), fabricating an artificial collapse at <code>1:7</code>. Making accumulators lane-divergent (verified <strong><code>0 UFFMA</code></strong> in SASS) restores near-ideal intra-warp overlap across the entire sweep on SM120: <code>1:1</code> = <strong><code>1.15</code></strong> (<code>100%</code> ideal), <code>1:2</code> = <strong><code>1.28</code></strong> (<code>100%</code>), <code>1:4</code> = <strong><code>1.53</code></strong> (<code>100%</code>), <strong><code>1:6 = 1.78</code> (<code>100%</code> ideal)</strong>, <strong><code>1:7 = 1.77</code> (<code>94%</code> ideal; <code>16w: 1.74</code>)</strong>, and <code>1:8 = 1.69</code> (<code>85%</code>).
+  </p>
+
+  <h3>6.2 Split-Warp <code>SHFL || FFMA</code>: 1-Bit <code>hi[45]</code> (<code>yield=1 → 0</code>) Eliminates Greedy SMSP Lock-In</h3>
+  <p>
+    Even with true vector <code>FFMA</code>, split-warp <code>SHFL || FFMA</code> on stock <code>ptxas 13.2</code> SM120 exhibits an alarming cliff at <code>16 warps/SM</code> (<code>2 SHFL + 2 FFMA</code> warps per SMSP): overlap efficiency <code>η = (Tc + Ta) / Tboth</code> collapses to <strong><code>1.00</code></strong> (complete serialization: <code>FFMA = [0..260k]</code>, <code>SHFL = [0..521k]</code>) regardless of warp-ID assignment (<code>ORIG == SWAP == HALF0 == HALF1 == 1.00</code>), and recovers only to <code>1.12–1.16</code> at <code>32 warps/SM</code> — while <code>8 warps/SM</code> (<code>1+1/SMSP</code>) does <em>not</em> starve (<code>η = 1.42–1.56</code>).
+  </p>
+  <p>
+    <strong>That <code>η = 1.00</code> cliff is NOT a hardware writeback-arbiter wall — it is a 1-bit <code>ptxas</code> control-word lock-in.</strong> Inspecting the SM120 cubin reveals <code>ptxas</code> stamps every loop <code>FFMA</code> with <strong><code>stall=1, yield=1 [NO-YIELD]</code></strong> (<code>hi = 0x140fe20000000003</code>). Because SM120's full-rate vector FP32 pipe accepts <code>1.00 FFMA/cy/SMSP</code> without stalling, two <code>NO-YIELD</code> <code>FFMA</code> warps monopolize the SMSP's greedy-then-oldest issue slot for <code>260,580</code> consecutive cycles, locking out co-resident <code>SHFL</code> warps until both <code>FFMA</code> loops drain. Flipping <strong>ONE SINGLE BIT — <code>hi[45]</code> (global bit <code>109</code>): <code>yield=1 [NO-YIELD] → yield=0 [YIELD]</code> (<code>0x140fe2... → 0x140fc2...</code>)</strong> across the 32 loop <code>FFMA</code>s completely cures SM120 at every occupancy for only <strong><code>+0.40%</code> solo cost</strong>:
+  </p>
+
+<pre><span class="cm">// SM120 (sm_120a) 1-bit surgical ELF patch on 32 loop FFMA_R_R_R_R (opcode 0x223):</span>
+<span class="rd">ORIG  (Y=1, S=1):</span> FFMA R34, R2.reuse, R19, R3.reuse ; <span class="cm">/* hi=0x140fe20000000003  (bit 45 = 1 NO-YIELD) → 16w η = 1.00 */</span>
+<span class="hi">PATCH (Y=0, S=1):</span> FFMA R34, R2.reuse, R19, R3.reuse ; <span class="cm">/* hi=0x140fc20000000003  (bit 45 = 0 YIELD!)   → 16w η = 1.86 (−45.9% wall!) */</span>
+<span class="hi">PATCH (Y=0, S=2):</span> FFMA R34, R2.reuse, R19, R3.reuse ; <span class="cm">/* hi=0x140fc40000000003  (yield=0, stall=2)    → 16w η = 1.92 (−47.8% wall!) */</span>
+
+<span class="cm">// Why B300 (sm_103a) escapes automatically despite identical ptxas yield=1:</span>
+<span class="am">B300  (Y=1, S=1):</span> FFMA2 R4, R2.reuse.F32, R4.F32x2.HI_LO, R3.reuse.F32 ; <span class="cm">/* hi=0x140fe20000240003 */</span>
+<span class="cm">// B300's 16-wide FP32x2 pipe runs FFMA2 at 0.50 op/cy/SMSP → automatic math_pipe_throttle bubble every 2nd cycle → η = 1.85!</span></pre>
+
+  <table>
+    <thead>
+      <tr>
+        <th>SM120 Cubin Variant (True Vector <code>FFMA</code>, <code>0 UFFMA</code>)</th>
+        <th class="num"><code>8w</code> ORIG / SWAP</th>
+        <th class="num"><code>16w</code> ORIG / SWAP</th>
+        <th class="num"><code>32w</code> ORIG / SWAP</th>
+        <th class="num"><code>16w</code> Solo <code>Ta</code></th>
+        <th><code>16w</code> Concurrent <code>Tboth</code> &amp; Live Span</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>ORIG_Y1_S1_REUSE</code> (<code>ptxas</code> default)</td>
+        <td class="num"><code>1.42 / 1.44</code></td>
+        <td class="num"><strong><code>1.00 / 1.00</code></strong></td>
+        <td class="num"><code>1.12 / 1.12</code></td>
+        <td class="num"><code>260,580 cy</code></td>
+        <td><code>521,541 cy</code> (<code>SHFL [0..521k]</code>, <code>FFMA [0..260k]</code>)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>PATCH_Y0_S1_REUSE</code> (1-bit <code>hi[45]=0</code>)</strong></td>
+        <td class="num"><strong><code>1.85 / 1.86</code></strong></td>
+        <td class="num"><strong><code>1.86 / 1.86</code></strong></td>
+        <td class="num"><strong><code>1.83 / 1.83</code></strong></td>
+        <td class="num"><code>261,620 cy</code> (<code>+0.40%</code>)</td>
+        <td><strong><code>282,012 cy</code> (<code>−45.9%</code> wall; <code>SHFL [0..262k]</code>, <code>FFMA [0..281k]</code>)</strong></td>
+      </tr>
+      <tr>
+        <td><code>PATCH_Y0_S1_NOREUSE</code> (<code>.reuse=0</code>)</td>
+        <td class="num"><code>1.82 / 1.86</code></td>
+        <td class="num"><code>1.86 / 1.86</code></td>
+        <td class="num"><code>1.83 / 1.83</code></td>
+        <td class="num"><code>261,620 cy</code></td>
+        <td><code>282,012 cy</code> (proves <code>.reuse</code> is innocent!)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>PATCH_Y0_S2_REUSE</code> (<code>yield=0, stall=2</code>)</strong></td>
+        <td class="num"><strong><code>1.86 / 1.86</code></strong></td>
+        <td class="num"><strong><code>1.92 / 1.92</code></strong></td>
+        <td class="num"><strong><code>1.83 / 1.83</code></strong></td>
+        <td class="num"><code>261,650 cy</code> (<code>+0.41%</code>)</td>
+        <td><strong><code>272,402 cy</code> (<code>−47.8%</code> wall — beats B300 <code>FFMA2</code> <code>1.85</code>!)</strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><code>PATCH_Y1_S2_REUSE</code> (<code>yield=1, stall=2</code>)</td>
+        <td class="num"><code>1.98 / 1.98</code></td>
+        <td class="num"><code>1.54 / 1.51</code></td>
+        <td class="num"><strong><code>1.03 / 1.03</code></strong></td>
+        <td class="num"><code>261,649 cy</code></td>
+        <td><code>32w: 1,021,101 cy</code> — re-starved! Proves <code>yield=0</code> is causal</td>
+      </tr>
+      <tr>
+        <td><em>B300 Stock <code>FFMA2</code> (<code>Y=1, S=1</code> control)</em></td>
+        <td class="num"><code>1.78 / 1.78</code></td>
+        <td class="num"><code>1.85 / 1.85</code></td>
+        <td class="num"><code>1.84 / 1.85</code></td>
+        <td class="num"><code>131,388 cy</code></td>
+        <td><code>141,898 cy</code> (<code>SHFL [0..141k]</code>, <code>FFMA2 [0..140k]</code>)</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    Notice the clean architectural contrast with <a href="b300-rf-ports-tmem-dualdie-and-pcie-tma.html">Note #011</a>: on B300 <code>FFMA2</code> (which reads 6 source operands per instruction), flipping <code>yield=0</code> breaks <code>.reuse</code> caching and hurts solo throughput, whereas B300's <code>0.50 op/cy/SMSP</code> <code>math_pipe_throttle</code> already gives co-resident <code>SHFL</code> warps free issue slots (<code>η = 1.78–1.85</code> across <code>8w..32w</code>). On SM120 3-operand <code>FFMA</code>, <code>PATCH_Y0_S1_NOREUSE == PATCH_Y0_S1_REUSE</code> confirms <code>yield=0</code> costs a negligible <code>+0.40%</code> solo while cutting concurrent wall time nearly in half (<code>−45.9%</code> at <code>Y0_S1</code>, <code>−47.8%</code> at <code>Y0_S2</code>)!
+  </p>
+
+  <h3>6.3 B300's Novel Integer <code>CREDUX</code> Split (Prior Art Credit: Notes #004 &amp; #007)</h3>
+  <p>
+    <a href="gb202-undocumented-silicon.html">Note #004</a> identified B300's datacenter-only <code>CREDUX</code> opcode (<code>0x2cc</code>) and <a href="b300-sm103a-execution-map.html">Note #007</a> demonstrated its <code>4.04×</code> FlashDecoding win on <code>CREDUX.MAX.F32</code>. What remained unmapped was how integer warp reductions split between the fast <code>CREDUX</code> (<code>0x2cc</code>) and legacy <code>REDUX</code> (<code>0x3c4</code>) units: on B300, <strong><code>redux.sync.max.s32</code> ALSO lowers to <code>CREDUX.MAX.S32</code> (<code>17.98 cy</code>, <code>1.522 ops/cy/SM</code> — <code>3.05×</code> SM120!), whereas <code>redux.sync.add.s32</code> remains stranded on legacy <code>REDUX.SUM.S32</code> (<code>44.10 cy</code>, <code>0.499 ops/cy/SM</code>).</strong> On SM120, both integer ops run on legacy <code>0x3c4</code> (<code>45.10 cy</code>, <code>0.499 ops/cy/SM</code>) and <code>CREDUX.MAX.F32</code> does not exist:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Warp Reduction Instruction</th>
+        <th>B300 SASS (Opcode)</th>
+        <th class="num">B300 Lat / <code>16w</code> TP</th>
+        <th>SM120 SASS (Opcode)</th>
+        <th class="num">SM120 Lat / <code>16w</code> TP</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>redux.sync.add.s32</code></td>
+        <td><code>REDUX.SUM.S32</code> (<code>0x3c4</code>)</td>
+        <td class="num"><code>44.10 cy</code> / <code>0.499 /SM</code></td>
+        <td><code>REDUX.SUM.S32</code> (<code>0x3c4</code>)</td>
+        <td class="num"><code>45.10 cy</code> / <code>0.499 /SM</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>redux.sync.max.s32</code> (Novel Integer Split!)</strong></td>
+        <td><strong><code>CREDUX.MAX.S32</code> (<code>0x2cc</code>)</strong></td>
+        <td class="num"><strong><code>17.98 cy</code> / <code>1.522 /SM</code></strong></td>
+        <td><code>REDUX.MAX.S32</code> (<code>0x3c4</code>)</td>
+        <td class="num"><code>45.10 cy</code> / <code>0.499 /SM</code></td>
+      </tr>
+      <tr>
+        <td><code>redux.sync.max.f32</code> (<em>prior art: #004, #007</em>)</td>
+        <td><code>CREDUX.MAX.F32</code> (<code>0x2cc</code>)</td>
+        <td class="num"><code>18.01 cy</code> / <code>1.574 /SM</code></td>
+        <td><em>unsupported (<code>ptxas</code> err)</em></td>
+        <td class="num">—</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2><span class="idx">07</span> Kernel Engineering Playbook, Honest Boundaries &amp; Sanitizer Certification</h2>
+  <ul>
+    <li><strong>B300 GEMM / Attention Epilogues:</strong> Split back-to-back 128-bit SMEM stores (<code>STS.128</code> / <code>STSM.x4</code> / <code>STSM.T.x4</code>) into <code>2× STS.64</code> or <code>2× STSM.x2</code> for a free <strong><code>+13.93%–+15.67%</code></strong> full-chip epilogue boost (zero SM120 regression).</li>
+    <li><strong>Blackwell SMEM Layouts:</strong> On SM120, do not waste registers or padding bytes eliminating 2-way <code>LDS.32</code>/<code>STS.32</code> conflicts (<code>0.0%</code> penalty); on both GPUs, if you rely on <code>255.4 B/cy</code> broadcast coalescing for <code>LDS.128</code>, ensure every aligned <strong>4-lane quad <code>{4k..4k+3}</code></strong> touches <code>≤ 2</code> unique addresses with a conflict-free coalesced wavefront — and never expect coalescing on <code>LDSM.x4</code>.</li>
+    <li><strong>B300 L2-Hot &amp; Cold-DRAM 1D TMA:</strong> Keep B300 L2-hot 1D TMA pipelines at <strong><code>≥ 192 KB/SM</code></strong> (<code>12 × 16 KB</code>) to beat <code>LDGSTS.cg.128</code> at <code>31.66 TB/s</code>; on Cold-DRAM, switch from <code>LDGSTS.cg.128</code> to 1D <code>TMA</code> at <strong><code>≥ 2 KB</code></strong> (B300 packed) or <strong><code>≥ 4 KB</code></strong> (B300 ragged / SM120 packed).</li>
+    <li><strong>SM120 Warp-Specialized Collective + Math Kernels:</strong> In <code>cubit</code> or post-link SASS passes on <code>sm_120a</code>, clear <strong><code>hi[45]</code> (<code>yield=0</code>)</strong> on sustained vector <code>FFMA</code> loops co-scheduled with <code>SHFL</code> warps to jump <code>16w</code> overlap from <code>η = 1.00 → 1.86</code> (<code>1.92</code> with <code>stall=2</code>), saving <code>−45.9%..−47.8%</code> wall time at <code>+0.40%</code> solo cost.</li>
+    <li><strong>Shared Atomics &amp; Reductions:</strong> Use <code>ATOMS.POPC.INC.32</code> (<code>6.96 cy</code>) for integer counting; never issue FP32/FP16x2/BF16x2 shared atomics (<code>2,822–3,146 cy</code> CAS-spin). On B300, prefer <code>redux.sync.max.s32</code> (<code>CREDUX</code>, <code>17.98 cy</code>) whenever max-reductions suffice, and note that <code>redux.sync.add.s32</code> stays on slow <code>REDUX.SUM</code> (<code>44.10 cy</code>).</li>
+  </ul>
+
+  <div class="callout amber">
+    <div class="callout-title">Honest Architectural Boundaries, Prior-Art Credits &amp; Clean-Room Sanitizer Audit</div>
+    <p>
+      <strong>1. Prior-art boundaries:</strong> <code>CREDUX.MAX.F32</code> (<code>0x2cc</code>) was previously published in <a href="gb202-undocumented-silicon.html">Note #004</a> and <a href="b300-sm103a-execution-map.html">Note #007</a>; our novel delta here is strictly the B300 integer split (<code>MAX.S32 → CREDUX 17.98 cy</code> vs <code>ADD.S32 → REDUX.SUM 44.10 cy</code>). Likewise, <code>ATOMS.POPC.INC.32</code> and FP CAS emulation predate Blackwell; our contribution is the GB300 vs GB202 quantitative matrix and verified <code>HADD2.BF16_V2 + ATOMS.CAST.SPIN</code> proof.<br>
+      <strong>2. Scope of the <code>2× STS.64</code> cure:</strong> The <code>+13.93%–+15.67%</code> speedup applies to SMEM-store-bound epilogues on B300 (<code>sm_103a</code>); if an epilogue is bottlenecked by TMEM reads (<a href="b300-rf-ports-tmem-dualdie-and-pcie-tma.html">Note #011</a>) or HBM3e TMA stores, splitting <code>STS.128</code> only accelerates the SMEM staging portion.<br>
+      <strong>3. Scope of <code>hi[45] = 0</code> (<code>yield=0</code>):</strong> Apply <code>yield=0</code> to SM120 3-operand <code>FFMA</code> loops competing with co-resident collective warps; do <em>not</em> blindly apply <code>yield=0</code> to B300 6-operand <code>FFMA2</code>, where Note #011 showed <code>yield=0</code> invalidates <code>.reuse</code> and B300's <code>0.50/cy</code> pipe bubble already prevents lock-in.<br>
+      <strong>4. Clean-room <code>compute-sanitizer</code> &amp; spill certification:</strong> All <strong>6/6</strong> clean-room B300 binaries (including binary-patched <code>Y0_S1_NORBAR</code> cubin and AB/BA L2-hot TMA) passed <code>/usr/local/cuda-13.3/bin/compute-sanitizer --tool memcheck</code> with <strong><code>ERROR SUMMARY: 0 errors</code></strong>; every clean-room kernel verified <strong><code>0 LDL / 0 STL</code></strong> (zero register spills) via <code>cuobjdump -sass</code>.
+    </p>
+  </div>
+
+  <div class="post-nav">
+    <a href="../index.html">← all notes</a>
+    <a href="blackwell-tmu-half-bus-tcgen05-overlap-and-rt-cores.html">#019 half-bus tmu, tcgen05 || tex &amp; rt cores →</a>
+  </div>
+</article>
+
+<footer class="footer">
+  <div class="footer-inner">
+    <div>blackwellsmatter.com · #023 · 2026-12-13</div>
+    <div class="footer-links">
+      <a href="../index.html">notes</a>
+      <a href="../card.html?card=21">x-card</a>
+      <a href="https://github.com/kacper-daftcode/blackwell-isa">blackwell-isa</a>
+      <a href="https://github.com/kacper-daftcode/cubit">cubit</a>
+      <a href="https://github.com/kacper-daftcode/vLLM-Moet">vLLM-Moet</a>
+      <a href="mailto:kacper@daftcode.com">kacper@daftcode.com</a>
+    </div>
+  </div>
+</footer>
+<!--/email_off-->
+</body>
+</html>

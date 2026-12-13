@@ -34,10 +34,10 @@
     </div>
     <!-- "Latest" and "Notes" are refreshed from the list below by assets/site.js -->
     <dl class="tb-meta">
-      <div><dt>Latest</dt><dd><a data-latest href="posts/blackwell-tmu-half-bus-tcgen05-overlap-and-rt-cores.html">#019 · 2026-12-12</a></dd></div>
+      <div><dt>Latest</dt><dd><a data-latest href="posts/b300-sts128-7-8-throttle-quad-coalescer-and-yield-cure.html">#023 · 2026-12-13</a></dd></div>
       <div><dt>Silicon</dt><dd>GB202 · GB100 · B300</dd></div>
       <div><dt>Encoding</dt><dd>128-bit SASS · 0 OPEX</dd></div>
-      <div><dt>Notes</dt><dd data-count>19 published</dd></div>
+      <div><dt>Notes</dt><dd data-count>23 published</dd></div>
       <div><dt>Status</dt><dd class="live"><span class="dot-live"></span>MEASURED</dd></div>
     </dl>
   </section>
@@ -88,10 +88,78 @@
   <section id="posts">
     <div class="sec-label">
       <span>field notes</span>
-      <span>19 published · newest first</span>
+      <span>23 published · newest first</span>
     </div>
 
     <div class="post-list">
+
+      <a class="post-item" href="posts/b300-sts128-7-8-throttle-quad-coalescer-and-yield-cure.html">
+        <div class="post-meta">
+          <div class="post-meta-left">
+            <span class="post-num">#023</span>
+            <span>2026-12-13</span>
+            <span class="post-topic">b300 vs sm120 · 7/8 sts.128 · 4-lane-quad coalescer · 192 kb tma bdp · 1-bit yield=0 cure</span>
+          </div>
+          <span class="post-metric">7/8 (+15.7%) · ≤2/Quad · 31.66 TB/s · η 1.00→1.92</span>
+        </div>
+        <h2 class="post-title">B300's Indestructible 7/8 STS.128 Throttle (+15.7% Cure), the 4-Lane-Quad Broadcast Coalescer, 192 KB/SM TMA BDP &amp; SM120's 1-Bit yield=0 Collective Fix</h2>
+        <p class="post-excerpt">
+          <code>GB300</code> hard-throttles back-to-back 128-bit SMEM stores (<code>STS.128</code> / <code>STSM.x4</code> / <code>STSM.T.x4</code>) to exact <strong><code>7/8 = 112.0 B/cy</code></strong> even after <code>64×</code> unrolling and ELF <code>[Y:S01] rbar=7</code> patching — splitting into <code>2× STS.64</code> / <code>2× STSM.x2</code> unlocks <strong><code>+13.93%–+15.67%</code></strong> on 148-SM 64 KB epilogues (<code>0%</code> SM120 delta); SM120's <code>0.50</code> LSU/SHFL cut &amp; <code>+5 cy</code> depth make 2-way <code>LDS.32</code>/<code>STS.32</code> conflicts <strong>100% free</strong> (<code>63.9==63.9 B/cy</code> vs <code>−47%..−50%</code> B300); 16-pattern probing nails Blackwell's exact <strong>4-lane quad (<code>{4k..4k+3}</code>, <code>≤2</code> unique/quad)</strong> broadcast coalescer (<code>pair_b1CF</code> 256 B = <code>255.3 B/cy</code> vs 48 B <code>3uniq_q</code> = <code>127.8</code>, <code>LDSM.x4</code> exempt) alongside <code>6.96 cy</code> <code>ATOMS.POPC.INC.32</code> vs <code>3,146 cy</code> <code>BF16x2</code> <code>ATOMS.CAST.SPIN</code>; raising B300 L2-hot 1D TMA to <strong><code>192 KB/SM</code> (<code>12×16 KB</code>)</strong> hits <strong><code>31.66 TB/s</code></strong>, beating every <code>LDGSTS.cg.128</code> config (<code>29.91–31.57 TB/s</code>) with <code>2–4 KB</code> Cold-DRAM crossovers; flipping 1 control bit (<strong><code>hi[45]: yield=1→0</code></strong>) on SM120 vector <code>FFMA</code> jumps <code>16w</code> <code>SHFL || FFMA</code> from <strong><code>η = 1.00 → 1.86</code> (<code>1.92</code> at <code>Y0_S2</code>, <code>−45.9%..−47.8%</code> wall, beating B300 <code>1.85</code>!)</strong>; and B300 routes integer <code>redux.sync.max.s32</code> to fast <code>CREDUX</code> (<code>17.98 cy</code>, <code>1.522/SM</code>) while leaving <code>add.s32</code> on slow <code>REDUX.SUM</code> (<code>44.10 cy</code>).
+        </p>
+        <pre class="ascii-strip"><span class="dm">SMEM &amp; Quad:</span>    <span class="rd">B300 STS.128 112.0 B/cy</span> → <span class="em">2×STS.64 +13.9–15.7%</span> · <span class="hi">≤2 uniq / 4-lane quad (255.3 B/cy)</span> · SM120 2-way 0%
+<span class="dm">TMA &amp; Yield=0:</span>  <span class="em">B300 192KB TMA 31.66 TB/s &gt; LDGSTS</span> · <span class="em">SM120 hi[45] 1→0: η 1.00→1.86/1.92 (−45.9..−47.8%)</span> · MAX.S32 CREDUX</pre>
+      </a>
+
+      <a class="post-item" href="posts/blackwell-tma-oob-bypass-home-die-utmapf-and-swizzle-traps.html">
+        <div class="post-meta">
+          <div class="post-meta-left">
+            <span class="post-num">#022</span>
+            <span>2026-12-13</span>
+            <span class="post-topic">gb202 vs gb300 · tma oob &amp; l2_promotion · home-die utmapf · atomic comp · mirror swizzle</span>
+          </div>
+          <span class="post-metric">28.3 TB/s OOB · 303c Handoff · 3.76× AND 0</span>
+        </div>
+        <h2 class="post-title">Deep Blackwell TMA Silicon Forensics: 28.3 TB/s OOB Bypass, Home-Die-Only UTMAPF, Atomic Compression Creation &amp; Mirror Swizzle Traps</h2>
+        <p class="post-excerpt">
+          <code>100%</code> TMA OOB bypasses DRAM at <strong><code>28.3–29.2 TB/s</code> B300</strong> (<code>37.5 W / 0%</code> HBM3e Util matching zero-memory <code>pure_sm_alu</code> <code>38.18 W</code>) and <strong><code>9.29 TB/s</code> SM120</strong> with universal 16-bit <code>0x7ff7</code> NaN-fill across <code>FP16/BF16/FP32/FP64</code>; identical raw <code>CUtensorMap</code> bits <code>[82:81]</code> on CUDA 13.2/13.3 prove an inverted silicon <code>L2_PROMOTION</code> law (SM120 <code>L2_NONE</code> <strong><code>2.18×</code></strong> &gt; <code>L2_128B</code>; B300 <code>L2_64B</code> <strong><code>+30%</code></strong> &gt; <code>L2_NONE</code>); direct B300 cross-die <code>UTMAPF</code> handoff (<strong><code>sm_B→sm_A = 303 cyc</code></strong>, <strong><code>sm_A→sm_B = 295 cyc</code></strong>) proves strictly home-die-only L2 prefetch (vs demand <code>LDG</code> heating both L2s), <code>192/128 KiB</code> byte queue, <code>+0.00%</code> <code>tcgen05</code> overlap, and <code>UTMAPF L2::evict_last</code> pinning <code>100%</code> of <code>4–8 MiB</code> (SM120) / <code>4 MiB</code> (B300, <code>68.4%</code> @ <code>8 MiB</code>) even at <code>P == 0</code>; <code>134.2M</code>-word verified SM120 <code>UTMAREDG/UBLKRED/REDG.AND 0</code> creates <strong><code>3.40× → 3.76×</code></strong> compression vs B300's chip-wide atomic wipe + FP32 <code>NOFTZ</code> (<code>5/5</code> subnormal diffs); plus the asymmetric mirror swizzle <code>rc=715</code> trap pair (<code>ATOM_64B</code> vs <code>ATOM_32B_FLIP_8B</code>), exact pure-2D <strong><code>0.500×</code></strong> <code>1 row/tick</code> inner-width law, and honest <code>im2col 3×3</code> attribution (<code>~10.3%</code> 9-way fan-out + <code>~3%</code> OOB).
+        </p>
+        <pre class="ascii-strip"><span class="dm">OOB &amp; UTMAPF:</span>   <span class="em">28.3 TB/s @ 0% HBM3e</span> · <span class="hi">SM120 L2_NONE 2.18× / B300 L2_64B +30%</span> · <span class="hi">sm_B→sm_A 303c (home L2)</span>
+<span class="dm">Comp &amp; Traps:</span>   <span class="em">SM120 AND 0 3.40→3.76×</span> (<span class="rd">B300 0.98× wipe</span>) · <span class="rd">ATOM_64B ↔ FLIP_8B rc=715</span> · <span class="hi">64→32→16B exact 0.500×</span></pre>
+      </a>
+
+      <a class="post-item" href="posts/blackwell-l1d-l2-replacement-na-rescue-and-ltc64b-power.html">
+        <div class="post-meta">
+          <div class="post-meta-left">
+            <span class="post-num">#021</span>
+            <span>2026-12-13</span>
+            <span class="post-topic">b300 l2::64b free −154 w · l1d 1-bit fsm &amp; l2 lru · ldg.e.na rescue · #015 sf parity</span>
+          </div>
+          <span class="post-metric">−153.6 W L2::64B · 100% NA Rescue · 0/542 SF</span>
+        </div>
+        <h2 class="post-title">Blackwell Cache Replacement Laws, Rescuing <code>LDG.E.NA</code>, B300's Free <code>−154 W</code> <code>L2::64B</code> Power Savings &amp; Scale-Factor Edge Parity</h2>
+        <p class="post-excerpt">
+          <code>B300</code>'s bare <code>L2::NONE</code> silently over-fetches <code>128 B</code> (vs <code>SM120</code>'s <code>32 B</code> default &amp; <code>128 B</code> clamp), letting explicit <strong><code>L2::64B</code> save <code>−153.6 W</code> GPU / <code>−79.0 W</code> HBM3e</strong> on sparse gathers (<code>−142.3 / −73.5 W</code> BF16) and <strong><code>−112.6 W</code> GPU / <code>−59.1 W</code> HBM3e + <code>+2.0%</code> useful BW</strong> on a real unpadded <code>4 GiB</code> indexed BF16 <code>EmbeddingBag</code> — while <code>L2::256B</code> slams the <code>6.7–7.2 TB/s</code> wall (<code>−33..−37%</code> BW, <code>2.64×</code> HBM3e <code>mJ/GB</code>, <code>0.0%</code> sequential gain; <code>HBM3e_W ≈ 100 + 28.3 W/(TB/s)</code>); extends <code>arXiv:2611.13860v1</code> &amp; MICRO'25 onto Blackwell (L1D 1-bit <code>R=1×2-sec == R=2×1-sec</code> FSM vs <code>0%</code>-scan-resistant pure LRU L2, hardwired <code>1/16</code>-way <code>.EL</code> floor at <code>P=0</code>, B300 <code>64 MiB → 9/16 = 71.16 MiB</code> jump), proves <strong>100% rescue</strong> of bare <code>LDG.E.NA.128</code>'s silent 1-way <code>.EF</code> trap via <code>desc[0x16f/0x14f]</code>, <code>.v8</code> (<code>LDG.E.NA.ENL2.256</code>) &amp; <code>APW</code>; plus an Addendum to <code>#015</code> with <strong><code>0 / 542</code></strong> bit-exact scale-factor edge diffs across <code>MXFP8</code>, <code>MXFP4</code>, <code>NVFP4</code> &amp; patched SM120 <code>OMMA.SF E0M3</code> (exhaustive <code>256</code>-val <code>UE4M3 &amp; 0x7F</code>, <code>0×NaN=0x7fffffff</code>, <code>±2^254</code> tree).
+        </p>
+        <pre class="ascii-strip"><span class="dm">B300 L2::64B:</span>   <span class="em">−153.6 W / −79.0 W HBM3e</span> · <span class="em">RealBag −112.6 W (+2.0% BW)</span> · <span class="rd">L2::256B −37% BW (2.64× mJ/GB)</span>
+<span class="dm">Cache &amp; SF:</span>     <span class="hi">L1D 1-bit FSM vs L2 LRU</span> · <span class="em">LDG.E.NA 100% rescue (0x16f/14f/.v8/APW)</span> · <span class="hi">0/542 SF diffs (#015)</span></pre>
+      </a>
+
+      <a class="post-item" href="posts/b300-halved-l1-icache-udp-port-and-16-bssy.html">
+        <div class="post-meta">
+          <div class="post-meta-left">
+            <span class="post-num">#020</span>
+            <span>2026-12-13</span>
+            <span class="post-topic">b300 vs sm120 · halved 32 kb l1 i$ · 64b urf port · ldcu · 16 hw bssy · gto</span>
+          </div>
+          <span class="post-metric">32 KB L1 (2.46×) · 64b URF · 16 HW BSSY</span>
+        </div>
+        <h2 class="post-title">B300's Halved 32 KB L1 I$, Blackwell's Single 64-Bit-Pair URF Port, Shared 4 KB LDCU &amp; All 16 Hardware BSSY Barriers</h2>
+        <p class="post-excerpt">
+          Byte-identical <code>cubit</code> SASS proves datacenter <code>B300</code> bumps L0 I$ (<code>4→5 KB</code>) while <strong>halving per-TPC L1 I$ (<code>64→32 KB</code>, <code>2.46×</code> @ <code>48 KB</code> <code>W=1</code>)</strong> and L1.5 streaming (<code>6.0</code> vs <code>13–16 B/cy</code>), while full-chip 2-CTA scans prove <strong>both chips share <code>128 KB</code> L1.5 per GPC</strong> (<code>18/12</code> B300 &amp; <code>14</code> SM120 SMs; B300 hits port saturation @ <code>96 KB</code>); honest <code>W=1..32</code> megakernels show <code>≤1.4%</code> Flash-like delta vs <strong><code>+7–46%</code> low-occ 4-role warp-spec</strong> &amp; <strong><code>+14–64%</code> branchy <code>512 B</code> state machines</strong>; strictly single-issue SMSP (<code>S00 = 60–62c</code>) + B300 half-rate UDP ALU (<code>0.50/cy</code>, <strong><code>UMOV = 1.00/cy</code></strong>, <code>100%</code> free <code>FFMA2</code> shadow) + <strong>single 64-bit-pair URF read port</strong> capping SM120 2-pair ops at <code>0.50/cy</code> + scoreboard-ignoring <code>R2UR</code> (<code>8c/10c</code>); SM-shared <strong><code>4 KB</code> <code>LDCU</code></strong> vs <code>2 KB</code> <code>LDC</code> (<code>base+11×(U−1)</code>); <code>BRXU</code> (<code>78.8c</code>, <code>0 BTB</code>); <strong>all <code>16</code> HW <code>BSSY</code> barriers <code>B0..B15</code></strong> vs <code>ptxas</code>'s <code>12</code>-barrier <code>BMOV</code> cliff; and direct warm-L0 GTO + <code>bit45</code> traces.
+        </p>
+        <pre class="ascii-strip"><span class="dm">I$ &amp; UDP/URF:</span>  <span class="rd">B300 32 KB/TPC L1 (2.46× @ 48K)</span> · <span class="hi">BOTH 128 KB/GPC L1.5</span> · <span class="em">≤1.4% Flash</span> vs <span class="rd">+14–64% branchy W≤16</span> · <span class="hi">64b URF=0.50/cy · UMOV=1.00</span>
+<span class="dm">LDCU &amp; Ctrl:</span>   <span class="hi">4 KB/SM LDCU (10c)</span> vs <span class="rd">2 KB LDC (+11c/U)</span> · <span class="em">cubit 16 HW BSSY (0 BMOV)</span> vs <span class="rd">ptxas 12 (+330c)</span> · <span class="em">BRXU 78.8c · Direct GTO</span></pre>
+      </a>
 
       <a class="post-item" href="posts/blackwell-tmu-half-bus-tcgen05-overlap-and-rt-cores.html">
         <div class="post-meta">

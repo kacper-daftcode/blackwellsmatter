@@ -66,6 +66,10 @@
     <button class="tab-btn" data-card="15" onclick="setCard(15, this)">#017 · CLC, Sleep &amp; Defer-Block</button>
     <button class="tab-btn" data-card="16" onclick="setCard(16, this)">#018 · B300 Ozaki, Sleds &amp; MUFU</button>
     <button class="tab-btn" data-card="17" onclick="setCard(17, this)">#019 · TMU, tcgen05||TEX &amp; RT</button>
+    <button class="tab-btn" data-card="18" onclick="setCard(18, this)">#020 · B300 L1 I$, URF &amp; 16 BSSY</button>
+    <button class="tab-btn" data-card="19" onclick="setCard(19, this)">#021 · L2::64B −154 W &amp; NA Rescue</button>
+    <button class="tab-btn" data-card="20" onclick="setCard(20, this)">#022 · Deep TMA Forensics</button>
+    <button class="tab-btn" data-card="21" onclick="setCard(21, this)">#023 · 7/8 STS128, Quad &amp; Yield=0</button>
   </div>
   <div style="color: var(--dim);">Tip: append <code>?clean=1</code> for chrome-free 16:9 X screenshot</div>
 </div>
@@ -322,6 +326,54 @@ const CARDS = [
       ["399 W / η=1.109", "SM120 4TH-GEN RT CORE", "+55W > 509TF HMMA · 24/188 SM · GreenCtx", false],
     ],
     foot: "HGX B300 sm_103a (1100 W) · RTX PRO 6000 sm_120a (400 W) · OptiX 9.1.2 · 0 memcheck err · 2026-12-12"
+  },
+  {
+    credit: "note #020 · b300 halved 32 kb l1 i$ · 64b urf port & udp · shared 4 kb ldcu · 16 hw bssy · gto",
+    title: "B300 Halved 32 KB L1 I$, 64b URF Port & All 16 HW BSSY",
+    sub: "Bit-identical cubit 32 vs 64 KB/TPC L1 (2.46×) · BOTH 128 KB/GPC L1.5 · ≤1.4% Flash vs +14–64% branchy · 64b URF 0.50/cy & UMOV=1.00 · B0..B15 HW",
+    cols: [
+      ["32 KB · 2.46×", "B300 HALVED L1 I$", "5 KB L0 · BOTH 128 KB/GPC · +14–64% W≤16", true],
+      ["0.50 / 1.00", "UDP ALU, UMOV & 64B URF", "B300 ALU cut (UMOV=1.0) · 2-pair URF 0.50", false],
+      ["16 HW vs 12", "BSSY B0..B15 & BRXU", "cubit 0 BMOV vs ptxas +330c · BRXU 78.8c", false],
+      ["4 KB SM · GTO", "LDCU SCOPE & SCHEDULER", "LDCU 4 KB/SM vs LDC 2 KB · B300 GTO + bit45", false],
+    ],
+    foot: "HGX B300 sm_103a (148 SM, CUDA 13.3) · RTX PRO 6000 sm_120a (188 SM, CUDA 13.2) · 0 memcheck err · 2026-12-13"
+  },
+  {
+    credit: "note #021 · b300 l2::64b free −154 w · l1d 1-bit fsm & l2 lru · ldg.e.na rescue · #015 sf parity",
+    title: "B300 Free −154 W L2::64B, Rescuing LDG.E.NA & SF Parity",
+    sub: "L2::NONE=128B wastes 142–154 W · Real 4 GiB BF16 Bag −112.6 W (+2.0% BW) · L2::256B −37% (2.64×) · NA + desc[0x16f/14f] 100% · 0/542 SF",
+    cols: [
+      ["−153.6 W", "B300 L2::64B FREE SAVINGS", "−79 W HBM3e · 4 GiB Bag −112.6 W (+2% BW)", true],
+      ["−37% · 2.64×", "L2::256B SATURATION CLIFF", "180.3 vs 68.2 mJ/GB · 0% seq · 100+28.3W/TB", false],
+      ["100% RESCUE", "LDG.E.NA + desc[0x16f/14f]", "Cures 1-way .EF · .v8/APW · 1/16 P=0 floor", false],
+      ["0 / 542", "SF EDGE PARITY (#015 ADD.)", "4 fmts incl. E0M3 · 256-val &0x7F · ±2^254", false],
+    ],
+    foot: "HGX B300 sm_103a (1100 W) · RTX PRO 6000 sm_120a (400 W) · 0 spills · 0 memcheck err · RedTeam-F verified · 2026-12-13"
+  },
+  {
+    credit: "note #022 · tma oob bypass & l2_promotion · home-die utmapf · atomic comp · mirror swizzle",
+    title: "Blackwell TMA OOB Bypass, Home-Die UTMAPF & Mirror Swizzle Traps",
+    sub: "28.3 TB/s @ 0% HBM3e · bits[82:81] inverted L2_PROMO · sm_B→sm_A 303c · P=0 .EL floor · 3.40→3.76× AND 0 · ATOM_64B ↔ FLIP_8B",
+    cols: [
+      ["28.3 TB/s · 0%", "100% OOB & L2_PROMO", "37.5W (=ALU 38.2W) · SM120 2.18× · B300 +30%", true],
+      ["303c / 295c", "B300 HOME-DIE UTMAPF", "Remote fills home L2 only · 192/128K Q · P=0 .EL", false],
+      ["3.40× → 3.76×", "SM120 ATOMIC COMP", "134.2M words vs B300 wipe · FP32 NOFTZ (5/5)", false],
+      ["0.500× · 715", "1 ROW/TICK & MIRROR", "64→32→16B ÷2 · ATOM_64B ↔ FLIP_8B · im2col 10.3%", false],
+    ],
+    foot: "HGX B300 sm_103a (148 SM, CUDA 13.3) · RTX PRO 6000 sm_120a (188 SM, CUDA 13.2) · 0 spills · 0 memcheck err · 2026-12-13"
+  },
+  {
+    credit: "note #023 · b300 7/8 sts.128 · 4-lane-quad coalescer · 192 kb tma bdp · sm120 1-bit yield=0",
+    title: "B300 7/8 STS.128 (+15.7%), Quad Coalescer & 1-Bit yield=0 Cure",
+    sub: "112 B/cy even ELF [Y:S01] · 2×STS.64/STSM.x2 +13.9–15.7% · ≤2/4-lane quad (255.3 B/cy) · 192KB TMA 31.66 TB/s · hi[45] η 1.00→1.92",
+    cols: [
+      ["7/8 (+15.7%)", "B300 STS.128 / STSM.x4", "112 B/cy even ELF [Y:S01] · 2×64b cure (0% SM120)", true],
+      ["≤2 / 4-Lane", "BROADCAST COALESCER", "pair_b1CF 256B=255.3 · 3uniq_q 48B=127.8 · LDSM exempt", false],
+      ["31.66 TB/s", "B300 L2-HOT TMA BDP", "192 KB/SM beats all LDGSTS (31.57) · 2–4 KB DRAM", false],
+      ["1.00 → 1.92", "1-BIT SM120 YIELD=0", "hi[45] 1→0 on FFMA: −45.9..−47.8% wall (+0.40% solo)", false],
+    ],
+    foot: "HGX B300 sm_103a (148 SM) · RTX PRO 6000 sm_120a (188 SM) · 6/6 memcheck 0 err · 0 spills · RedTeam-E verified · 2026-12-13"
   }
 ];
 

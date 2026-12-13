@@ -1,0 +1,856 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>#022 Deep Blackwell TMA Silicon Forensics: 28.3 TB/s OOB Bypass, Home-Die UTMAPF, Atomic Compression Creation &amp; Mirror Swizzle Traps — blackwellsmatter.com</title>
+<meta name="description" content="Bare-metal TMA silicon forensics on NVIDIA HGX B300 (sm_103a) and RTX PRO 6000 Blackwell (sm_120a): 28.3-29.2 TB/s B300 / 9.29 TB/s SM120 100%-OOB DRAM bypass (0% HBM3e Util, 37.5 W matching pure_sm_alu 38.18 W), universal 16-bit 0x7ff7 NaN-fill across FP16/BF16/FP32/FP64, raw CUtensorMap bits[82:81] inverted L2_PROMOTION silicon proof (SM120 L2_NONE 2.18x vs L2_128B; B300 L2_64B +30% vs L2_NONE), direct B300 cross-die UTMAPF handoff proof (sm_B->sm_A 303 cyc, sm_A->sm_B 295 cyc, strictly home-die L2 only), 192/128 KiB byte-sized prefetch queue, +0.00% tcgen05 overlap, UTMAPF L2::evict_last 1/16-way floor even at P=0, full-512MiB verified SM120 UTMAREDG/UBLKRED/REDG.AND 0 compression creation (3.40x pass 1, 3.76x pass 2) vs B300 chip-wide atomic wipe, FP32 UTMAREDG NOFTZ vs REDG.FTZ (5/5 subnormal diffs), asymmetric mirror swizzle rc=715 trap pair (ATOM_64B vs ATOM_32B_FLIP_8B), exact pure-2D 0.500x 1 row/tick inner-width law, and honest im2col 3x3 9-way CTA fan-out attribution.">
+<link rel="stylesheet" href="../assets/style.css?v=3">
+<script src="../assets/site.js?v=3" defer></script>
+</head>
+<body>
+<!--email_off-->
+
+<header class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="../index.html">blackwellsmatter<span>.com</span></a>
+    <div class="nav-right">
+      <nav class="nav-links">
+        <a href="../index.html#posts" class="active">notes</a>
+        <a href="../index.html#tools">tools</a>
+        <a href="../card.html">cards</a>
+      </nav>
+      <div class="measured-pill"><span class="dot-live"></span>MEASURED</div>
+    </div>
+  </div>
+</header>
+
+<article class="article">
+  <div class="article-crumb"><a href="../index.html">← blackwellsmatter.com</a> / #022 · 2026-12-13</div>
+
+  <header class="article-head">
+    <div class="article-kicker">
+      <span>note #022 · tma oob bypass &amp; l2_promotion · b300 home-die utmapf · atomic comp creation · mirror swizzle traps</span>
+      <span>hgx b300 sm_103a (148 sm, 1100 w) · rtx pro 6000 sm_120a (188 sm, 400 w) · cuda 13.2 / 13.3</span>
+    </div>
+    <h1 class="article-title">Deep Blackwell TMA Silicon Forensics: <code>28.3 TB/s</code> OOB Bypass, Home-Die-Only <code>UTMAPF</code>, Atomic Compression Creation &amp; Mirror Swizzle Traps</h1>
+    <p class="article-sub">100% OOB bypasses HBM3e/GDDR7 at 28.3–29.2 / 9.29 TB/s (0% Mem Util, 37.5 W = pure_sm_alu 38.2 W) &amp; universal 0x7ff7 FP16/BF16/FP32/FP64 NaN-fill · raw bits[82:81] inverted L2_PROMOTION silicon proof (SM120 L2_NONE 2.18×; B300 L2_64B +30%) · B300 cross-die UTMAPF handoff (303c / 295c) proves home-die L2 only + P=0 1/16-way .EL floor · 134.2M-word SM120 UTMAREDG.AND 0 creates 3.40×→3.76× compression vs B300 atomic wipe · mirror rc=715 swizzle pair (ATOM_64B vs FLIP_8B) &amp; exact 0.500× 1 row/tick width law</p>
+    <div class="telemetry-grid">
+      <div><div class="t-val em">28.3 TB/s · 0% HBM</div><div class="t-lbl">100% OOB BYPASS &amp; L2_PROMO</div><div class="t-sub">37.5 W (pure_sm_alu 38.2 W) · SM120 L2_NONE 2.18× · B300 L2_64B +30%</div></div>
+      <div><div class="t-val">303c / 295c</div><div class="t-lbl">B300 HOME-DIE UTMAPF</div><div class="t-sub">Remote handoff fills home L2 only · 192/128 KiB Q · P=0 1/16-way .EL</div></div>
+      <div><div class="t-val">3.40× → 3.76×</div><div class="t-lbl">SM120 ATOMIC COMPRESSION</div><div class="t-sub">134.2M words verified vs B300 0.98–1.01× wipe · FP32 NOFTZ (5/5 diffs)</div></div>
+      <div><div class="t-val">0.500× · rc=715</div><div class="t-lbl">1 ROW/TICK &amp; MIRROR TRAPS</div><div class="t-sub">64→32→16B exact ÷2 · ATOM_64B vs FLIP_8B mirror · im2col 10.3% fan-out</div></div>
+    </div>
+  </header>
+
+  <h2><span class="idx">01</span> Prior Art, Scope &amp; Clean-Room Verification Discipline</h2>
+  <p>
+    Blackwell's Tensor Memory Accelerator (TMA — <code>UTMALDG</code>, <code>UTMASTG</code>, <code>UTMAREDG</code>, and <code>UTMAPF</code>) has become the load-bearing data-movement engine behind modern FlashAttention, MoE, and FP4/BF16 GEMM kernels. Essential community prior art has already mapped the user-facing programming surface: <a href="https://github.com/gau-nernst/gn-kernels/blob/main/docs/tma.md"><code>gau-nernst/gn-kernels/docs/tma.md</code></a> documents Hopper and Blackwell <code>CUtensorMap</code> descriptor encoding, swizzle layouts, and OOB/<code>im2col</code> semantics; <code>zartbot</code>'s public SM120 TMA notes characterize workstation Blackwell TMA microarchitecture; and <a href="https://github.com/flashinfer-ai/flashinfer/pull/5692">FlashInfer PR #5692</a> demonstrates production TMA descriptor, <code>L2_PROMOTION</code>, and swizzle tuning on Blackwell. Within this series, <a href="zero-plane-bf16-hardware-compression.html">Note #006</a> reverse-engineered Blackwell's 4-tier L2-ROP <code>COMP_GENERIC=1</code> compression, <a href="b300-qfma4-w6a8-and-cluster-fabric.html">Note #009</a> benchmarked 1D <code>UBLKRED</code> Split-K reductions, <a href="b300-rf-ports-tmem-dualdie-and-pcie-tma.html">Note #011</a> mapped B300's dual-die NV-HBI fabric, <a href="gb202-vs-gb300-l2-ts-mode-setmaxnreg-and-tma-p2p.html">Note #014</a> uncovered the inverted B300 vs SM120 <code>UBLKRED</code> comptag behavior, and companion <a href="blackwell-l1d-l2-replacement-na-rescue-and-ltc64b-power.html">Note #021</a> characterizes B300's <code>L2::64B</code> sparse-gather power savings alongside Blackwell's hardwired <code>1/16</code>-way <code>.EL</code> L2 floor at <code>P == 0</code>.
+  </p>
+  <p>
+    This note pushes past the API layer into <strong>four undocumented TMA silicon laws</strong> across <strong>HGX B300 SXM6 AC (<code>sm_103a</code>, 148 SMs, 126.5 MiB L2, 288 GB HBM3e, 1100 W, CUDA 13.3 V13.3.73)</strong> and <strong>RTX PRO 6000 Blackwell Workstation Edition (<code>sm_120a</code>, 188 SMs, 128.0 MiB L2, 96 GB GDDR7, 400 W, CUDA 13.2 V13.2.86)</strong>. Every table below was reproduced in an independent clean-room adversarial harness: <code>cuobjdump --dump-sass</code> verified <strong><code>0 B</code> stack frame, <code>0</code> <code>LDL</code>/<code>STL</code> register spills, and <code>0</code> <code>BRA.U.ANY</code> peel loops</strong> across all 8 binaries (<code>rt1–rt4</code> × both chips), and B300 <code>compute-sanitizer --tool memcheck</code> logged <strong><code>0 errors</code></strong> across all four flagship clean-room binaries.
+  </p>
+
+  <h2><span class="idx">02</span> TMA <code>100%</code>-OOB DRAM Bypass, Universal <code>0x7ff7</code> NaN-Fill &amp; the Inverted <code>L2_PROMOTION</code> Silicon Law</h2>
+  <p>
+    Out-of-bounds (OOB) tensor-map coordinates are marketed as a bounds-checking convenience for jagged sequence tails and padded convolutions. Bare-metal sweeps across <code>768 MiB</code> cold DRAM (<code>STAGES = 8</code>, <code>96 KiB/SM</code>, <code>12 KiB</code> = <code>256 B × 48</code> FP32 tiles, 3 interleaved <code>FWD/REV/FWD</code> rounds) reveal two far deeper silicon facts: (1) <strong><code>100%</code> OOB loads bypass DRAM and L2 data-array reads entirely</strong> — saturating SMEM fill at <strong><code>28.3–29.2 TB/s</code> on B300</strong> and <strong><code>9.27–9.29 TB/s</code> on SM120</strong> with <strong><code>0%</code> memory controller utilization</strong> and <strong><code>0.00%</code> NaN-fill penalty</strong>; and (2) <strong>partial X-axis OOB obeys an inverted <code>L2_PROMOTION</code> law between SM120 and B300</strong> that lives purely inside B300 silicon rather than the CUDA driver.
+  </p>
+
+  <h3>Raw <code>CUtensorMap</code> Bitfield Proof (CUDA 13.2 == CUDA 13.3) &amp; Universal 16-Bit <code>0x7ff7</code> NaN-Fill</h3>
+  <p>
+    Dumping the raw 128-byte <code>CUtensorMap</code> produced by <code>cuTensorMapEncodeTiled</code> on both B300 (CUDA 13.3) and SM120 (CUDA 13.2) yields <strong>100% bit-identical descriptors</strong> across all four <code>CUtensorMapL2promotion</code> modes and both <code>OOB_FILL</code> modes. Word <code>w1</code> (bytes <code>[8..15]</code>, global descriptor bits <code>[127:64]</code>) places <code>L2_PROMOTION</code> strictly in global bits <strong><code>[82:81]</code> (<code>w1[18:17]</code>)</strong> and <code>OOB_FILL_NAN_REQUEST_ZERO_FMA</code> in global bit <strong><code>79</code> (<code>w1[15]</code>)</strong>:
+  </p>
+
+<pre class="ascii-diagram"><span class="kw">Raw 128-Byte CUtensorMap w1 Bitfields (100% Identical on B300 CUDA 13.3 &amp; SM120 CUDA 13.2)</span>
+  Base L2_NONE / OOB_NONE : w1 = <span class="hi">0x00000010002003a0</span>
+    ├── bits[82:81] (w1[18:17]) = <span class="hi">0b00</span> → L2_NONE  (xor 0x00000)  <span class="cm">/* SM120: 32B sectors · B300 HW: 128B promo! */</span>
+    ├── bits[82:81] (w1[18:17]) = <span class="hi">0b01</span> → L2_64B   (xor 0x20000)  <span class="cm">/* B300 HW: unlocks 64B skip (+30% @ 192B)!  */</span>
+    ├── bits[82:81] (w1[18:17]) = <span class="hi">0b10</span> → L2_128B  (xor 0x40000)  <span class="cm">/* CUTLASS/FA default — 2.18× trap on SM120! */</span>
+    ├── bits[82:81] (w1[18:17]) = <span class="hi">0b11</span> → L2_256B  (xor 0x60000)  <span class="cm">/* B300: real 256B over-fetch · SM120: 128B  */</span>
+    └── bit [79]    (w1[15])    = <span class="am">0b1</span>  → OOB_NAN  (xor 0x08000)  <span class="cm">/* Universal 16-bit 0x7ff7 broadcast to 64b! */</span></pre>
+
+  <p>
+    Pre-poisoning the 12 KiB destination SMEM buffer with <code>0xDEADBEEF</code> and inspecting every single element after 50% X, −50% X, 50% Y, and 100% OOB loads confirms <strong><code>0</code> bad in-bounds values, <code>0</code> surviving poison words, and <code>0</code> non-uniform OOB words</strong> on both chips:
+  </p>
+  <ul>
+    <li><strong><code>OOB_FILL_NONE</code> (FP32, ±50% X / 50% Y / 100%):</strong> writes exact <code>0x00000000</code>.</li>
+    <li><strong><code>OOB_FILL_NAN_REQUEST_ZERO_FMA</code>:</strong> writes exact <strong><code>0x7ff7</code></strong> for <code>FP16</code> and <code>BF16</code>, <strong><code>0x7ff77ff7</code></strong> for <code>FP32</code>, and newly verified <strong><code>0x7ff77ff77ff77ff7</code></strong> for <strong><code>FP64</code></strong> (<code>768/768</code> exact) — proving the TMA OOB fill unit broadcasts a single hardware 16-bit <code>0x7ff7</code> pattern across all floating-point widths up to 64-bit.</li>
+    <li><strong>16-Byte Inner-Coordinate Alignment Rule:</strong> Negative 16B-aligned coordinates (<code>x_off = −32, −64</code>) execute cleanly, whereas passing a non-16B-aligned inner offset (<code>x_off = 62</code> FP32 = <code>248 B</code>) hard-traps <strong><code>CUDA 715</code> (<code>cudaErrorIllegalInstruction</code>)</strong> on both B300 and SM120.</li>
+  </ul>
+
+  <h3>Inverted <code>L2_PROMOTION</code> × X-Axis OOB Quantization Table (<code>768 MiB</code> Cold DRAM, GB/s)</h3>
+  <table>
+    <thead>
+      <tr>
+        <th>Chip &amp; <code>L2_PROMOTION</code></th>
+        <th class="num"><code>0%</code> (256B)</th>
+        <th class="num"><code>+25%</code> (192B)</th>
+        <th class="num"><code>−25%</code> (192B)</th>
+        <th class="num"><code>50%</code> (128B)</th>
+        <th class="num"><code>75%</code> (64B)</th>
+        <th class="num"><code>87.5%</code> (32B)</th>
+        <th class="num"><code>93.8%</code> (16B)</th>
+        <th class="num"><code>100%</code> Zero</th>
+        <th class="num"><code>100%</code> NaN</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl">
+        <td><strong>SM120 <code>L2_NONE</code> (<code>0b00</code>)</strong></td>
+        <td class="num"><code>1,966.1</code></td>
+        <td class="num"><strong><code>2,620.8</code></strong></td>
+        <td class="num"><strong><code>2,622.6</code></strong></td>
+        <td class="num"><code>3,908.3</code></td>
+        <td class="num"><strong><code>7,778.3</code></strong></td>
+        <td class="num"><strong><code>9,157.6</code></strong></td>
+        <td class="num"><strong><code>8,150.0</code></strong></td>
+        <td class="num"><code>9,275.9</code></td>
+        <td class="num"><code>9,265.8</code></td>
+      </tr>
+      <tr>
+        <td>SM120 <code>L2_64B</code> (<code>0b01</code>)</td>
+        <td class="num"><code>1,966.4</code></td>
+        <td class="num"><code>2,622.5</code></td>
+        <td class="num"><code>2,622.2</code></td>
+        <td class="num"><code>3,909.5</code></td>
+        <td class="num"><code>7,812.0</code></td>
+        <td class="num"><code>8,316.6</code></td>
+        <td class="num"><code>7,978.5</code></td>
+        <td class="num"><code>9,267.2</code></td>
+        <td class="num"><code>9,284.7</code></td>
+      </tr>
+      <tr>
+        <td>SM120 <code>L2_128B</code> (<code>0b10</code>)</td>
+        <td class="num"><code>1,965.5</code></td>
+        <td class="num"><code>1,966.0</code></td>
+        <td class="num"><code>1,968.2</code></td>
+        <td class="num"><code>3,918.2</code></td>
+        <td class="num"><code>3,919.9</code></td>
+        <td class="num"><code>4,208.4</code></td>
+        <td class="num"><code>4,236.5</code></td>
+        <td class="num"><code>9,269.0</code></td>
+        <td class="num"><code>9,279.4</code></td>
+      </tr>
+      <tr>
+        <td>SM120 <code>L2_256B</code> (<code>0b11</code>)</td>
+        <td class="num"><code>1,965.9</code></td>
+        <td class="num"><code>1,965.9</code></td>
+        <td class="num"><code>1,966.3</code></td>
+        <td class="num"><code>3,908.5</code></td>
+        <td class="num"><code>3,919.4</code></td>
+        <td class="num"><code>4,208.5</code></td>
+        <td class="num"><code>4,239.7</code></td>
+        <td class="num"><code>9,287.0</code></td>
+        <td class="num"><code>9,270.4</code></td>
+      </tr>
+      <tr>
+        <td>B300 <code>L2_NONE</code> (<code>0b00</code>)</td>
+        <td class="num"><code>7,204.3</code></td>
+        <td class="num"><code>7,200.7</code></td>
+        <td class="num"><code>7,123.1</code></td>
+        <td class="num"><code>13,145.7</code></td>
+        <td class="num"><code>11,317.8</code></td>
+        <td class="num"><code>11,079.7</code></td>
+        <td class="num"><code>9,044.7</code></td>
+        <td class="num"><code>28,322.7</code></td>
+        <td class="num"><code>28,329.5</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>B300 <code>L2_64B</code> (<code>0b01</code>)</strong></td>
+        <td class="num"><code>7,194.5</code></td>
+        <td class="num"><strong><code>9,351.8</code></strong></td>
+        <td class="num"><strong><code>9,360.8</code></strong></td>
+        <td class="num"><code>13,166.5</code></td>
+        <td class="num"><code>11,606.7</code></td>
+        <td class="num"><code>11,284.8</code></td>
+        <td class="num"><code>9,066.9</code></td>
+        <td class="num"><strong><code>28,558.9</code></strong></td>
+        <td class="num"><code>28,416.0</code></td>
+      </tr>
+      <tr>
+        <td>B300 <code>L2_128B</code> (<code>0b10</code>)</td>
+        <td class="num"><code>7,198.0</code></td>
+        <td class="num"><code>7,196.2</code></td>
+        <td class="num"><code>7,149.4</code></td>
+        <td class="num"><code>13,154.6</code></td>
+        <td class="num"><code>11,324.4</code></td>
+        <td class="num"><code>11,099.2</code></td>
+        <td class="num"><code>9,056.0</code></td>
+        <td class="num"><code>28,357.2</code></td>
+        <td class="num"><code>28,336.4</code></td>
+      </tr>
+      <tr>
+        <td>B300 <code>L2_256B</code> (<code>0b11</code>)</td>
+        <td class="num"><code>7,206.9</code></td>
+        <td class="num"><code>7,164.3</code></td>
+        <td class="num"><code>7,206.9</code></td>
+        <td class="num"><code>13,139.8</code></td>
+        <td class="num"><code>7,965.5</code></td>
+        <td class="num"><code>8,111.5</code></td>
+        <td class="num"><code>6,410.5</code></td>
+        <td class="num"><code>28,416.0</code></td>
+        <td class="num"><code>28,395.2</code></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    Because CUDA 13.3 encodes <code>L2_NONE</code> as the exact same <code>0b00</code> bits as CUDA 13.2, the inverted performance law is <strong>100% hardware silicon interpretation</strong>:
+  </p>
+  <ul>
+    <li><strong>SM120 (<code>sm_120a</code>) defaults to 32 B sector granularity under <code>L2_NONE</code>:</strong> Setting the common CUTLASS/FlashAttention default <code>L2_128B</code> forces L2 to over-fetch discarded OOB sectors in 128 B quanta, silently slashing partial X-OOB effective bandwidth by <strong><code>1.98×</code> at 64 B/row</strong> (<code>7,778.3</code> vs <code>3,919.9 GB/s</code>) and <strong><code>2.18×</code> at 32 B/row</strong> (<code>9,157.6</code> vs <code>4,208.4 GB/s</code>). <code>L2_256B</code> clamps to <code>128 B</code>.</li>
+    <li><strong>B300 (<code>sm_103a</code>) interprets <code>L2_NONE</code> (<code>0b00</code>) identically to <code>L2_128B</code> (<code>0b10</code>):</strong> At <code>±25%</code> X-OOB (<code>192 B/row</code> valid), <code>L2_NONE</code> stalls at <code>7,123–7,201 GB/s</code> (fetching full 256 B per row), whereas explicitly requesting <strong><code>L2_64B</code> (<code>0b01</code>) unlocks 64 B sector skipping and delivers <code>9,351.8–9,360.8 GB/s</code> (<code>+29.9%</code> to <code>+31.4%</code> faster than <code>L2_NONE</code>!)</strong> — independently matching companion <a href="blackwell-l1d-l2-replacement-na-rescue-and-ltc64b-power.html">Note #021</a>'s <code>LDG.E.LTC64B</code> sparse-gather finding. Meanwhile <code>L2_256B</code> is real on B300 and collapses <code>64 B/32 B/16 B</code> X-OOB to <code>7.97 / 8.11 / 6.41 TB/s</code>.</li>
+  </ul>
+
+  <h3>B300 Steady-State NVML HBM3e Power (<code>≥ 6.2 s</code>) &amp; Zero-Memory <code>pure_sm_alu</code> Control</h3>
+  <p>
+    Integrating hardware NVML GPU energy and the dedicated B300 HBM3e rail (<code>NVML_POWER_SCOPE_MEMORY = 2</code>) over <code>6.28–6.44 s</code> steady-state windows confirms complete HBM3e bypass — and resolves an easy-to-misread telemetry quirk. At <code>100%</code> OOB, HBM3e Memory Utilization drops to exact <strong><code>0%</code></strong> and HBM3e rail power collapses from <strong><code>274.34 W</code></strong> (<code>0pct_disjoint</code> cold HBM3e, <code>99%</code> Mem Util) to <strong><code>37.41–37.78 W</code></strong>. Crucially, our zero-memory <strong><code>pure_sm_alu</code> control</strong> (zero TMA or load/store instructions, <code>SM = 2,032 MHz</code>) measures the exact same <strong><code>38.18 W</code> at <code>0%</code> Mem Util</strong>:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>B300 Steady-State Condition (<code>P0</code>, <code>MEM=3,996 MHz</code>)</th>
+        <th class="num">Eff. BW (GB/s)</th>
+        <th class="num">GPU EngW (Inst)</th>
+        <th class="num">HBM3e Mem_Avg</th>
+        <th class="num">SM MHz</th>
+        <th class="num">Util (GPU / Mem)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>IDLE_BEFORE</code> (<code>5.0 s</code>, run 1 / run 2)</td>
+        <td class="num"><code>0.0</code></td>
+        <td class="num"><code>182.0 / 186.0 W</code></td>
+        <td class="num"><code>42.13 / 40.38 W</code></td>
+        <td class="num"><code>120 / 180</code></td>
+        <td class="num"><code>0% / 0%</code></td>
+      </tr>
+      <tr>
+        <td><code>0pct_disjoint</code> (true cold HBM3e, <code>466</code> launches)</td>
+        <td class="num"><code>7,398.8</code></td>
+        <td class="num"><code>745.8 W (750.0)</code></td>
+        <td class="num"><strong><code>274.34 W</code></strong></td>
+        <td class="num"><code>2,032</code></td>
+        <td class="num"><code>99% / 99%</code></td>
+      </tr>
+      <tr>
+        <td><code>50pct_x</code> (full-chip striding <code>idx += 148</code>)</td>
+        <td class="num"><code>21,295.7</code></td>
+        <td class="num"><code>873.9 W (890.1)</code></td>
+        <td class="num"><code>172.02 W</code></td>
+        <td class="num"><code>2,032</code></td>
+        <td class="num"><code>100% / 50%</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>100pct_zero_cont</code></strong> (disjoint, <code>226</code> launches)</td>
+        <td class="num"><strong><code>28,651.4</code></strong></td>
+        <td class="num"><code>428.8 W (431.5)</code></td>
+        <td class="num"><strong><code>37.56 W</code></strong></td>
+        <td class="num"><code>2,032</code></td>
+        <td class="num"><strong><code>100% / 0%</code></strong></td>
+      </tr>
+      <tr>
+        <td><code>100pct_zero_short</code> (disjoint, <code>28,086</code> launches)</td>
+        <td class="num"><code>27,894.4</code></td>
+        <td class="num"><code>416.8 W (422.8)</code></td>
+        <td class="num"><code>37.78 W</code></td>
+        <td class="num"><code>2,032</code></td>
+        <td class="num"><code>97% / 0%</code></td>
+      </tr>
+      <tr>
+        <td><code>100pct_zero</code> / <code>100pct_nan</code> (striding <code>idx += 148</code>)</td>
+        <td class="num"><strong><code>29,156 / 29,149</code></strong></td>
+        <td class="num"><code>548.6 / 557.4 W</code></td>
+        <td class="num"><strong><code>37.41 / 37.73 W</code></strong></td>
+        <td class="num"><code>2,032</code></td>
+        <td class="num"><strong><code>99% / 0%</code></strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>pure_sm_alu</code> CONTROL (ZERO memory/TMA ops!)</strong></td>
+        <td class="num"><strong><code>0.0</code></strong></td>
+        <td class="num"><code>346.4 W (347.6)</code></td>
+        <td class="num"><strong><code>38.18 W</code></strong></td>
+        <td class="num"><code>2,032</code></td>
+        <td class="num"><strong><code>99% / 0%</code></strong></td>
+      </tr>
+      <tr>
+        <td><code>IDLE_AFTER</code> (<code>5.0 s</code>, run 1 / run 2)</td>
+        <td class="num"><code>0.0</code></td>
+        <td class="num"><code>183.0 / 182.8 W</code></td>
+        <td class="num"><code>41.19 / 41.12 W</code></td>
+        <td class="num"><code>137 / 145</code></td>
+        <td class="num"><code>0% / 0%</code></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    Two physical conclusions follow cleanly. First, the <code>~3–4.5 W</code> dip between active zero-HBM operation (<code>37.4–38.2 W</code> at <code>SM = 2,032 MHz</code>) and idle (<code>40.4–42.1 W</code> at <code>SM = 120–180 MHz</code>, same <code>P0</code> state and <code>3,996 MHz</code> HBM3e clock) is simply <strong>B300 active-SM VRM/telemetry rail shift</strong> — <em>not</em> TMA cooling HBM below idle; matching the zero-memory <code>pure_sm_alu</code> control (<code>38.18 W</code>, <code>0%</code> Mem Util) is the airtight proof of 100% HBM3e controller bypass (similarly on SM120, <code>100%</code> OOB drops GDDR7 utilization from <code>99% → 0%</code> at <code>393.7–397.5 W / 2.77 GHz</code>). Second, full-chip cross-die striding (<code>idx += 148</code>, <code>548.6 W</code> GPU) burns <code>~120 W</code> more crossbar/NV-HBI power at <code>100%</code> OOB than per-SM contiguous indexing (<code>428.8 W</code>) despite <code>0%</code> HBM3e utilization — independent power-domain proof that <code>100%</code> OOB still traverses the L2/crossbar TMA intercept engine (<code>~348 cyc</code> round-trip intercept plus exact <code>128.0 B/cyc/SM</code> SMEM fill slope on B300).
+  </p>
+  <p>
+    <strong>Single-Row (<code>boxDim[1] == 1</code>) Fast-Bypass Exception:</strong> Single-CTA latency probes across <code>256 B</code> to <code>12 KiB</code> isolate one unexpected boundary: at <code>256 B (64×1)</code>, <code>COLD_100%</code> remains elevated at <strong><code>632–686 cyc</code> (B300) / <code>870–917 cyc</code> (SM120)</strong> versus <code>293 / 400–402 cyc</code> for <code>HOT_100%</code>, <em>even when all 256 tiles are packed inside a single 64 KiB page</em> (<code>zstr = 256 B, st = 1</code>, completely ruling out TLB misses!). Increasing height by one row to <code>512 B (64×2)</code> immediately engages the fast bypass (<strong><code>355 cyc</code> B300 / <code>434 cyc</code> SM120</strong>), scaling smoothly through <code>1 KiB (356 / 434 cyc)</code>, <code>4 KiB (380 / 496 cyc)</code>, and <code>12 KiB (444 / 776 cyc)</code>.
+  </p>
+
+  <h2><span class="idx">03</span> Direct B300 Cross-Die <code>UTMAPF</code> Handoff Proof, Byte Queue &amp; <code>P = 0</code> <code>.EL</code> Floor</h2>
+  <p>
+    <code>cp.async.bulk.prefetch.tensor</code> lowers to real hardware <strong><code>UTMAPF.L2.2D [URa], [URb]</code> (<code>0x...75b8</code>)</strong> — and <code>UTMAPF.L2.2D [URa], [URb], desc[URc]</code> (<code>0x...05b8</code>) when attaching an L2 eviction-policy descriptor — on both architectures. On monolithic SM120, <code>UTMAPF</code> warms 100% of tiles from <code>856 → 362 cyc</code> (matching <code>HOT_L2</code>) within <code>~600–750 cyc</code>. On dual-die B300, however, a single-SM probe sees half of all prefetched tiles stall at <code>~650–686 cyc</code> instead of <code>~300 cyc</code>. Is B300's prefetch queue silently dropping 50% of requests, or is <code>UTMAPF</code> filling the <em>remote die's</em> L2 without replicating across NV-HBI?
+  </p>
+
+<pre class="ascii-diagram"><span class="kw">B300 Dual-Die UTMAPF vs Demand LDG Cache Allocation Law</span> (Direct Cross-Die Handoff Proven)
+
+  <span class="hi">DIE A (sm_A = SM 2)</span>                     NV-HBI                     <span class="am">DIE B (sm_B = SM 0)</span>
+  ┌─────────────────────────┐                                        ┌─────────────────────────┐
+  │ Die-A-Homed Tile (HBM)  │                                        │                         │
+  │  ▼                      │                                        │                         │
+  │ [Die-A L2] ◄────────────┼══════ <span class="kw">UTMAPF issued by sm_B</span> ═══════════┼── (NEVER fills Die-B!)  │
+  │  └─ Read_smA: <span class="hi">303 cyc</span>   │                                        │  └─ Read_smB: <span class="rd">686 cyc</span>   │
+  │                         │                                        │                         │
+  │ [Die-A L2] ◄────────────┼══════ Demand LDG by sm_B ══════════════┼──▶ [Die-B L2] (BOTH!)   │
+  │  └─ Read_smA: 306 cyc   │                                        │  └─ Read_smB: <span class="hi">302 cyc</span>   │
+  └─────────────────────────┘                                        └─────────────────────────┘</pre>
+
+  <h3>Direct Cross-Die Handoff Proof (1-Kernel &amp; 2-Kernel, <code>rt2_utmapf_dualdie_b300</code>)</h3>
+  <p>
+    Dynamically probing cold tile 0 from every SM on B300 cleanly partitions the chip into <strong>70 Die-A SMs</strong> (cold latency <code>592–720 cyc</code>, median <code>625 cyc</code>; reference <code>sm_A = 2</code>) and <strong>78 Die-B SMs</strong> (cold latency <code>758–1,852 cyc</code>, median <code>1,030 cyc</code>; reference <code>sm_B = 0</code>). Probing 64 consecutive <code>16 KiB</code> tiles from both reference SMs (with a <code>512 MiB</code> L2 flush between) isolates <code>27</code> clean Die-A-homed tiles and <code>29</code> clean Die-B-homed tiles (<code>8</code> ambiguous excluded). Executing all <code>2 × 5</code> issuer/operation combinations across 16 proven tiles per home die — in <strong>both</strong> 2-kernel sequential launches and single-kernel in-flight cooperative spin-handoffs — settles the mechanism unambiguously:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Tile Home Die</th>
+        <th>Action (Issuer SM)</th>
+        <th>Method</th>
+        <th class="num"><code>Read_smA</code> (Die A)</th>
+        <th class="num"><code>Read_smB</code> (Die B)</th>
+        <th>Physical State of Die-A / Die-B L2</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Die-A-homed</strong></td>
+        <td><code>NONE</code> (Cold DRAM)</td>
+        <td>2-kernel</td>
+        <td class="num"><code>623 cyc</code></td>
+        <td class="num"><code>1,003 cyc</code></td>
+        <td>Neither L2 (Local DRAM vs Remote DRAM)</td>
+      </tr>
+      <tr>
+        <td><strong>Die-A-homed</strong></td>
+        <td><code>UTMAPF</code> by <code>sm_A</code> (local)</td>
+        <td>2-k / 1-k</td>
+        <td class="num"><strong><code>306 / 305 cyc</code></strong></td>
+        <td class="num"><code>684 / 687 cyc</code></td>
+        <td>Only Die-A L2 hot (Die-B hits remote L2)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>Die-A-homed</strong></td>
+        <td><strong><code>UTMAPF</code> by <code>sm_B</code> (REMOTE!)</strong></td>
+        <td>2-k / <strong>1-k</strong></td>
+        <td class="num"><strong><code>303 / 304 cyc</code></strong></td>
+        <td class="num"><strong><code>686 / 687 cyc</code></strong></td>
+        <td><strong>CROSS-DIE HANDOFF! Remote <code>sm_B</code> filled Die-A L2 ONLY!</strong></td>
+      </tr>
+      <tr>
+        <td><strong>Die-A-homed</strong></td>
+        <td><code>LDG</code> by <code>sm_A</code> (local)</td>
+        <td>2-kernel</td>
+        <td class="num"><code>302 cyc</code></td>
+        <td class="num"><code>689 cyc</code></td>
+        <td>Only Die-A L2 hot</td>
+      </tr>
+      <tr>
+        <td><strong>Die-A-homed</strong></td>
+        <td><strong><code>LDG</code> by <code>sm_B</code> (REMOTE!)</strong></td>
+        <td>2-kernel</td>
+        <td class="num"><code>306 cyc</code></td>
+        <td class="num"><strong><code>302 cyc</code></strong></td>
+        <td><strong>BOTH L2s hot!</strong> (Demand <code>LDG</code> allocates peer L2)</td>
+      </tr>
+      <tr>
+        <td><strong>Die-B-homed</strong></td>
+        <td><code>NONE</code> (Cold DRAM)</td>
+        <td>2-kernel</td>
+        <td class="num"><code>1,005 cyc</code></td>
+        <td class="num"><code>611 cyc</code></td>
+        <td>Neither L2 (Remote DRAM vs Local DRAM)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>Die-B-homed</strong></td>
+        <td><strong><code>UTMAPF</code> by <code>sm_A</code> (REMOTE!)</strong></td>
+        <td>2-k / <strong>1-k</strong></td>
+        <td class="num"><strong><code>679 / 686 cyc</code></strong></td>
+        <td class="num"><strong><code>299 / 295 cyc</code></strong></td>
+        <td><strong>CROSS-DIE HANDOFF! Remote <code>sm_A</code> filled Die-B L2 ONLY!</strong></td>
+      </tr>
+      <tr>
+        <td><strong>Die-B-homed</strong></td>
+        <td><code>UTMAPF</code> by <code>sm_B</code> (local)</td>
+        <td>2-k / 1-k</td>
+        <td class="num"><code>686 / 686 cyc</code></td>
+        <td class="num"><strong><code>293 / 293 cyc</code></strong></td>
+        <td>Only Die-B L2 hot (Die-A hits remote L2)</td>
+      </tr>
+      <tr>
+        <td><strong>Die-B-homed</strong></td>
+        <td><strong><code>LDG</code> by <code>sm_A</code> (REMOTE!)</strong></td>
+        <td>2-kernel</td>
+        <td class="num"><strong><code>302 cyc</code></strong></td>
+        <td class="num"><code>295 cyc</code></td>
+        <td><strong>BOTH L2s hot!</strong> (Demand <code>LDG</code> allocates peer L2)</td>
+      </tr>
+      <tr>
+        <td><strong>Die-B-homed</strong></td>
+        <td><code>LDG</code> by <code>sm_B</code> (local)</td>
+        <td>2-kernel</td>
+        <td class="num"><code>680 cyc</code></td>
+        <td class="num"><code>293 cyc</code></td>
+        <td>Only Die-B L2 hot</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    When <code>sm_B</code> (Die B) issues <code>UTMAPF</code> on a Die-A-homed tile, <strong><code>sm_A</code> immediately observes a <code>303–304 cyc</code> local L2 hit</strong> while <code>sm_B</code> itself sees <code>686–687 cyc</code> (symmetrically, <code>sm_A → sm_B = 295–299 cyc</code>). This eliminates 50% queue dropping completely and proves B300 <code>UTMAPF</code> fills <strong>strictly the address's HOME-die L2</strong> — saving <code>~315 cyc</code> off remote HBM3e (<code>1,003 → 686 cyc</code>), yet never populating the issuer's peer-die L2 across NV-HBI (unlike demand <code>LDG</code>, which heats both dies to <code>295–306 cyc</code>).
+  </p>
+
+  <figure class="fig">
+    <img src="../assets/figs/fig_tma_oob_l2promo_and_utmapf.png" alt="Three-panel chart: Panel A1 shows SM120 inverted L2_PROMOTION x X-OOB bandwidth curves where L2_NONE hits 9.16 TB/s vs L2_128B at 4.21 TB/s (2.18x) and 100% OOB reaches 9.28 TB/s at 0% GDDR7 util. Panel A2 shows B300 where L2_64B jumps +30% to 9.35-9.36 TB/s over L2_NONE (7.20 TB/s) at +25% (192B/row) despite identical raw descriptor bits[82:81]=0b00, and 100% OOB hits 28.3-29.2 TB/s at 37.5 W / 0% HBM3e util matching pure_sm_alu 38.2 W. Panel B shows the direct B300 cross-die UTMAPF handoff latency matrix: remote sm_B UTMAPF heats Die-A L2 to 303c while sm_B stays at 686c, and symmetrically sm_A UTMAPF heats Die-B L2 to 295c, whereas demand LDG heats both dies to 295-306c.">
+    <figcaption><strong>Figure 1.</strong> (A1–A2) Inverted <code>L2_PROMOTION</code> × X-axis OOB quantization across <code>768 MiB</code> cold DRAM: raw <code>CUtensorMap</code> bits <code>[82:81]</code> are bit-identical on CUDA 13.2 and 13.3, yet SM120 <code>L2_NONE</code> beats <code>L2_128B</code> by <code>2.18×</code> at 32 B/row (<code>9.16</code> vs <code>4.21 TB/s</code>), whereas B300 requires explicit <code>L2_64B</code> for <code>+30%</code> at 192 B/row (<code>9.35–9.36</code> vs <code>7.20 TB/s</code>); at <code>100%</code> OOB, B300 reaches <code>28.3–29.2 TB/s</code> at <code>37.5 W / 0%</code> HBM3e utilization (matching zero-memory <code>pure_sm_alu</code> at <code>38.18 W</code>). (B) Direct B300 cross-die <code>UTMAPF</code> handoff matrix proving strictly home-die-only L2 prefetch (<code>sm_B → sm_A = 303 cyc</code>; <code>sm_A → sm_B = 295 cyc</code>) contrasted against demand <code>LDG</code> populating both L2s (<code>295–306 cyc</code>).</figcaption>
+  </figure>
+
+  <h3>Byte-Sized <code>UTMAPF</code> Queue Capacity (<code>192 / 128 KiB</code>), <code>tcgen05.mma</code> Overlap &amp; <code>COMP_GENERIC=1</code></h3>
+  <ul>
+    <li><strong>Exact Byte-Sized Queue Depth (<code>rt2</code> Part 3):</strong> Back-to-back <code>16 KiB</code> <code>UTMAPF</code> bursts issue freely at exact <strong><code>+27 cyc/op</code> on B300</strong> for <code>N = 1..11</code> (<code>N = 12</code>: <code>+33 cyc</code>; <code>N ≥ 13</code>: exact <strong><code>+128–130 cyc/op</code></strong> = <strong><code>192 KiB</code></strong> queue) and exact <strong><code>+25 cyc/op</code> on SM120</strong> for <code>N = 1..7</code> (<code>N = 8</code>: <code>+29 cyc</code>; <code>N ≥ 9</code>: exact <strong><code>+128 cyc/op</code></strong> = <strong><code>128 KiB</code></strong> queue). Both chips drain above capacity at exact <strong><code>128.0 B/cyc</code></strong>, while <code>4 KiB</code> bursts stay flat at <code>+27 / +25 cyc</code> all the way through <code>N = 16</code> — proving the queue is <em>byte-sized</em>, not op-count-capped at 12/8.</li>
+    <li><strong><code>+0.00%</code> Cycle Tax Alongside <code>tcgen05.mma</code>:</strong> Across all 148 B300 SMs, pairing <code>tcgen05.mma</code> (<code>128.14 cy/op</code> solo) with <code>1 UTMAPF / 4 MMAs</code> in the same warp or with a dedicated producer warp incurs exact <strong><code>+0.00%</code> cycle slowdown</strong> (<code>128.14 cy/op</code>; <code>+0.49–0.62%</code> ns from minor clock droop; saturating <code>1 UTMAPF / 1 MMA</code> across all 148 SMs demands <code>35.1 TB/s = 5×</code> HBM3e and backpressures by <code>+15.36%</code>). On 188-SM SM120, dedicated-warp <code>UTMAPF || HMMA</code> adds just <strong><code>+0.28%</code> cycles</strong> (<code>113.13 → 113.45 cy/op</code>).</li>
+    <li><strong><code>COMP_GENERIC=1</code> Safe:</strong> <code>UTMAPF</code> preserves 100% of <code>COMP_GENERIC=1</code> Tier-0 comptags on both B300 (<code>2.38×</code> readback) and SM120 (<code>3.99×</code> readback) with zero sanitizer faults.</li>
+  </ul>
+
+  <h3><code>UTMAPF L2::evict_last</code> Pins the Hardware <code>1/16</code>-Way Floor Even at <code>P == 0</code></h3>
+  <p>
+    Evaluating <code>UTMAPF</code> cache-policy hints (<code>desc[UR]</code> = <code>0x120</code> <code>evict_first</code> vs <code>0x140</code> <code>evict_last</code>) under a clean <strong><code>512 MiB</code> <code>.ENL2</code> thrash</strong> with die-classified B300 hit thresholds (<code>&lt; 450 cyc</code> local / <code>&lt; 800 cyc</code> remote — avoiding the trap of a flat <code>&lt; 750 cyc</code> cutoff that miscounts <code>~600 cyc</code> local HBM3e DRAM misses as L2 hits!) reveals a powerful production capability: <strong>even at default <code>cudaLimitPersistingL2CacheSize == 0</code> (<code>P == 0</code>), <code>UTMAPF L2::evict_last</code> activates Blackwell's hardwired <code>1/16</code>-way persisting floor (<code>8.00 MiB</code> SM120 / <code>~7.91 MiB</code> B300)</strong>, matching companion <a href="blackwell-l1d-l2-replacement-na-rescue-and-ltc64b-power.html">Note #021</a>'s <code>LDG.E.EL</code> way-quota law!
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Target Size (<code>512 MiB</code> <code>.ENL2</code> Thrash)</th>
+        <th><code>UTMAPF</code> Hint</th>
+        <th class="num">SM120 <code>P = 0</code> Hit% (<code>P50</code>)</th>
+        <th class="num">SM120 <code>P = 48M</code> Hit% (<code>P50</code>)</th>
+        <th class="num">B300 <code>P = 0</code> True Hit% (<code>Loc / Rem</code>)</th>
+        <th class="num">B300 <code>P = 48M</code> (<code>55.3M</code>) Hit%</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong><code>4 MiB</code></strong></td>
+        <td><code>Default</code> / <code>evict_first</code></td>
+        <td class="num"><code>0.0% / 0.0%</code> (<code>856 / 836c</code>)</td>
+        <td class="num"><code>0.0% / 0.0%</code> (<code>862 / 861c</code>)</td>
+        <td class="num"><code>3.5% / 1.2%</code> (<code>0.0%</code> Loc)</td>
+        <td class="num"><code>4.3% / 6.2%</code> (<code>0.0%</code> Loc)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>4 MiB</code></strong></td>
+        <td><strong><code>evict_last</code> (<code>0x14f</code>)</strong></td>
+        <td class="num"><strong><code>100.0%</code> (<code>367c</code>)</strong></td>
+        <td class="num"><strong><code>100.0%</code> (<code>367c</code>)</strong></td>
+        <td class="num"><strong><code>100.0%</code> (<code>100% / 100%</code>)</strong></td>
+        <td class="num"><strong><code>100.0%</code> (<code>100% / 100%</code>)</strong></td>
+      </tr>
+      <tr>
+        <td><strong><code>8 MiB</code></strong></td>
+        <td><code>Default</code> / <code>evict_first</code></td>
+        <td class="num"><code>0.0% / 0.0%</code> (<code>859 / 861c</code>)</td>
+        <td class="num"><code>0.0% / 0.0%</code> (<code>859 / 860c</code>)</td>
+        <td class="num"><code>3.5% / 3.5%</code> (<code>0.0%</code> Loc)</td>
+        <td class="num"><code>2.0% / 6.6%</code> (<code>0.0%</code> Loc)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>8 MiB</code></strong></td>
+        <td><strong><code>evict_last</code> (<code>0x14f</code>)</strong></td>
+        <td class="num"><strong><code>100.0%</code> (<code>367c</code>)</strong></td>
+        <td class="num"><strong><code>100.0%</code> (<code>362c</code>)</strong></td>
+        <td class="num"><strong><code>68.4%</code> (<code>66.1% / 70.1%</code>)</strong></td>
+        <td class="num"><strong><code>100.0%</code> (<code>100% / 100%</code>)</strong></td>
+      </tr>
+      <tr>
+        <td><strong><code>16 MiB</code></strong></td>
+        <td><code>Default</code> / <code>evict_first</code></td>
+        <td class="num"><code>0.0% / 0.0%</code> (<code>860 / 857c</code>)</td>
+        <td class="num"><code>0.0% / 0.0%</code> (<code>865 / 866c</code>)</td>
+        <td class="num"><code>2.0% / 0.8%</code> (<code>0.0%</code> Loc)</td>
+        <td class="num"><code>1.6% / 2.3%</code> (<code>0.0%</code> Loc)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>16 MiB</code></strong></td>
+        <td><strong><code>evict_last</code> (<code>0x14f</code>)</strong></td>
+        <td class="num"><strong><code>50.0%</code> (<code>8.0M</code> floor)</strong></td>
+        <td class="num"><strong><code>100.0%</code> (<code>368c</code>)</strong></td>
+        <td class="num"><strong><code>48.4%</code> (<code>~7.7M</code> floor)</strong></td>
+        <td class="num"><strong><code>100.0%</code> (<code>100% / 100%</code>)</strong></td>
+      </tr>
+      <tr>
+        <td><strong><code>32 MiB</code></strong></td>
+        <td><code>Default</code> / <code>evict_first</code></td>
+        <td class="num"><code>0.0% / 0.0%</code> (<code>847 / 862c</code>)</td>
+        <td class="num"><code>0.0% / 0.0%</code> (<code>862 / 859c</code>)</td>
+        <td class="num"><code>5.1% / 3.1%</code> (<code>0.0%</code> Loc)</td>
+        <td class="num"><code>3.9% / 3.5%</code> (<code>0.0%</code> Loc)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>32 MiB</code></strong></td>
+        <td><strong><code>evict_last</code> (<code>0x14f</code>)</strong></td>
+        <td class="num"><strong><code>25.0%</code> (<code>8.0M</code> floor)</strong></td>
+        <td class="num"><strong><code>100.0%</code> (<code>367c</code>)</strong></td>
+        <td class="num"><strong><code>29.7%</code> (<code>~7.9–9.5M</code>)</strong></td>
+        <td class="num"><strong><code>100.0%</code> (<code>100% / 100%</code>)</strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    Even without calling <code>cudaDeviceSetLimit(cudaLimitPersistingL2CacheSize, ...)</code>, paced <code>UTMAPF L2::evict_last</code> pins <strong><code>100.0%</code> of <code>4–8 MiB</code> on SM120</strong> and <strong><code>100.0%</code> of <code>4 MiB</code> / <code>68.4%</code> of <code>8 MiB</code> on B300</strong> against a <code>512 MiB</code> streaming thrash, decaying linearly as <code>8 MiB / N</code> (<code>50.0% / 25.0%</code> on <code>16 / 32 MiB</code> SM120; <code>48.4% / 29.7%</code> on B300). Configuring <code>P = 48 MiB</code> (rounded by driver to <code>55.3 MiB</code> on B300) raises retention to exact <strong><code>100.0%</code> across the entire <code>32 MiB</code> working set</strong> on both chips.
+  </p>
+
+  <h2><span class="idx">04</span> Chip-Wide L2-Atomic <code>COMP_GENERIC=1</code> Split, SM120 Compression Creation &amp; FP32 NOFTZ</h2>
+  <p>
+    <a href="gb202-vs-gb300-l2-ts-mode-setmaxnreg-and-tma-p2p.html">Note #014</a> observed that 1D <code>UBLKRED</code> wipes <code>COMP_GENERIC=1</code> comptags on B300 while preserving them on SM120. Auditing all three L2-atomic engines (<code>2D UTMAREDG</code>, <code>1D UBLKRED</code>, and <code>SM REDG</code>) across a full <strong><code>512 MiB</code> (<code>134,217,728</code> <code>uint32_t</code> words)</strong> VMM-compressed allocation — verifying every single word and measuring cold TMA readback after a <code>512 MiB</code> L2 flush both <em>before</em> and <em>after</em> each reduction — proves the split is <strong>chip-wide across every L2 atomic path</strong>, and uncovers an astonishing SM120 capability: <strong>atomic <code>AND 0</code> on incompressible PRNG noise actively <em>creates</em> Tier-0 compression!</strong>
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Operation on <code>512 MiB COMP_GENERIC=1</code></th>
+        <th class="num">Words Verified (<code>zero / 134,217,728</code>)</th>
+        <th class="num">B300 Cold RB (<code>vs RAW</code>)</th>
+        <th class="num">SM120 Cold RB (<code>vs RAW</code>)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Baseline: <code>COMP_NONE</code> (RAW zeros)</td>
+        <td class="num">—</td>
+        <td class="num"><code>6,845.0 GB/s (1.00×)</code></td>
+        <td class="num"><code>1,945.2 GB/s (1.00×)</code></td>
+      </tr>
+      <tr>
+        <td>Baseline: <code>STG.128</code> zeros (Tier-0)</td>
+        <td class="num">—</td>
+        <td class="num"><code>17,260.5 GB/s (2.52×)</code></td>
+        <td class="num"><code>7,785.3 GB/s (4.00×)</code></td>
+      </tr>
+      <tr>
+        <td><strong>PRNG NOISE BEFORE <code>AND 0</code></strong> (<code>xor=0x28d9714f</code>)</td>
+        <td class="num"><strong><code>0 / 134,217,728</code></strong></td>
+        <td class="num"><code>6,887.2 GB/s (1.01×)</code></td>
+        <td class="num"><code>1,949.5 GB/s (1.00×)</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong>1st Pass <code>2D UTMAREDG.AND.U32 (&amp;0)</code></strong></td>
+        <td class="num"><strong><code>134,217,728 / 134,217,728</code> (<code>0</code> bad)</strong></td>
+        <td class="num"><strong><code>6,676.2 GB/s (0.98× WIPED)</code></strong></td>
+        <td class="num"><strong><code>6,618.2 GB/s (3.40× CREATED!)</code></strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong>2nd Pass <code>2D UTMAREDG.AND.U32 (&amp;0)</code></strong></td>
+        <td class="num"><code>134,217,728 / 134,217,728</code></td>
+        <td class="num"><code>6,822.8 GB/s (1.00× WIPED)</code></td>
+        <td class="num"><strong><code>7,310.3 GB/s (3.76×!)</code></strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>1D <code>UBLKRED.AND.U32 (&amp;0 on NOISE)</code></strong></td>
+        <td class="num"><code>134,217,728 / 134,217,728</code></td>
+        <td class="num"><code>6,881.5 GB/s (1.01× WIPED)</code></td>
+        <td class="num"><strong><code>6,355.0 GB/s (3.27× CREATED!)</code></strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>SM <code>REDG.AND.U32 (&amp;0 on NOISE)</code></strong></td>
+        <td class="num"><code>134,217,728 / 134,217,728</code></td>
+        <td class="num"><code>6,735.1 GB/s (0.98× WIPED)</code></td>
+        <td class="num"><strong><code>6,636.6 GB/s (3.41× CREATED!)</code></strong></td>
+      </tr>
+      <tr>
+        <td>Control: <code>UTMASTG.2D</code> zeros (on NOISE)</td>
+        <td class="num"><code>134,217,728 / 134,217,728</code></td>
+        <td class="num"><strong><code>17,032.7 GB/s (2.49× OK)</code></strong></td>
+        <td class="num"><strong><code>7,584.6 GB/s (3.90× OK)</code></strong></td>
+      </tr>
+      <tr>
+        <td><code>2D UTMAREDG.ADD.BF16 / FP32 (+0.0 on Tier-0)</code></td>
+        <td class="num">—</td>
+        <td class="num"><code>6,711 / 6,826 (0.98–1.00×)</code></td>
+        <td class="num"><code>7,578 / 7,585 (3.90×)</code></td>
+      </tr>
+      <tr>
+        <td><code>1D UBLKRED.ADD.BF16 / REDG.ADD.FP32 (+0.0)</code></td>
+        <td class="num">—</td>
+        <td class="num"><code>6,865 / 6,904 (1.00–1.01×)</code></td>
+        <td class="num"><code>7,616 / 7,523 (3.92 / 3.87×)</code></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    With all <code>134,217,728</code> words verified (<code>0/134M</code> zeros before, <code>134,217,728/134,217,728</code> zeros after), zero artifact is possible. Slice-by-slice cold readback (<code>8 × 64 MiB</code>, <code>s0..s7 = 4,855–6,150 GB/s</code>) and the jump from <strong><code>3.40×</code> (Pass 1) → <code>3.76×</code> (Pass 2, <code>7,310.3 GB/s</code>)</strong> explain the exact hardware mechanism: SM120's L2-ROP compresses dirty atomic-RMW cache lines on writeback whenever all four 32 B sectors of a 128 B line coalesce to zero before eviction (identical across <code>UTMAREDG</code> <code>3.40×</code>, <code>UBLKRED</code> <code>3.27×</code>, and <code>REDG</code> <code>3.41×</code>). On B300, by contrast, regular <code>UTMASTG.2D</code> compresses cleanly to <code>2.49×</code> (<code>17.03 TB/s</code>), whereas <strong>every L2-atomic engine unconditionally clears comptags back to <code>0.98–1.01×</code></strong>.
+  </p>
+
+  <h3>FP32 <code>UTMAREDG</code> NOFTZ vs <code>REDG.FTZ</code> (<code>5/5</code> Subnormal Diffs), BF16 RN &amp; Contention Ceiling</h3>
+  <ul>
+    <li><strong>Silent FP32 Subnormal Divergence (<code>B300 == SM120</code>):</strong> Comparing 12 adversarial FP32 edge cases across <code>UTMAREDG(FLOAT32)</code>, <code>UTMAREDG(FLOAT32_FTZ)</code>, <code>UBLKRED.G.S.ADD.F32.RN</code>, and <code>REDG.E.ADD.F32.FTZ.RN</code> exposes <strong><code>5/5</code> subnormal divergences</strong> (<code>subn+0</code>, <code>0+subn</code>, <code>subn+subn</code>, <code>0x00400000+0x00400000 → 0x00800000</code>, and <code>0x00800001−0x00800000 → 0x00000001</code>). Both <code>UTMAREDG(FLOAT32)</code> and <code>UBLKRED</code> execute <strong>NOFTZ</strong> (<code>12/12</code> bit-exact match, preserving subnormals), whereas standard <code>atomicAdd</code> lowers to <code>REDG.E.ADD.F32.FTZ.RN</code> (flushing all 5 cases to <code>0x00000000</code>, matching <code>UTMAREDG(FLOAT32_FTZ)</code> <code>12/12</code>).</li>
+    <li><strong>BF16 <code>0.5-ULP</code> RN Tie-to-Even &amp; FP32 <code>MIN</code> Trap:</strong> Both chips pass <strong><code>6/6</code> BF16 <code>0.5-ULP</code> (<code>0x3B80</code>) round-to-nearest-even ties</strong> bit-for-bit (<code>3f80, 3f82, 3f81, 3f81, bf80, bf82</code>), while FP32 <code>UTMAREDG.MIN</code> hard-traps <strong><code>CUDA 715</code> (<code>cudaErrorIllegalInstruction</code>)</strong> on both B300 and SM120.</li>
+    <li><strong>Single-Thread Contention Parity (Extending <a href="b300-qfma4-w6a8-and-cluster-fabric.html">Note #009</a>):</strong> Using just 1 elected thread per CTA, <code>UTMAREDG</code> matches <code>UBLKRED</code> and full-warp <code>REDG</code> across all 10 tested ops, saturating L2 atomic ALUs at <strong><code>6.31 TB/s</code> (<code>L2_4MB</code>) / <code>6.22 TB/s</code> (<code>DRAM_256MB</code>)</strong> on B300 (<code>4.69×</code> faster than <code>ATOMG</code>) and <strong><code>3.98 / 3.92 TB/s</code></strong> on SM120 — though under extreme 4-tile <code>HOT_64KB</code> hot-spot contention, SM120's L2 atomic pipes (<code>4.02 TB/s</code>) edge out B300 (<code>3.25 TB/s</code>) by <code>+24%</code>.</li>
+  </ul>
+
+  <h2><span class="idx">05</span> Asymmetric Mirror Swizzle Traps, Pure-2D <code>1 row/tick</code> Width Law &amp; Honest <code>im2col</code> Attribution</h2>
+  <p>
+    Blackwell adds three new <code>128B</code> atom-swizzle descriptor modes (<code>ATOM_32B</code>, <code>ATOM_32B_FLIP_8B</code>, and <code>ATOM_64B</code>). Auditing every mode across <code>cuTensorMapEncodeTiled</code>, <code>UTMALDG</code>, <code>UTMASTG</code>, <code>UTMAREDG</code>, and <code>UTMAPF</code> uncovers a <strong>perfectly symmetric G→S vs S→G hardware trap pair</strong> — identical on both B300 and SM120 — where the driver silently returns <code>CUDA_SUCCESS (0)</code> and lets the kernel die at runtime with <code>CUDA 715</code>:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th><code>CUtensorMapSwizzle</code></th>
+        <th class="num"><code>w1</code> XOR</th>
+        <th><code>Encode</code></th>
+        <th><code>UTMALDG</code> (G→S)</th>
+        <th><code>UTMASTG</code> (S→G)</th>
+        <th><code>UTMAREDG</code> (S→G)</th>
+        <th><code>UTMAPF</code> (L2)</th>
+        <th>Verified <code>UTMASTG</code> Bijection &amp; BW (<code>B300 / SM120</code> Cold, Hot)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>SWZ_NONE</code></td>
+        <td class="num"><code>0x000000</code></td>
+        <td><code>0</code> (OK)</td>
+        <td><code>rc=0</code></td>
+        <td><code>rc=0</code></td>
+        <td><code>rc=0</code></td>
+        <td><code>rc=0</code></td>
+        <td><code>4096/4096</code> OK · <code>6,611 / 8,161</code> · <code>1,992 / 4,952 GB/s</code></td>
+      </tr>
+      <tr>
+        <td><code>SWZ_128B</code></td>
+        <td class="num"><code>0x006000</code></td>
+        <td><code>0</code> (OK)</td>
+        <td><code>rc=0</code></td>
+        <td><code>rc=0</code></td>
+        <td><code>rc=0</code></td>
+        <td><code>rc=0</code></td>
+        <td><code>4096/4096</code> OK · <code>1.002× / 1.000×</code> · <code>1.001× / 1.004×</code></td>
+      </tr>
+      <tr>
+        <td><code>SWZ_128B_ATOM_32B</code></td>
+        <td class="num"><code>0x086000</code></td>
+        <td><code>0</code> (OK)</td>
+        <td><code>rc=0</code></td>
+        <td><code>rc=0</code></td>
+        <td><code>rc=0</code></td>
+        <td><code>rc=0</code></td>
+        <td><code>4096/4096</code> OK · <code>1.005× / 1.002×</code> · <code>1.003× / 1.004×</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>SWZ_128B_ATOM_32B_FLIP_8B</code></strong></td>
+        <td class="num"><code>0x106000</code></td>
+        <td><strong><code>0</code> (OK!)</strong></td>
+        <td><strong><code>rc=0</code></strong></td>
+        <td><strong><code>TRAP 715!</code></strong></td>
+        <td><strong><code>TRAP 715!</code></strong></td>
+        <td><strong><code>rc=0</code></strong></td>
+        <td><strong>Mirror Trap #1:</strong> G→S Load + L2 Prefetch only!</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>SWZ_128B_ATOM_64B</code></strong></td>
+        <td class="num"><code>0x186000</code></td>
+        <td><strong><code>0</code> (OK!)</strong></td>
+        <td><strong><code>TRAP 715!</code></strong></td>
+        <td><strong><code>rc=0</code></strong></td>
+        <td><strong><code>rc=0</code></strong></td>
+        <td><strong><code>rc=0</code></strong></td>
+        <td><strong><code>4096/4096</code> EXACT!</strong> 64B XOR · <code>1.001×/1.000×</code> · <code>1.001×/1.003×</code></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    Bit-for-bit unswizzle verification on <code>UTMASTG</code> with <code>SWIZZLE_128B_ATOM_64B</code> confirms an exact <code>4096/4096</code> bijection (<code>0</code> OOB, <code>0</code> duplicates, <code>0</code> row errors) executing at full <code>1.000–1.003×</code> store speed: even rows map 16 B chunks identically (<code>[0, 4, 8, 12, 16, 20, 24, 28]</code>), while odd rows perform an exact 64 B half-row XOR swap (<strong><code>[16, 20, 24, 28, 0, 4, 8, 12]</code></strong>). Critically, <code>ATOM_64B</code> is <strong>S→G (<code>UTMASTG</code> + <code>UTMAREDG</code>) + <code>UTMAPF</code></strong> (trapping <code>rc=715</code> on <code>UTMALDG</code>), whereas <strong><code>ATOM_32B_FLIP_8B</code> is its exact hardware mirror</strong>: <strong>G→S (<code>UTMALDG</code>) + <code>UTMAPF</code></strong>, trapping <code>rc=715</code> on both <code>UTMASTG</code> and <code>UTMAREDG</code>.
+  </p>
+
+  <h3>Pure-2D Isolation of the Exact <code>1 row/tick</code> Inner-Width Law &amp; Honest <code>im2col 3×3</code> Attribution</h3>
+  <p>
+    At <code>128 B</code> inner box width, every supported swizzle, every rank from <code>1D</code> through <code>5D</code> (even degenerate <code>5D 128B×2×2×2×16</code>), and 4D <code>im2col (off 1,1)</code> execute at exact <strong><code>1.000×</code> parity</strong> with <code>1D_BULK</code>. Narrowing inner width below <code>64 B</code>, however, hits a hardwired TMA address-generator ceiling. Note first that <code>cuTensorMapEncodeTiled</code> rejects <code>2D_32B × 512</code> with <code>CUresult = 1</code> (<code>boxDim[1] &gt; 256</code> architectural limit). Holding total in-flight bytes constant at <strong><code>96 KiB/SM</code></strong> using pure <code>2D</code> tiles (<code>8 KiB × 12</code> stages and <code>4 KiB × 24</code> stages) alongside a <code>3D_128B × 64 × 2</code> rank control and a <code>1D_BULK (9-way CTA share)</code> control isolates both the exact width law and the true source of <code>im2col 3×3</code>'s speedup:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Mode (All held at <code>96 KiB/SM</code> in-flight)</th>
+        <th class="num">B300 Cold (<code>vs 1D</code>)</th>
+        <th class="num">B300 Hot-L2 (<code>vs 1D</code>)</th>
+        <th class="num">SM120 Cold (<code>vs 1D</code>)</th>
+        <th class="num">SM120 Hot-L2 (<code>vs 1D</code>)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>1D_BULK 16 KiB</code> (baseline)</td>
+        <td class="num"><code>7,222.8 (1.000×)</code></td>
+        <td class="num"><code>20,027.0 (1.000×)</code></td>
+        <td class="num"><code>1,969.7 (1.000×)</code></td>
+        <td class="num"><code>9,022.3 (1.000×)</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>1D_BULK 16 KiB</code> (9-way CTA share, <code>0%</code> OOB!)</strong></td>
+        <td class="num"><strong><code>18,326.6 (2.537×)</code></strong></td>
+        <td class="num"><strong><code>22,097.3 (1.103×)</code></strong></td>
+        <td class="num"><strong><code>8,394.3 (4.262×)</code></strong></td>
+        <td class="num"><code>8,806.4 (0.976×)</code></td>
+      </tr>
+      <tr>
+        <td><code>im2col 4D (3×3 conv)</code> (9-way + <code>~2.1%</code> border OOB)</td>
+        <td class="num"><code>20,836.4 (2.889×)</code></td>
+        <td class="num"><code>22,750.0 (1.136×)</code></td>
+        <td class="num"><code>8,339.6 (4.233×)</code></td>
+        <td class="num"><code>8,644.6 (0.963×)</code></td>
+      </tr>
+      <tr>
+        <td><code>2D_128B × 128</code> (<code>16 KiB</code>, 6 stages)</td>
+        <td class="num"><code>7,239.7 (1.002×)</code></td>
+        <td class="num"><code>20,100.9 (1.004×)</code></td>
+        <td class="num"><code>1,970.7 (1.000×)</code></td>
+        <td class="num"><code>8,990.4 (0.996×)</code></td>
+      </tr>
+      <tr>
+        <td><code>3D_128B × 64 × 2</code> (<code>16 KiB</code>, <strong>3D rank control</strong>)</td>
+        <td class="num"><code>7,250.5 (1.004×)</code></td>
+        <td class="num"><code>20,074.9 (1.002×)</code></td>
+        <td class="num"><code>1,970.4 (1.000×)</code></td>
+        <td class="num"><code>8,994.9 (0.997×)</code></td>
+      </tr>
+      <tr>
+        <td><code>2D_128B × 64</code> (<code>8 KiB</code>, 12 stages, pure 2D)</td>
+        <td class="num"><code>7,255.2 (1.004×)</code></td>
+        <td class="num"><code>20,200.4 (1.009×)</code></td>
+        <td class="num"><code>1,969.7 (1.000×)</code></td>
+        <td class="num"><code>9,293.9 (1.030×)</code></td>
+      </tr>
+      <tr>
+        <td><code>2D_64B × 128</code> (<code>8 KiB</code>, 12 stages, pure 2D)</td>
+        <td class="num"><code>6,917.0 (0.958×)</code></td>
+        <td class="num"><code>18,996.2 (0.949×)</code></td>
+        <td class="num"><code>1,972.7 (1.001×)</code></td>
+        <td class="num"><code>9,282.1 (1.029×)</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>2D_32B × 256</code> (<code>8 KiB</code>, pure 2D, <code>NONE / 32B</code>)</strong></td>
+        <td class="num"><strong><code>5,733 / 5,716 (0.793×)</code></strong></td>
+        <td class="num"><strong><code>9,542 / 9,559 (0.476×)</code></strong></td>
+        <td class="num"><code>1,928 / 1,926 (0.979×)</code></td>
+        <td class="num"><strong><code>5,168 / 5,168 (0.573×)</code></strong></td>
+      </tr>
+      <tr>
+        <td><code>3D_32B × 256 × 2</code> (<code>16 KiB</code>, <code>NONE / 32B</code>)</td>
+        <td class="num"><code>5,683 / 5,693 (0.788×)</code></td>
+        <td class="num"><code>9,557 / 9,556 (0.477×)</code></td>
+        <td class="num"><code>1,966 / 1,966 (0.998×)</code></td>
+        <td class="num"><code>5,173 / 5,172 (0.573×)</code></td>
+      </tr>
+      <tr>
+        <td><code>2D_128B × 32</code> (<code>4 KiB</code>, 24 stages, pure 2D)</td>
+        <td class="num"><code>7,247.1 (1.003×)</code></td>
+        <td class="num"><code>16,998.7 (0.849×)</code></td>
+        <td class="num"><code>1,968.4 (0.999×)</code></td>
+        <td class="num"><code>9,210.1 (1.021×)</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>2D_16B × 256</code> (<code>4 KiB</code>, pure 2D, <code>NONE</code>)</strong></td>
+        <td class="num"><strong><code>3,896.5 (0.539×)</code></strong></td>
+        <td class="num"><strong><code>4,791.3 (0.239× = 0.502×)</code></strong></td>
+        <td class="num"><code>1,508.6 (0.766×)</code></td>
+        <td class="num"><strong><code>2,587.1 (0.287× = 0.5006×)</code></strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    Two sharp quantitative laws fall directly out of this table. First, from <strong><code>64 B → 32 B → 16 B</code></strong>, Hot-L2 throughput halves with clockwork precision: <strong><code>18,996 → 9,542 → 4,791 GB/s</code></strong> on B300 (<code>0.502×</code> per step — matching <code>148 SMs × 2.02 GHz × {64, 32, 16} B</code> within <code>0.25%</code>!) and <strong><code>5,168 → 2,587 GB/s</code></strong> (<code>0.5006×</code>) on SM120, identically for <code>SWZ_NONE</code> and <code>SWZ_32B</code> and identically for pure 2D vs 3D (while <code>3D_128B×64×2 = 1.002× / 0.997×</code> rules out 3D rank). TMA's address-generation unit dispatches strictly <strong>1 row per tick</strong>, so narrow <code>≤ 32 B</code> inner boxes cannot even saturate B300 cold HBM3e (<code>5.73</code> and <code>3.90 TB/s</code>). Second, our <code>1D_BULK (9-way CTA share, 0% OOB)</code> control hits <strong><code>22,097 GB/s (1.103×)</code></strong> Hot-L2 on B300 (<code>18,327 GB/s = 2.537×</code> Cold), proving that <strong><code>~10.3%</code> of <code>im2col 3×3</code>'s <code>+13.6%</code> B300 Hot-L2 gain (<code>22,750 GB/s</code>) comes from 9-way concurrent CTA L2 broadcast/fan-out</strong>, and only <strong><code>~3%</code></strong> (matching true <code>~2.1%</code> 64×64 border OOB zero-padding) is border OOB bypass!
+  </p>
+
+  <figure class="fig">
+    <img src="../assets/figs/fig_tma_comp_and_swizzle_width.png" alt="Three-panel chart: Panel A shows 512 MiB (134,217,728-word) verified COMP_GENERIC=1 cold TMA readback speedup vs RAW: SM120 UTMAREDG.AND 0 creates 3.40x compression on pass 1 and 3.76x on pass 2 (UBLKRED 3.27x, REDG 3.41x, UTMAREDG.ADD 3.90x), while B300 wipes every single L2-atomic path to 0.98-1.01x even though UTMASTG.2D compresses cleanly to 2.49x. Panel B shows the pure-2D 1 row/tick inner-width law at 96 KiB/SM Hot-L2: 1D/3D/2D 128B sit at 1.00x (20.0-20.2 TB/s B300, 9.0-9.3 TB/s SM120), while 64B->32B->16B halves strictly by 0.502x on B300 (19.0->9.5->4.8 TB/s) and 0.5006x on SM120 (5.2->2.6 TB/s). Panel C shows the asymmetric mirror swizzle rc=715 trap matrix identical on B300 and SM120: ATOM_32B_FLIP_8B passes Encode/UTMALDG/UTMAPF and traps 715 on UTMASTG &amp; UTMAREDG, while ATOM_64B passes Encode/UTMASTG/UTMAREDG/UTMAPF and traps 715 on UTMALDG.">
+    <figcaption><strong>Figure 2.</strong> (A) Full-512MiB (<code>134,217,728</code>-word verified) <code>COMP_GENERIC=1</code> L2-atomic split: SM120 actively creates Tier-0 compression from verified <code>0/134M</code>-zero PRNG noise via <code>UTMAREDG.AND 0</code> (<code>3.40×</code> pass 1, <code>3.76×</code> pass 2), <code>UBLKRED.AND 0</code> (<code>3.27×</code>), and <code>REDG.AND 0</code> (<code>3.41×</code>), whereas B300 wipes every L2-atomic path to <code>0.98–1.01×</code> while preserving <code>UTMASTG.2D</code> compression (<code>2.49×</code>). (B) Pure-2D <code>1 row/tick</code> inner-width law at equal <code>96 KiB/SM</code> Hot-L2: <code>3D_128B×64×2</code> rules out 3D rank (<code>1.002× / 0.997×</code>), while <code>64 B → 32 B → 16 B</code> halves strictly by <code>0.502×</code> (B300) and <code>0.5006×</code> (SM120). (C) Asymmetric mirror swizzle <code>rc=715</code> trap matrix (<code>B300 == SM120</code>): both <code>ATOM_32B_FLIP_8B</code> and <code>ATOM_64B</code> return <code>CUDA_SUCCESS</code> from <code>cuTensorMapEncodeTiled</code> before trapping in opposite transfer directions.</figcaption>
+  </figure>
+
+  <h2><span class="idx">06</span> Clean-Room SASS Proofs, Production Rules &amp; Honest Boundaries</h2>
+  <p>
+    Every clean-room binary (<code>rt1–rt4</code> on both <code>sm_103a</code> and <code>sm_120a</code>) was audited via <code>cuobjdump --dump-sass</code> to confirm <code>0 B</code> stack frames, <code>0</code> spill instructions, and exact hardware instruction emission:
+  </p>
+
+<pre><span class="cm">; rt1_oob_l2promo_b300.sass (bench_oob_3d_kernel, 14 regs, 0 B stack/spills):</span>
+<span class="hi">ELECT</span> P0, URZ, PT ;                                      <span class="cm">/* 0x0000000000ff782f */</span>
+<span class="hi">UTMALDG.3D</span> [UR8], [UR4] ;                                <span class="cm">/* 0x00000008040075b4 */</span>
+
+<span class="cm">; rt2_utmapf_dualdie_b300.sass (paced_utmapf_kernel, 8 regs, 0 B spills):</span>
+<span class="am">UMOV</span> UR5, 0x120 ;                                        <span class="cm">/* 0x0000012000057882  L2::evict_first */</span>
+<span class="am">UMOV</span> UR5, 0x140 ;                                        <span class="cm">/* 0x0000014000057882  L2::evict_last  */</span>
+@!UP0 <span class="hi">UTMAPF.L2.2D</span> [UR4], [UR12] ;                       <span class="cm">/* 0x000000040c0085b8 */</span>
+@UP0  <span class="hi">UTMAPF.L2.2D</span> [UR6], [UR12], desc[UR8] ;            <span class="cm">/* 0x000008060c0005b8 */</span>
+
+<span class="cm">; rt3_utmaredg_comp_b300.sass (10–14 regs, 0 B spills — FP32 NOFTZ vs FTZ SASS proof!):</span>
+<span class="rd">REDG.E.ADD.F32.FTZ.RN.STRONG.GPU</span> desc[UR4][R2.64], R5 ;  <span class="cm">/* 0x00000005020079a6  FTZ!   */</span>
+<span class="hi">UBLKRED.G.S.ADD.F32.RN</span> [UR8], [UR5], UR4 ;               <span class="cm">/* 0x00000008050073bb  NOFTZ! */</span>
+<span class="hi">UBLKRED.G.S.AND</span> [UR4], [UR7], UR8 ;                      <span class="cm">/* 0x00000004070073bb */</span>
+<span class="hi">UTMAREDG.2D.AND</span> [UR8], [UR4] ;                           <span class="cm">/* 0x00000008040073b6 */</span>
+<span class="hi">UTMASTG.2D</span> [UR8], [UR4] ;                                <span class="cm">/* 0x00000008040073b5 */</span>
+
+<span class="cm">; rt4_swizzle_width_b300.sass (8–20 regs, 0 B spills):</span>
+<span class="hi">UTMALDG.2D</span> [UR12], [UR6] ;                               <span class="cm">/* 0x0000000c060075b4 */</span>
+<span class="hi">UTMALDG.3D</span> [UR8], [UR6] ;                                <span class="cm">/* 0x00000008060075b4 */</span>
+<span class="hi">UTMASTG.2D</span> [UR4], [UR8] ;                                <span class="cm">/* 0x00000004080073b5 */</span>
+<span class="hi">UTMAREDG.2D.ADD</span> [UR4], [UR8] ;                           <span class="cm">/* 0x00000004080073b6 */</span>
+<span class="hi">UTMAPF.L2.2D</span> [UR4], [UR6] ;                              <span class="cm">/* 0x00000004060075b8 */</span></pre>
+
+  <h3>Actionable Blackwell TMA Engineering Rules</h3>
+  <ol>
+    <li><strong>Set <code>L2_PROMOTION</code> per architecture on partial X-OOB tensors:</strong> Use <code>L2_NONE</code> on SM120 (avoiding the <code>2.18×</code> <code>L2_128B</code> penalty on narrow jagged tails) and explicit <code>L2_64B</code> on B300 (<code>+30%</code> at 192 B/row vs <code>L2_NONE</code>, aligning with companion <a href="blackwell-l1d-l2-replacement-na-rescue-and-ltc64b-power.html">Note #021</a>'s <code>L2::64B</code> sparse-gather rule). Never set <code>L2_256B</code> on narrow rows.</li>
+    <li><strong>Never rely on <code>UTMAPF</code> to populate B300 peer-die L2:</strong> On dual-die B300, <code>UTMAPF</code> warms strictly the target address's <em>home-die</em> L2 (<code>~300 cyc</code> local / <code>~685 cyc</code> remote over NV-HBI). Co-schedule CTAs on the home die for <code>~300 cyc</code> hits, pace bursts to stay inside <code>192 KiB/SM</code> (<code>128 KiB/SM</code> SM120), and attach <code>L2::evict_last</code> whenever pinning <code>≤ 8 MiB</code> (even at <code>P == 0</code>) or up to <code>48+ MiB</code> with <code>cudaLimitPersistingL2CacheSize</code>.</li>
+    <li><strong>Watch B300's chip-wide L2-atomic compression wipe &amp; FP32 NOFTZ split:</strong> On B300, do not run Split-K <code>UTMAREDG</code>/<code>UBLKRED</code>/<code>REDG</code> directly into a <code>COMP_GENERIC=1</code> tensor you expect to stay compressed — reduce in SMEM/uncompressed scratch and write back with <code>UTMASTG.2D</code> (<code>2.49×</code>). When matching <code>atomicAdd</code> bit-for-bit on FP32 subnormals, explicitly select <code>CU_TENSOR_MAP_DATA_TYPE_FLOAT32_FTZ</code> (not <code>FLOAT32</code>).</li>
+    <li><strong>Keep inner TMA box width <code>≥ 64 B</code> (ideally <code>128 B</code>):</strong> Narrow <code>32 B</code> or <code>16 B</code> inner rows trigger the exact <code>0.500×</code> <code>1 row/tick</code> ceiling on both chips, starving even cold HBM3e on B300.</li>
+    <li><strong>Enforce the asymmetric mirror swizzle rule at descriptor creation:</strong> Never trust <code>cuTensorMapEncodeTiled == CUDA_SUCCESS</code> for transfer-direction legality — guard <code>ATOM_32B_FLIP_8B</code> as G→S Load/Prefetch only and <code>ATOM_64B</code> as S→G Store/Reduce/Prefetch only.</li>
+  </ol>
+
+  <div class="callout amber">
+    <div class="callout-title">Honest Limitations, Methodological Guards &amp; <code>compute-sanitizer</code> Audit</div>
+    <p>
+      <strong>1. Single-row OOB bypass exception (<code>boxDim[1] == 1</code>):</strong> While <code>≥ 2</code>-row 100%-OOB loads take the <code>~355 / 434 cyc</code> fast bypass, single-row <code>256 B (64×1)</code> cold 100%-OOB loads remain at <code>632–686 cyc</code> (B300) / <code>870–917 cyc</code> (SM120) even inside a single 64 KiB page.<br>
+      <strong>2. Unpaced <code>UTMAPF</code> drops &amp; B300 hit-rate methodology:</strong> Issuing unpaced full-chip <code>UTMAPF</code> bursts faster than DRAM bandwidth causes hardware prefetch-queue drops; pacing to DRAM rate achieves 100% L2 admission. On dual-die B300, never use a flat <code>&lt; 750 cyc</code> L2 hit threshold (which misclassifies <code>~600 cyc</code> local HBM3e misses as hits); always classify Die-A vs Die-B tiles first (<code>&lt; 450 cyc</code> local / <code>&lt; 800 cyc</code> remote).<br>
+      <strong>3. B300 <code>37.5 W</code> HBM3e telemetry baseline:</strong> The <code>~3–4.5 W</code> gap below idle (<code>40.4–42.1 W</code>) is active-SM VRM/telemetry rail shift at <code>SM = 2,032 MHz</code> (matching zero-memory <code>pure_sm_alu</code> at <code>38.18 W</code> and <code>0%</code> Mem Util), not thermal cooling below idle.<br>
+      <strong>4. Clean-room <code>compute-sanitizer --tool memcheck</code> audit (B300 CUDA 13.3):</strong> All four clean-room B300 binaries (<code>rt1_oob_l2promo_b300</code>, <code>rt2_utmapf_dualdie_b300</code>, <code>rt3_utmaredg_comp_b300</code>, <code>rt4_swizzle_width_b300</code>) passed with <strong><code>0 errors</code></strong> (explicit negative-probe runs for <code>x_off=62</code>, FP32 <code>MIN</code>, and mirror swizzle <code>rc=715</code> traps were isolated into dedicated single-probe invocations).
+    </p>
+  </div>
+
+  <div class="post-nav">
+    <a href="../index.html">← all notes</a>
+    <a href="blackwell-l1d-l2-replacement-na-rescue-and-ltc64b-power.html">#021 · l1d/l2 fsm, ld.na rescue &amp; l2::64b power →</a>
+  </div>
+</article>
+
+<footer class="footer">
+  <div class="footer-inner">
+    <div>blackwellsmatter.com · #022 · 2026-12-13</div>
+    <div class="footer-links">
+      <a href="../index.html">notes</a>
+      <a href="../card.html?card=20">x-card</a>
+      <a href="https://github.com/kacper-daftcode/blackwell-isa">blackwell-isa</a>
+      <a href="https://github.com/kacper-daftcode/vLLM-Moet">vLLM-Moet</a>
+      <a href="mailto:kacper@daftcode.com">kacper@daftcode.com</a>
+    </div>
+  </div>
+</footer>
+<!--/email_off-->
+</body>
+</html>
