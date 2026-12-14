@@ -34,10 +34,10 @@
     </div>
     <!-- "Latest" and "Notes" are refreshed from the list below by assets/site.js -->
     <dl class="tb-meta">
-      <div><dt>Latest</dt><dd><a data-latest href="posts/blackwell-sass-pj-atlas-nvhbi-write-tax-and-tdp-inversions.html">#027 · 2026-12-13</a></dd></div>
+      <div><dt>Latest</dt><dd><a data-latest href="posts/blackwell-subinstruction-reuse-rf-pj-cache-cliffs-and-setd-switching.html">#028 · 2026-12-14</a></dd></div>
       <div><dt>Silicon</dt><dd>GB202 · GB100 · B300</dd></div>
       <div><dt>Encoding</dt><dd>128-bit SASS · 0 OPEX</dd></div>
-      <div><dt>Notes</dt><dd data-count>27 published</dd></div>
+      <div><dt>Notes</dt><dd data-count>28 published</dd></div>
       <div><dt>Status</dt><dd class="live"><span class="dot-live"></span>MEASURED</dd></div>
     </dl>
   </section>
@@ -88,10 +88,27 @@
   <section id="posts">
     <div class="sec-label">
       <span>field notes</span>
-      <span>27 published · newest first</span>
+      <span>28 published · newest first</span>
     </div>
 
     <div class="post-list">
+
+      <a class="post-item" href="posts/blackwell-subinstruction-reuse-rf-pj-cache-cliffs-and-setd-switching.html">
+        <div class="post-meta">
+          <div class="post-meta-left">
+            <span class="post-num">#028</span>
+            <span>2026-12-14</span>
+            <span class="post-topic">sm120 vs b300 · .reuse &amp; 26% 4nm rf share · ldgsts waw bug · memutil cache cliffs · set d tc shifter · 5–6% oos model</span>
+          </div>
+          <span class="post-metric">26% RF · 100% WAW · 5–6% OOS</span>
+        </div>
+        <h2 class="post-title">Blackwell Sub-Instruction Energy Physics: .reuse &amp; 4nm RF Share (26%, Not 84%), LDGSTS WAW Corruption, Cache-Policy Cliffs, Set D Barrel-Shifter Law &amp; 5–6% OOS Energy Model</h2>
+        <p class="post-excerpt">
+          Cross-GPU bare-metal sub-instruction energy forensics on <code>RTX PRO 6000</code> (<code>sm_120a</code> GPU 4, <code>400 W</code>) &amp; solo <code>HGX B300</code> (<code>sm_103a</code>, <code>1,100 W</code>, <code>memcheck = 0</code>): <code>.reuse</code> saves <code>−23.4..−27.5 pJ</code> (SM120) / <code>−21.0..−25.9 pJ</code> (B300) and RF writes cost <code>29–32 / 27.3 pJ</code>, proving realistic <code>δ_XOR = 0.50</code> 4nm RF share is only <strong><code>25.4–26.5%</code> (<code>FFMA</code>) / <code>29.5–31.0%</code> (<code>IADD3</code>)</strong> — shattering <strong>Bill Dally / MIT 6.S894</strong>'s 14nm <code>84%/99%</code> dogma by <code>&gt;3×</code>; pure <code>.reuse</code> boosts SM120 <code>400 W</code> TDP <strong><code>+276 MHz</code> (<code>+13.24%</code>, <code>−11.6% J</code>)</strong> at <code>0%</code> Δcyc (<code>+107 MHz</code> for 1 hit @ <code>δ=0.50</code>; <code>eee.reuse</code> beats <code>eee</code> <code>2.18×</code> &amp; <code>alt</code> <code>1.58×</code>); our <code>δ_XOR = 0.50</code> opcode atlas reconciles Note <code>#027</code> &amp; bare-metal <code>FHFMA</code> probes (<code>FFMA = 380–386 / 352–356</code>, <code>FHFMA = 319–338 / 316–333</code>, <code>SHFL = 868 / 780</code>, <code>LDC→LDCU</code> <code>3.5–109×</code>, <code>LDSM == LDS</code>); exposes a <strong>P0 <code>LDGSTS.E.BYPASS.128</code> single-buffered <code>wait_group 1</code> WAW bug silently corrupting <code>4,096/4,096</code> (<code>100%</code>) SMEM words</strong> (while double-buffered saves <code>−17.6% / −10.6% pJ/B</code>); proves L2 cache cliffs via NVML <code>MemUtil</code> (B300 bare <code>LDG.NA</code> <code>3.44×</code> cured <code>−68.1%</code> by <code>desc[0x16f]</code>, SM120 <code>STG.CS</code> <code>2.35×</code>, true local-L2 B300 <code>STG_L2 = 29,827 pJ</code> @ <code>18.5 MiB</code>) &amp; native <code>.256</code> width multipliers; isolates <code>0%</code>-zero finite-normal <code>Set D</code> vector <code>FFMA</code> (<code>+89.5%</code> B300 / <code>+28.9%</code> SM120 TDP, <code>mant8 &gt; exp8</code>) &amp; exact <code>ham = 0.5000</code> Tensor Core intra-K barrel-shifter switching (<code>+11.2%</code> SM120 / <code>+18.4%</code> B300 BF16 / <code>+25.1%</code> B300 FP8); and delivers honest fair <code>nvcc -O3</code> GEMM gains (<strong><code>+6.37% / −6.46% J</code></strong> SM120, <strong><code>+7.80% / −6.98% J</code></strong> B300) plus <strong><code>6.00% / 5.44%</code></strong> strictly held-out 14-kernel OOS MAPE (<code>4.2×</code> cut from <code>25.5% / 22.8%</code>).
+        </p>
+        <pre class="ascii-strip"><span class="dm">RF &amp; Cliffs:</span>   <span class="em">4nm RF Share 26% (not 84%) · .reuse +276 MHz @ 0% Δcyc</span> · <span class="rd">wg1 LDGSTS.BYPASS 100% WAW corrupt</span> · <span class="hi">B300 .NA 3.44×→−68%</span>
+<span class="dm">Set D &amp; OOS:</span>   <span class="hi">FFMA Set D +89.5% (+28.9% TDP)</span> · <span class="rd">ham=0.5000 TC Shifter +11.2/+18.4/+25.1%</span> · <span class="em">OOS MAPE 6.00% / 5.44% · GEMM +6.4/+7.8%</span></pre>
+      </a>
 
       <a class="post-item" href="posts/blackwell-sass-pj-atlas-nvhbi-write-tax-and-tdp-inversions.html">
         <div class="post-meta">

@@ -74,6 +74,7 @@
     <button class="tab-btn" data-card="23" onclick="setCard(23, this)">#025 · Async Fences, Litmus &amp; DSMEM</button>
     <button class="tab-btn" data-card="24" onclick="setCard(24, this)">#026 · GigaThread, TMEM CILP &amp; P+D</button>
     <button class="tab-btn" data-card="25" onclick="setCard(25, this)">#027 · SASS pJ, NV-HBI &amp; TDP</button>
+    <button class="tab-btn" data-card="26" onclick="setCard(26, this)">#028 · .reuse, RF pJ, Cache Cliffs &amp; Set D</button>
   </div>
   <div style="color: var(--dim);">Tip: append <code>?clean=1</code> for chrome-free 16:9 X screenshot</div>
 </div>
@@ -426,6 +427,18 @@ const CARDS = [
       ["+21% cyc → +4.8%", "3 TDP-WALL INVERSIONS", "SM120 UIMAD, RECOMP_R2 (+24%), POLY (+8%)", false],
     ],
     foot: "HGX B300 sm_103a (148 SM, 1,100 W) · RTX PRO 6000 sm_120a (188 SM, 400 W) · Read-Only NVML · 0 memcheck err · 2026-12-13"
+  },
+  {
+    credit: "note #028 · 26% 4nm rf share · ldgsts waw bug · memutil cache cliffs · set d barrel-shifter · 5–6% oos model",
+    title: "Blackwell Sub-Instruction Energy: 26% RF, LDGSTS WAW & Set D",
+    sub: "Falsifies 14nm 84%/99% RF dogma (26%/30% @ 4nm) · .reuse +276 MHz @ 0% Δcyc · wg1 BYPASS 100% WAW corrupt · B300 .NA 3.44×→−68% · ham=0.5000 TC +25.1% · 5–6% OOS MAPE",
+    cols: [
+      ["26% RF · +276 MHz", "4NM RF SHARE & .REUSE TDP", "25.4–26.5% FFMA / 29.5–31% IADD3 · +13.24% @ 0% Δcyc", true],
+      ["100% WAW · 3.44×", "LDGSTS BUG & CACHE CLIFFS", "wg1 BYPASS 4,096/4,096 corrupt · B300 .NA→−68% desc[0x16f]", false],
+      ["+89.5% · +25.1%", "0%-ZERO SET D & TC SHIFTER", "FFMA +89.5% (+28.9% TDP) · ham=0.5000 TC +11.2/+18.4/+25.1%", false],
+      ["6.00% · 5.44%", "14-KERNEL HELD-OUT OOS", "4.2× real OOS cut (25.5→6.0 / 22.8→5.4%) · GEMM +6.4/+7.8%", false],
+    ],
+    foot: "RTX PRO 6000 sm_120a (GPU 4, 400 W) · HGX B300 sm_103a (1,100 W, 0 memcheck err) · 2026-12-14"
   }
 ];
 
