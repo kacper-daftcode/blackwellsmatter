@@ -34,10 +34,10 @@
     </div>
     <!-- "Latest" and "Notes" are refreshed from the list below by assets/site.js -->
     <dl class="tb-meta">
-      <div><dt>Latest</dt><dd><a data-latest href="posts/blackwell-subinstruction-reuse-rf-pj-cache-cliffs-and-setd-switching.html">#028 · 2026-12-14</a></dd></div>
+      <div><dt>Latest</dt><dd><a data-latest href="posts/b300-tcgen05-ur-up-latency-y1-s12-collapse-and-physopt-superopt.html">#032 · 2026-12-15</a></dd></div>
       <div><dt>Silicon</dt><dd>GB202 · GB100 · B300</dd></div>
       <div><dt>Encoding</dt><dd>128-bit SASS · 0 OPEX</dd></div>
-      <div><dt>Notes</dt><dd data-count>28 published</dd></div>
+      <div><dt>Notes</dt><dd data-count>32 published</dd></div>
       <div><dt>Status</dt><dd class="live"><span class="dot-live"></span>MEASURED</dd></div>
     </dl>
   </section>
@@ -88,10 +88,78 @@
   <section id="posts">
     <div class="sec-label">
       <span>field notes</span>
-      <span>28 published · newest first</span>
+      <span>32 published · newest first</span>
     </div>
 
     <div class="post-list">
+
+      <a class="post-item" href="posts/b300-tcgen05-ur-up-latency-y1-s12-collapse-and-physopt-superopt.html">
+        <div class="post-meta">
+          <div class="post-meta-left">
+            <span class="post-num">#032</span>
+            <span>2026-12-15</span>
+            <span class="post-topic">hgx b300 sm_103a · tcgen05 ur/up 1c–10c · [y=1, s12..s15] collapse · 1,100 w tdp inversions · 6 superopt wins</span>
+          </div>
+          <span class="post-metric">1c–10c · [Y=1,S12] · −13.97%</span>
+        </div>
+        <h2 class="post-title">HGX B300 tcgen05 UR/UP Latency Law (1c–10c), Brand-New [Y=1, S12..S15] Hardware Collapse, 1,100 W TDP Inversions &amp; Certified physopt Superoptimization</h2>
+        <p class="post-excerpt">
+          Blind adversarial bare-metal verification on solo <code>HGX B300</code> (<code>sm_103a</code>, <code>1,100 W</code> TDP, <code>memcheck = 0</code>, <code>0 LDL/STL</code>): a <code>1,240</code>-variant isolated <code>cubit</code> bisection proves <code>100%</code> identical 5-tier latency cliffs across <code>UTCQMMA</code> (FP8), <code>UTCHMMA</code> (BF16) &amp; <code>UTCOMMA.4X</code> (FP4) — <strong><code>UMOV→tmem 1c</code>, <code>UMOV→gdesc lo/hi 2c</code>, <code>UIADD3/ULOP3/ULEA→gdesc 8c</code>, <code>UISETP→acc 9c</code>, <code>UISETP→@UPx guard 10c</code></strong> — and discovers a brand-new P0 silicon trap <strong><code>RD9_B300_Y1_STALL_GE12</code></strong> where <code>[Y=1, S12..S13]</code> executes as <code>≤ 1c</code> and <code>[Y=1, S14..S15]</code> collapses <strong><code>444/444</code></strong> at <code>W = 32</code> (mandating <code>≥ 12c</code> with strict <code>Y = 0</code> across both <code>operands_text</code> and <code>pred_guard</code>). Our anti-strawman audit kills unswizzled <code>ldtm_16x256b</code>'s <code>−13.37%</code> claim (<code>94.8%</code> was a 32-way SMEM bank-conflict artifact; fair XOR-swizzled <code>LDTM.32x32b</code> hits <strong><code>417.1 TF</code>, <code>−23.80%</code></strong> vs base and <strong><code>−12.11%</code></strong> vs unswizzled <code>16x256b</code>; true fair delta <code>−0.70%</code>, <code>sts64_split</code> collapses to <code>+0.02%</code> tie). Pre-warmed equilibrium Student's <code>t</code> testing certifies live <code>1,100 W</code> TDP ranking inversions on <code>R5</code> (<strong><code>+5.63% → −0.259%</code>, <code>p_t = 0.00342</code></strong>, <code>6×</code> AB/BA) and <code>4.6×</code> larger dual-pipe <code>cr5_r3_hyb2</code> (<strong><code>+0.875% → −1.187%</code>, <code>p_t = 0.00393</code></strong>) plus <code>15/16</code> stretcher disengagement (<code>r = 0.933 → 0.988</code>); certifies all 6 shared-buffer AB/BA superopt wins (<strong><code>sealed_moe_swiglu −13.97%</code>, <code>softmax_fa4 −11.58%</code>, <code>epilogue_fhfma −2.60% / −5.75% J</code>, <code>sealed_rmsnorm −2.06%</code>, <code>tc_fp8_gemm/flag1 −1.73% / −1.29%</code>, <code>mem_decode_hbm</code> vs <code>LDG.NA +5.45%</code></strong>); kills <code>PhysicsV2 G4</code> (<code>0.80</code> hack, 13 tuned constants); and holds <code>calibrated_hybrid_b300.json</code> for post-fix retraining (cutting Sealed RMSE <strong><code>3.97% → 2.45%</code></strong> with <code>0.00%</code> Top-1 regret once fair Fam 1 replaces the strawman).
+        </p>
+        <pre class="ascii-strip"><span class="dm">Soundness P0:</span>  <span class="hi">tcgen05 1c/2c/8c/9c/@UPx 10c</span> · <span class="rd">NEW [Y=1, S12..S15] 444/444 FAIL</span> · <span class="em">Safe: ≥12c strict Y=0</span>
+<span class="dm">TDP &amp; Wins:</span>    <span class="em">cr5_r3_hyb2 +0.88%→−1.19% (p_t=0.0039)</span> · <span class="hi">MoE −13.97% · FA4 −11.58% · Fair XOR 32x32b −23.80%</span> · <span class="dm">Hybrid retrain 3.97→2.45%</span></pre>
+      </a>
+
+      <a class="post-item" href="posts/blackwell-pcie-one-aperture-egress-asym-allreduce-and-nvdec-preemption.html">
+        <div class="post-meta">
+          <div class="post-meta-left">
+            <span class="post-num">#031</span>
+            <span>2026-12-15</span>
+            <span class="post-topic">sm120 vs b300 · one-pcie-aperture-egress law · asym {x8,x16,x16} allreduce · greenctx pareto crowns · 2-proc nvdec cilp &amp; persisting-l2 split</span>
+          </div>
+          <span class="post-metric">14.4× CE · 30.95 GB/s · −16.9% CILP</span>
+        </div>
+        <h2 class="post-title">Blackwell One-PCIe-Aperture-Egress Law, Asymmetric {x8, x16, x16} AllReduce, Green-Context Pareto Crowns &amp; Multi-Process NVDEC/L2 Preemption</h2>
+        <p class="post-excerpt">
+          Cross-GPU bare-metal PCIe Gen5 &amp; Media co-execution forensics on 3× NUMA-1 <code>RTX PRO 6000</code> (<code>sm_120a</code> GPUs <code>4, 5, 6</code>, <code>400 W</code>, CUDA 13.2) &amp; solo <code>HGX B300</code> (<code>sm_103a</code>, <code>7× NVDEC</code>, <code>1,100 W</code>, <code>0</code> memcheck errors, <code>477</code> Rule #19 NVML windows): proves the <strong>One-PCIe-Aperture-Egress Law</strong> below L2/CE convergence — falsifying "BAR1-only", "L2-only", &amp; "CE immune" as <code>BAR1+Host-DDR5</code> collapses <code>16×</code> (<code>2.83–3.33 GB/s</code>) and <code>CE(5→6)+SM(5→4)</code> drags CE itself down <strong><code>14.4×</code> (<code>56.5→3.92 GB/s</code>)</strong> while same-target <code>CE+SM</code> hits <code>53.59 GB/s</code>; 3-GPU <code>{x8, x16, x16}</code> <strong><code>AsymAltCycle</code></strong> hits <strong><code>30.95 GB/s</code> BusBW</strong> (<code>+9.4%</code> above GPU 4's <code>28.29 GB/s</code> x8 ceiling, <code>+12.1%</code> over optimal 8-chunk <code>Ring_CE</code>, <strong><code>+61.5%</code> FP32 / <code>+48.5%</code> BF16</strong> over honest persistent-spin-pool <code>Host_DDR5</code>), with <code>1.938 µs</code> BAR1 sync RTT &amp; <code>8.98 µs</code> real 3-OS-process IPC (<code>5.11 µs</code> persistent); <strong>CUDA 13.2 <code>GreenCtx (180+8 SMs)</code></strong> cures <code>TMA_8CTA</code> <code>−84.5%</code> starvation (<code>6.4× → 99.97 GB/s</code>), eliminates the <code>64 KB</code> SMEM carveout trap (<code>1,897.5 + 100.19 GB/s</code>), and <strong>strictly Pareto-dominates <code>CE_P2P</code> in BOTH metrics</strong>; exposes B300's catastrophic <strong>2-OS-process (no MPS) <code>map=1</code> CILP preemption cliff</strong> (<code>−16.89%</code> BF16 [<code>−245.6 TF</code>], <code>−15.94%</code> FP8 [<code>−441.4 TF</code>], <code>−18.77%</code> HBM3e [<code>−1,338 GB/s</code>], <code>−24.61%</code> iso-clock vs <code>0.00 pp</code> for <code>map=0</code>), reversed SM120 vs B300 DRAM QoS arbitration, <code>NVENC UHQ</code> starvation cured <code>1.83×–5.52×</code> via GreenCtx/multi-proc, and the <strong>Persisting-L2 split</strong> where <code>64 MiB</code> rescues SM120 to <code>+1.5%</code> while B300's <code>48 MiB</code> cap FAILS <code>0%</code> at <code>≥ 16 MiB map=1</code> (home-die pinning only; citing <code>#002/rtx-p2p</code>, <code>#014</code>, Local Inference Lab, vLLM PR <code>#39040</code>, NVIDIA Dynamo docs, &amp; <code>arXiv:2605.01187</code>).
+        </p>
+        <pre class="ascii-strip"><span class="dm">PCIe &amp; GreenCtx:</span> <span class="rd">CE+SM DIFF 14.4× · BAR1+Host 16×</span> · <span class="em">AsymAltCycle 30.95 GB/s (+9.4% &gt;x8)</span> · <span class="hi">GreenCtx 180+8 1,898+100.2 &gt; CE_P2P</span>
+<span class="dm">Media &amp; L2:</span>      <span class="rd">B300 2-Proc map=1 −16.9% TF / −18.8% HBM</span> · <span class="em">map=0 = 0.00 pp</span> · <span class="hi">Persisting L2: SM120 +1.5% vs B300 0% (≥16 MiB)</span></pre>
+      </a>
+
+      <a class="post-item" href="posts/blackwell-pdl-carveout-piling-conditional-switch-and-dispatch-physics.html">
+        <div class="post-meta">
+          <div class="post-meta-left">
+            <span class="post-num">#030</span>
+            <span>2026-12-15</span>
+            <span class="post-topic">sm120 vs b300 · pdl carveout cta-piling (+56 pp) · b300 pdl_launchord &gt; megavm · switch refuted 6/6 · isolated graph updates · 2.45% track g</span>
+          </div>
+          <span class="post-metric">+56 pp PDL · 746 µs B300 · 6/6 SWITCH</span>
+        </div>
+        <h2 class="post-title">Blackwell Dispatch Physics: PDL L1/SMEM Carveout CTA-Piling (+56 pp Cure), B300 PDL_LaunchOrd Beating MegaVM, Conditional SWITCH Refuted (6/6), Isolated Graph Updates &amp; 2.45% / 3.02% Track G Model</h2>
+        <p class="post-excerpt">
+          Cross-GPU clean-room dispatch forensics on <code>RTX PRO 6000</code> (<code>sm_120a</code>, GPU 5, <code>188 SMs</code>, driver <code>610.43.02</code>) &amp; dual-die <code>HGX B300</code> (<code>sm_103a</code>, <code>76 Die-0 + 72 Die-1</code>, driver <code>580.126.09</code>, <code>0 memcheck</code> errors, citing <strong>Together AI / AgentsPulse</strong>, <strong>Bojie Li</strong>, <strong>Dogacel</strong> &amp; <strong>NVIDIA CUDA 12.8 Blog</strong>): single-address <code>ATOMG</code> certifies exact <code>76+72</code> die split with interleaving at <code>G = 4 (2+2)</code>, zero <code>76→78</code> cliff, <code>1.92×</code> B300 <code>MegaVM</code> barrier home-die bimodality (<code>450.8 vs 867.1 ns</code>), and zero <code>4 KB</code> <code>c[0x0]</code> cliff to <code>32,764 B</code> (host-staging-bound <code>cuLaunchKernelEx</code> saves <code>−375 ns</code> SM120 / <code>−280 ns</code> GPU B300); <strong>Headline Q4 Law:</strong> L1/SMEM carveout mismatch collapses full-chip PDL <strong><code>−41.0%</code> (B300 <code>37×4</code> SMs) / <code>−13.8%</code> (SM120 <code>47×4</code> SMs)</strong>, cured <strong><code>+56.0 pp</code> at <code>16%</code> (B300, <code>+57.2 pp</code> at <code>10%/10%</code> matched)</strong> and <strong><code>+34.4 pp</code> at <code>33–50%</code> (SM120)</strong>, while proving <code>High_128r_96KB_256T</code> is SMEM-bin overflow (cured <code>≥ 50%</code> to <code>+16.65% / +12.5–18.8%</code>), NOT RF-blocked; <strong>Q5 64-kernel LLM decode flips winners across dies:</strong> stripping redundant <code>__threadfence()</code> (<code>CCTL.IVALL + MEMBAR</code>, <code>+397/+502 ns/k</code>) lets clean <code>PDL_Prog</code> beat <code>CUDA_Graph</code> on both chips (<code>499.1 vs 513.0 µs</code> SM120; <code>755.0 vs 767.7 µs</code> B300), and <strong>B300 <code>PDL_LaunchOrd_0B</code> (<code>746.2 µs</code> GPU / <code>753.4 µs</code> E2E) beats <code>Persistent_MegaVM</code> (<code>749.7 / 759.2 µs</code>)</strong> by avoiding 64 cross-die NV-HBI atomic barriers (while SM120 <code>MegaVM 493.7 µs</code> stays #1); <strong>Q2 Conditional <code>SWITCH(K=2..64)</code></strong> <code>O(1)</code> <code>7.8 / 13.9 µs</code> stall loses <code>6/6</code> to optimal <code>st.release.sys</code> zero-copy host polling (<code>−3.4%..−15.6%</code> SM120; <code>−10.7%..−27.0%</code> B300) and <code>6×–9×</code> to <code>MegaVM_Indirect</code>; <strong>Q3 isolated-handle updates</strong> prove pre-built <code>ExecUpdate_1Ptr</code> wins E2E across <code>N = 1..512</code> (<code>347.3/393.4 vs 376.3/510.0 µs</code>) and expose B300's <code>+51.5 → +267 ns/n</code> QMD cliff + permanent <code>+78 ns/n</code> handle degradation; and upgraded Track <code>G</code> <code>t_launch_ms()</code> hits <strong><code>2.45% (50.4 ns)</code> B300 &amp; <code>3.02% (38.2 ns)</code> SM120</strong> fresh 20-shape OOD MAPE.
+        </p>
+        <pre class="ascii-strip"><span class="dm">PDL &amp; Decode:</span>  <span class="em">Q4 Carveout Cure +56.0 pp B300 (16%) / +34.4 pp SM120 (33–50%)</span> · <span class="hi">B300 PDL_LaunchOrd 746.2 &lt; MegaVM 749.7 µs</span>
+<span class="dm">Route &amp; TrackG:</span> <span class="rd">SWITCH 7.8/13.9 µs Refuted 6/6 by ZeroCopy Host (−27%)</span> · <span class="hi">ExecUpdate_1Ptr #1 N=1..512</span> · <span class="em">Track G 2.45% / 3.02% OOD</span></pre>
+      </a>
+
+      <a class="post-item" href="posts/blackwell-a-stationary-b-streaming-transpose-and-special-value-physics.html">
+        <div class="post-meta">
+          <div class="post-meta-left">
+            <span class="post-num">#029</span>
+            <span>2026-12-15</span>
+            <span class="post-topic">sm120 vs b300 · a-stationary / b-streaming · tdp transpose inversion · 40b/36b/34b accumulators · mufu.ex2 |x| ≥ 128</span>
+          </div>
+          <span class="post-metric">208.5× B/A · +14.6% / −5.4% · |x|≥128</span>
+        </div>
+        <h2 class="post-title">Blackwell A-Stationary / B-Streaming Physics, Bit-Exact Transpose Inversion, Undocumented Accumulator Windows &amp; MUFU.EX2 |x| ≥ 128 Cliff</h2>
+        <p class="post-excerpt">
+          Cross-GPU bare-metal Tensor Core &amp; special-value forensics on <code>RTX PRO 6000</code> (<code>sm_120a</code> GPU 6, <code>400 W</code>) &amp; solo <code>HGX B300</code> (<code>sm_103a</code>, <code>1,100 W</code>, <code>364/364</code> ≥7.23 s NVML windows, <code>memcheck = 0</code>): proves <strong><code>A</code>-Stationary / <code>B</code>-Streaming is universal across Blackwell</strong> — B300 <code>tcgen05</code> hits <strong><code>29.1×</code> K-maj / <code>32.1×</code> MN-maj (<code>114×</code> spat/temp) / <code>93.4×</code> TMEM-A / <code>208.5×</code> A-Collector</strong> while SM120 warp-level MMAs hit <strong><code>2.55×</code> HMMA / <code>2.95×</code> OMMA.SF / <code>4.43×</code> QMMA.SF</strong> (<code>b_spatial +2,041.7 pJ</code> vs <code>b_temporal +181.9 pJ = 11.2×</code>); maps the bit-exact (<code>0/16,384</code>) B300 <code>1,100 W</code> TDP <code>C<sup>T</sup> = B<sup>T</sup> A<sup>T</sup></code> transpose boundary — <strong>Structured Row Sparsity wins everywhere (<code>+5.93% → +11.49%/+12.44% → +14.60%</code> uncapped <code>993 W</code> → <code>−387 W / +11.01%</code>)</strong> whereas <strong>Unstructured Elementwise Sparsity <code>≤ 50%</code> INVERTS AND HURTS (<code>−3.88%</code> @ <code>25%</code>, <code>−2.60%</code> @ <code>50%</code> E4M3, <code>−5.42%</code> @ <code>50%</code> BF16; <code>~60%</code> crossover, <code>+5.10%</code> @ <code>75%</code>)</strong>; proves <code>2:4</code> sparse collapse is 100% uniform-<code>B</code> (SM120 <code>−49.3% / +486 MHz</code>; B300 <code>+1.0</code> <code>−63.9%</code> beats NaN <code>−61.1%</code> by <code>−30.7 W</code> — ZERO NaN gating on B300!); isolates the ONE true cross-chip <code>E4M3 qNaN</code> RTL divergence (SM120 clock-gates <code>−33.0 W</code> below zero vs B300 <code>+22.7 W</code> <code>0x7fffffff</code> TMEM bit-weight) alongside identical NVFP4 scale physics (<code>−27.0/−17.5%</code> vs <code>−29.7/−15.5%</code>); certifies <code>2,116/2,116</code> cross-SKU RTL identity &amp; undocumented accumulators (<code>MXINT8 40b</code>, <code>MXFP4 K=96</code> unified <code>36b</code> [<code>−14.6% fJ/FLOP, +5.30% TDP</code>], <code>E0M3 34b</code>, <code>E3M4/FP8 26b</code>, <code>UE4M3 raw_exp = −6</code>, pairwise zero-gating, <code>QFMA4 0x27b</code>; crediting <code>sf-tensor</code> &amp; Microsoft <code>MMA-Sim</code>) + <code>0.00c</code> special-value timing &amp; B300 <code>15/16</code> clock-stretcher; and pins the universal <code>MUFU.EX2</code> LUT early-out comparator to <strong><code>|x| ≥ 128.0f</code> (<code>biased_exp ≥ 0x86</code>, <code>−24..−41 W</code> cliff)</strong> plus true causal FlashAttention <code>seq=1024/2048</code> 4-insn non-FTZ wrapper tax vs causal dilution.
+        </p>
+        <pre class="ascii-strip"><span class="dm">TC &amp; Transpose:</span> <span class="em">B/A 208.5× B300 · 4.43× SM120</span> · <span class="hi">Row-Sparse +5.9..+14.6%</span> · <span class="rd">Elem ≤50% INVERTS −2.6..−5.4%</span> · <span class="em">2:4 +1.0 beats NaN</span>
+<span class="dm">RTL &amp; MUFU:</span>     <span class="hi">MXINT8 40b · K=96 36b (−14.6% fJ/F) · E0M3 34b</span> · <span class="rd">EX2 Cliff |x| ≥ 128 (0x86)</span> · <span class="em">SM120 −33 W vs B300 +23 W qNaN</span></pre>
+      </a>
 
       <a class="post-item" href="posts/blackwell-subinstruction-reuse-rf-pj-cache-cliffs-and-setd-switching.html">
         <div class="post-meta">

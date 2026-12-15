@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>#032 HGX B300 tcgen05 UR/UP Latency Law (1c–10c), [Y=1, S12..S15] Hardware Collapse, 1,100 W TDP Inversions &amp; Certified physopt Superoptimization — blackwellsmatter.com</title>
+<meta name="description" content="Blind adversarial bare-metal verification on SOLO HGX B300 SXM6 AC (sm_103a, 148 SMs, 1,100 W TDP, compute-sanitizer memcheck = 0 errors, 0 LDL/STL spills): 1,240-variant single-producer cubit bisection across UTCQMMA (FP8), UTCHMMA (BF16), and UTCOMMA.4X (FP4) establishes the exact 5-tier tcgen05 latency law (UMOV-&gt;tmem 1c, UMOV-&gt;gdesc lo/hi 2c, UIADD3/ULOP3/ULEA-&gt;gdesc 8c, UISETP-&gt;acc 9c, UISETP-&gt;@UPx guard 10c) and uncovers a brand-new P0 B300 hardware trap where [Y=1, S12..S13] executes as &lt;=1c and [Y=1, S14..S15] collapses 444/444 at W=32; anti-strawman audit kills the -13.37% unswizzled ldtm_16x256b win (94.8% 32-way SMEM bank-conflict artifact; fair XOR-swizzled LDTM.32x32b hits 417.1 TF, -23.80% vs base / -12.11% vs unswizzled 16x256b, true fair delta -0.70%); pre-warmed thermal-equilibrium Student's t audit certifies live 1,100 W TDP ranking inversions on R5 (+5.63% -&gt; -0.259%, p_t=0.00342, 6x AB/BA) and cleaner dual-pipe cr5_r3_hyb2 (+0.875% -&gt; -1.187%, p_t=0.00393, 4.6x larger) plus 15/16 clock-stretcher disengagement (r=0.933-&gt;0.988); certifies all 6 shared-buffer AB/BA superopt wins (sealed_moe_swiglu -13.97%, softmax_fa4 -11.58%, epilogue_fhfma -2.60%/-5.75% J, sealed_rmsnorm -2.06%, tc_fp8_gemm/flag1 -1.73%/-1.29%, mem_decode_hbm vs LDG.NA +5.45%); and documents the PhysicsV2 G4 0.80 kill and calibrated_hybrid_b300.json retraining hold (Sealed RMSE 3.97%-&gt;2.45%, 0.00% Top-1 regret).">
+<link rel="stylesheet" href="../assets/style.css?v=3">
+<script src="../assets/site.js?v=3" defer></script>
+</head>
+<body>
+<!--email_off-->
+
+<header class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="../index.html">blackwellsmatter<span>.com</span></a>
+    <div class="nav-right">
+      <nav class="nav-links">
+        <a href="../index.html#posts" class="active">notes</a>
+        <a href="../index.html#tools">tools</a>
+        <a href="../card.html">cards</a>
+      </nav>
+      <div class="measured-pill"><span class="dot-live"></span>MEASURED</div>
+    </div>
+  </div>
+</header>
+
+<article class="article">
+  <div class="article-crumb"><a href="../index.html">← blackwellsmatter.com</a> / #032 · 2026-12-15</div>
+
+  <header class="article-head">
+    <div class="article-kicker">
+      <span>note #032 · tcgen05 ur/up 1c–10c law · [y=1, s12..s15] p0 collapse · 1,100 w tdp inversions · 6 certified b300 superopt wins</span>
+      <span>solo hgx b300 sm_103a (148 sms, 1,100 w tdp, 0 memcheck err, 0 spills) · blind adversarial audit</span>
+    </div>
+    <h1 class="article-title">HGX B300 <code>tcgen05</code> <code>UR/UP</code> Latency Law (<code>1c–10c</code>), Brand-New <code>[Y=1, S12..S15]</code> Hardware Collapse, <code>1,100 W</code> TDP Inversions &amp; Certified <code>physopt</code> Superoptimization</h1>
+    <p class="article-sub">Fresh-context blind adversarial verification on SOLO HGX B300 SXM6 AC (<code>sm_103a</code>, <code>compute-sanitizer --tool memcheck = 0 errors</code>, <code>0 LDL/STL</code> spills, <code>3×</code> SHA-256 bit-exact) · <code>1,240</code>-variant isolated <code>cubit sm103a</code> bisection proves identical 5-tier cliffs across <code>UTCQMMA</code> (FP8), <code>UTCHMMA</code> (BF16) &amp; <code>UTCOMMA.4X</code> (FP4): <code>UMOV→tmem 1c</code>, <code>UMOV→gdesc lo/hi 2c</code>, <code>UIADD3/ULOP3/ULEA→gdesc 8c</code>, <code>UISETP→acc 9c</code>, <code>UISETP→@UPx guard 10c</code> — plus discovers a brand-new P0 silicon trap where <code>[Y=1, S12..S13]</code> executes as <code>≤ 1c</code> and <code>[Y=1, S14..S15]</code> collapses <code>444/444</code> at <code>W = 32</code> · anti-strawman audit kills unswizzled <code>ldtm_16x256b</code>'s <code>−13.37%</code> claim (<code>94.8%</code> was a 32-way SMEM bank-conflict artifact; fair XOR-swizzled <code>LDTM.32x32b</code> hits <code>417.1 TF</code>, <code>−23.80%</code> vs base / <code>−12.11%</code> vs unswizzled <code>16x256b</code>, true fair delta <code>−0.70%</code>) · pre-warmed thermal-equilibrium Student's <code>t</code> audit certifies live <code>1,100 W</code> TDP ranking inversions on <code>R5</code> (<code>+5.63% → −0.259%</code>, <code>p_t = 0.00342</code>) &amp; <code>4.6×</code> larger dual-pipe <code>cr5_r3_hyb2</code> (<code>+0.875% → −1.187%</code>, <code>p_t = 0.00393</code>) plus <code>15/16</code> stretcher disengagement (<code>r = 0.933 → 0.988</code>) · certifies all 6 shared-buffer AB/BA superopt wins (<code>sealed_moe_swiglu −13.97%</code>, <code>softmax_fa4 −11.58%</code>, <code>epilogue_fhfma −2.60% / −5.75% J</code>, <code>sealed_rmsnorm −2.06%</code>, <code>tc_fp8_gemm/flag1 −1.73% / −1.29%</code>, <code>mem_decode_hbm</code> vs <code>LDG.NA +5.45%</code>) · kills <code>PhysicsV2 G4</code> (<code>0.80</code> hack) &amp; holds <code>calibrated_hybrid_b300.json</code> for post-fix retraining (Sealed RMSE <code>3.97% → 2.45%</code>, <code>0.00%</code> Top-1 regret)</p>
+    <div class="telemetry-grid">
+      <div><div class="t-val em">1c–10c · Y=1 Trap</div><div class="t-lbl">TCGEN05 UR/UP &amp; [Y=1, S12..S15]</div><div class="t-sub">UMOV 1c/2c · UDP ALU 8c · UP 9c/@UPx 10c · [Y=1, S12..S15] 444/444 FAIL</div></div>
+      <div><div class="t-val">−1.19% · −0.26%</div><div class="t-lbl">1,100 W TDP INVERSIONS (EXACT t)</div><div class="t-sub">cr5_r3_hyb2 +0.88%→−1.19% (p_t=0.0039) · R5 6× eq −0.26% (p_t=0.0034)</div></div>
+      <div><div class="t-val">−13.97% · −23.80%</div><div class="t-lbl">6 CERTIFIED WINS &amp; FAIR XOR LDTM</div><div class="t-sub">MoE −13.97% · FA4 −11.58% · FHFMA −2.60% · Fair XOR 32x32b −23.80%</div></div>
+      <div><div class="t-val">3.97% → 2.45%</div><div class="t-lbl">HYBRID RETRAIN HOLD &amp; G4 KILL</div><div class="t-sub">0.00% Sealed Top-1 regret · G4 0.80 killed · revives 6/21 dead TC feats</div></div>
+    </div>
+  </header>
+
+  <h2><span class="idx">01</span> Exact <code>1,240</code>-Variant <code>tcgen05</code> <code>UR/UP</code> Latency Law &amp; Brand-New <code>[Y=1, S12..S15]</code> P0 Collapse</h2>
+  <p>
+    Building a binary SASS superoptimizer (<code>physopt</code>) for datacenter Blackwell (<strong>HGX B300 SXM6 AC, <code>sm_103a</code>, <code>148 SMs</code>, <code>1,100 W</code> TDP</strong>) requires exact silicon soundness laws for fifth-generation Tensor Core instructions (<code>tcgen05.mma</code> → <code>UTCQMMA</code> FP8, <code>UTCHMMA</code> BF16, <code>UTCOMMA.4X</code> NVFP4, <code>UTCMMA</code>, <code>UTCBAR</code>). Unlike vector register scoreboards, uniform registers (<code>UR</code>) and uniform predicates (<code>UP</code>) feeding <code>tcgen05</code> descriptors (<code>gdesc[UR]</code>), TMEM addresses (<code>tmem[UR]</code>), accumulator-enable predicates, and instruction predicate guards (<code>@UPx</code>) rely on fixed control-word stall counts — where a single under-stalled control word causes <strong>silent numerical corruption</strong> with zero trap or hardware exception!
+  </p>
+  <p>
+    To measure the exact hardware latency without pipeline confounds, we compiled 6 minimal, trap-free <code>sm_103a</code> kernels covering <strong><code>UTCQMMA</code> (FP8 E4M3)</strong>, <strong><code>UTCHMMA</code> (BF16)</strong>, and <strong><code>UTCOMMA.4X</code> (NVFP4 <code>block16</code>)</strong> at both <strong><code>W = 1</code></strong> (<code>32</code> threads, <code>grid = 1</code>, <code>2</code> launches/pt) and <strong><code>W = 32</code></strong> (<code>1,024</code> threads, <code>grid = 148</code>, <code>3</code> launches/pt = <strong><code>444</code> CTA executions/pt</strong>, with Warps <code>1..31</code> concurrently hammering <code>PIPE_UDP</code> <code>UIMAD/UIADD3</code> loops). Using read-only <code>cubit sm103a</code>, we generated <strong><code>1,240</code> verified 0-offset-shift byte-patched variants</strong>, settling every non-tested register with <code>≥ 30c</code> (<code>[S15:-] NOP × 2+</code>) and placing a <strong>single isolated producer instruction</strong> at exact stall <code>d ∈ {1..15}</code> × yield bit <code>Y ∈ {0, 1}</code> directly before <code>UTC*MMA</code> (zero <code>ELECT</code> or intervening UDP instructions; every <code>(entry, case)</code> confirmed <code>ref_good ≠ ref_bad</code> across <code>96–128 / 128</code> distinct elements and <code>0</code> CTA self-diffs).
+  </p>
+
+  <p>
+    <strong>Remarkable silicon uniformity:</strong> every single one of <strong><code>UTCQMMA</code> (FP8)</strong>, <strong><code>UTCHMMA</code> (BF16)</strong>, and <strong><code>UTCOMMA.4X</code> (FP4)</strong> produced <strong><code>100.0%</code> identical pass/fail cliffs</strong> at both <code>W = 1</code> and <code>W = 32 (444 CTAs)</code> — revealing a clean <strong>5-tier stratified latency law (<code>1c / 2c / 8c / 9c / 10c</code>)</strong> alongside a <strong>brand-new P0 B300 hardware control-word trap at <code>[Y=1, S12..S15]</code></strong>:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Isolated Producer → Consumer (<code>UTCQMMA</code> / <code>UTCHMMA</code> / <code>UTCOMMA.4X</code>)</th>
+        <th><code>W=1, Y=0</code> (<code>d=1..15</code>)</th>
+        <th><code>W=1, Y=1</code> (<code>d=1..15</code>)</th>
+        <th><code>W=32 (444 CTAs), Y=0</code></th>
+        <th><strong><code>W=32 (444 CTAs), Y=1</code></strong></th>
+        <th class="num"><strong>Min Safe (<code>Y=0</code>)</strong></th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl">
+        <td><strong><code>a2</code>: <code>UISETP UP0 → @UP0 UTC*MMA</code></strong> <em>(predicated guard!)</em></td>
+        <td><code>1..9</code>: <strong>FAIL</strong> (<code>2/2</code>) · <strong><code>10..15</code>: PASS</strong></td>
+        <td><code>1..9</code>: FAIL · <code>10..11</code>: PASS · <strong><code>12..13</code>: FAIL</strong> · <code>14..15</code>: PASS</td>
+        <td><code>1..9</code>: FAIL (<code>9c</code>: <code>129–158/444</code>) · <strong><code>10..15</code>: PASS</strong></td>
+        <td><code>1..9</code>: FAIL (<code>9c</code>: <code>293–311/444</code>) · <code>10..11</code>: PASS · <strong><code>12..15</code>: <code>444/444</code> FAIL!</strong></td>
+        <td class="num"><strong><code>10c</code></strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>a1</code>: <code>UISETP UP0 → UTC*MMA ..., UP0</code></strong> <em>(acc operand)</em></td>
+        <td><code>1..8</code>: <strong>FAIL</strong> (<code>2/2</code>) · <strong><code>9..15</code>: PASS</strong></td>
+        <td><code>1..8</code>: FAIL · <code>9..11</code>: PASS · <strong><code>12..13</code>: FAIL</strong> · <code>14..15</code>: PASS</td>
+        <td><code>1..8</code>: FAIL (<code>8c</code>: <code>143–192/444</code>) · <strong><code>9..15</code>: PASS</strong></td>
+        <td><code>1..8</code>: FAIL (<code>8c</code>: <code>259–272/444</code>) · <code>9..11</code>: PASS · <strong><code>12..15</code>: <code>444/444</code> FAIL!</strong></td>
+        <td class="num"><strong><code>9c</code></strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>c1–c3</code>: <code>UIADD3 / ULOP3 / ULEA UR4 → gdesc[UR4]</code></strong></td>
+        <td><code>1..7</code>: <strong>FAIL</strong> (<code>2/2</code>) · <strong><code>8..15</code>: PASS</strong></td>
+        <td><code>1..7</code>: FAIL · <code>8..11</code>: PASS · <strong><code>12..13</code>: FAIL</strong> · <code>14..15</code>: PASS</td>
+        <td><code>1..7</code>: FAIL (<code>7c</code>: <code>106–186/444</code>) · <strong><code>8..15</code>: PASS</strong></td>
+        <td><code>1..7</code>: FAIL (<code>7c</code>: <code>286–342/444</code>) · <code>8..11</code>: PASS · <strong><code>12..15</code>: <code>444/444</code> FAIL!</strong></td>
+        <td class="num"><strong><code>8c</code></strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>b1–b2</code>: <code>UMOV UR4 / UR5 → gdesc[UR4]</code></strong> <em>(even <code>lo</code> &amp; odd <code>hi</code>!)</em></td>
+        <td><strong><code>1..15</code>: PASS</strong> (<code>[Y=0, S01]==2c</code>!)</td>
+        <td><code>1</code>: <strong>FAIL</strong> · <code>2..11</code>: PASS · <strong><code>12..13</code>: FAIL</strong> · <code>14..15</code>: PASS</td>
+        <td><strong><code>1..15</code>: PASS</strong></td>
+        <td><code>1</code>: <strong>FAIL (<code>444/444</code>)</strong> · <code>2..11</code>: PASS · <strong><code>12..13</code>: <code>444/444</code> FAIL!</strong> · <code>14..15</code>: PASS</td>
+        <td class="num"><strong><code>2c</code></strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>b3</code>: <code>UMOV UR20 → tmem[UR20]</code></strong> <em>(FP8 verified)</em></td>
+        <td><strong><code>1..15</code>: PASS</strong></td>
+        <td><strong><code>1..15</code>: PASS</strong></td>
+        <td><strong><code>1..15</code>: PASS</strong></td>
+        <td><strong><code>1..15</code>: PASS</strong></td>
+        <td class="num"><strong><code>1c</code></strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <figure>
+    <img src="../assets/figs/fig1_b300_tcgen05_ur_up_and_y1_s12_heatmap.png" alt="HGX B300 sm_103a exact 1,240-variant pass/fail silicon heatmap across d = 1..15 and Y in {0, 1} for all 5 tcgen05 producer tiers (1c, 2c, 8c, 9c, 10c), highlighting the brand-new B300 [Y=1, S12..S15] red collapse zone (444/444 FAIL)">
+    <figcaption><strong>Figure 1.</strong> <em>Left (A):</em> Yield OFF (<code>Y = 0, '-'</code>) exact 5-tier stratified silicon cliffs across <code>d = S01..S15</code> — <code>100.0%</code> identical across <code>UTCQMMA</code> (FP8), <code>UTCHMMA</code> (BF16), and <code>UTCOMMA.4X</code> (FP4) at both <code>W = 1</code> and <code>W = 32 (444 CTAs)</code>: <code>UMOV→tmem = 1c</code>, <code>UMOV→gdesc lo/hi = 2c</code> (<code>[Y=0, S01]</code> executes as <code>2c</code>), <code>UIADD3/ULOP3/ULEA→gdesc = 8c</code>, <code>UISETP→acc = 9c</code>, and <code>UISETP→@UPx guard = 10c</code>. Every point in the certified <code>[Y=0, S12..S15]</code> safe zone passes <code>444/444</code>. <em>Right (B):</em> Yield ON (<code>Y = 1, 'Y'</code>) at <code>W = 32 (444 CTAs)</code> exposes the brand-new P0 B300 hardware trap <strong><code>RD9_B300_Y1_STALL_GE12</code></strong>: <code>[Y=1, S12..S13]</code> executes as <code>≤ 1c</code> (<code>444/444</code> silent corruption even on <code>2c</code> <code>UMOV</code> and even at <code>W = 1</code>!), while <code>[Y=1, S14..S15]</code> collapses to <code>2–7c</code> under occupancy contention (passing <code>W = 1</code> and <code>UMOV</code>, yet failing <strong><code>444/444</code></strong> on <code>UIADD3/ULOP3/ULEA</code> and <code>UISETP</code> at <code>W = 32</code>!).</figcaption>
+  </figure>
+
+  <div class="callout amber">
+    <div class="callout-title">Three Critical Corrections &amp; Brand-New P0 Silicon Erratum (<code>RD9_B300_Y1_STALL_GE12</code>)</div>
+    <p>
+      <strong>1. Why Non-Isolated Probes Saw a Confounded <code>6c/7c</code> Cliff:</strong> When four back-to-back <code>UMOV</code>s sit between <code>UISETP UP3</code> and <code>ELECT + UTCQMMA</code>, Blackwell's <code>PIPE_UDP</code> 1-issue-per-2-cycle structural throughput (compare <a href="b300-halved-l1-icache-udp-port-and-16-bssy.html">Note #020</a>) silently injects <code>+2c</code> of hidden structural stalls on top of the nominal stall sum: nominal <code>6c + 2c = 8c</code> actual (<strong>FAIL</strong>) and nominal <code>7c + 2c = 9c</code> actual (<strong>PASS</strong>) — matching our exact isolated <code>8c FAIL / 9c PASS</code> law for <code>UISETP → acc</code>! That also explains why bumping an interior <code>UMOV</code> to <code>Y:S02</code> still failed (the extra stall was absorbed by <code>PIPE_UDP</code>'s 2c structural spacing), whereas bumping the final <code>UMOV</code> before non-UDP <code>ELECT</code> added <code>+1</code> real cycle (<code>8c → 9c</code>, PASS).<br>
+      <strong>2. <code>UMOV</code> Is <code>2c</code> — and the Highest Cliff Is <code>@UPx</code> (<code>10c</code>!), Missed by Operand-Only Guards:</strong> <code>UMOV URx → gdesc[URx]</code> (both even <code>lo</code> and odd <code>hi</code> <code>UR_{2k+1}</code>) needs only <strong><code>2c</code></strong>. The long-latency producers are general UDP ALU ops (<code>UIADD3/ULOP3/ULEA</code>: <strong><code>8c</code></strong>), <code>UISETP → acc</code> (<strong><code>9c</code></strong>), and <strong><code>UISETP → @UPx</code> predicated guard (<code>10c</code>!)</strong>. Any compiler verifier that scans only <code>x.operands_text</code> completely misses <code>x.pred_guard</code> (<code>@UPx</code>)!<br>
+      <strong>3. Brand-New P0 B300 Hardware Trap — <code>[Y=1, S12..S15]</code> Control-Word Collapse:</strong> Verified via <code>cubit.disassemble_frozen</code> round-trip (encoding is 100% faithful), on live B300 <code>sm_103a</code> silicon <strong><code>[Y=1, S12..S13]</code> executes as <code>≤ 1c</code></strong> (causing <code>100%</code> corruption <code>2/2</code> at <code>W=1</code> and <code>444/444</code> at <code>W=32</code> even on <code>2c</code> <code>UMOV</code>!), and <strong><code>[Y=1, S14..S15]</code> collapses to <code>2..7c</code> under occupancy contention</strong> (failing <code>444/444</code> on <code>8c–10c</code> UDP/<code>UISETP</code> producers at <code>W=32</code> despite passing at <code>W=1</code>!). By contrast, <strong><code>[Y=0, S10..S15]</code> (<code>'-'</code>) passes <code>444/444</code></strong> across every opcode and occupancy.
+    </p>
+  </div>
+
+<pre><span class="cm">// MANDATORY P0 B300 (sm_103a) COMPILER SOUNDNESS RULES (physopt/verify.py + post-S1_SCHED guard):</span>
+<span class="kw">Rule 1 · RD9_B300_TCGEN05_UR_UP_LATENCY (severity = "error", arch = "sm103a"):</span>
+  Consumers : UTCQMMA, UTCHMMA, UTCOMMA, UTCMMA, UTCBAR
+  Inspect   : <span class="hi">BOTH x.operands_text (expand gdesc[UR_k] -&gt; {UR_k, UR_{k+1}}) AND x.pred_guard (@UPx!)</span>
+  Cliffs    : UMOV-&gt;tmem=<span class="hi">1c</span> | UMOV-&gt;gdesc=<span class="hi">2c</span> | UIADD3/ULOP3/ULEA-&gt;gdesc=<span class="am">8c</span> | UISETP-&gt;acc=<span class="am">9c</span> | UISETP-&gt;@UPx=<span class="rd">10c</span>
+  Safe Floor: <span class="hi">&gt;= 12 cycles with STRICT Y = 0 ('-')</span> (e.g. [B------:R-:W-:-:S12], NEVER Y:S12!)
+
+<span class="kw">Rule 2 · RD9_B300_Y1_STALL_GE12 (NEW UNIVERSAL P0, severity = "error", arch = "sm103a"):</span>
+  Forbid ANY instruction with <span class="rd">yield_flag == True ('Y') AND stall &gt;= 12 (S12..S15)</span>:
+    • [Y=1, S12..S13] -&gt; executes as <span class="rd">&lt;= 1c</span>  (444/444 FAIL even on 2c UMOV &amp; W=1!)
+    • [Y=1, S14..S15] -&gt; collapses to <span class="rd">2..7c</span> (444/444 FAIL on UIADD3/ULOP3/ULEA/UISETP at W=32!)</pre>
+
+  <h2><span class="idx">02</span> Anti-Strawman Audit of <code>tc_bf16_gemm</code>: Killing the <code>−13.37%</code> <code>LDTM.16x256b</code> Illusion</h2>
+  <p>
+    A classic superoptimization pitfall is attributing a dramatic speedup to a Tensor Core or TMEM instruction swap when the real delta comes from an unswizzled shared-memory bank conflict in the baseline epilogue. Auditing an unswizzled BF16 <code>tcgen05</code> GEMM epilogue (<code>sEpi[128][64]</code> floats, <strong><code>256 B/row = 0 mod 128 B</code></strong>) caught exactly such a strawman: indexing <code>sEpi[row * 64 + blk * 32]</code> with <code>row = warp * 32 + lane</code> forces all 32 lanes of a warp onto the <strong>exact same SMEM bank (<code>32-way</code> bank conflict on <code>STS.128</code>)</strong>! Splitting into <code>32× STS.64</code> doubled the 32-way conflicted stores (creating an illusory <code>+27.29%</code> regression), while switching to <code>LDTM.16x256b + STS.64</code> happened to use a <code>(lane &amp; 3) * 2</code> column coordinate that cut bank conflicts <code>4×</code> (<code>32-way → 8-way</code>), fabricating an illusory <code>−13.31%</code> headline win inside a TMEM-underutilized <code>k_iters = 8</code> loop (<code>317.8 TFLOPS</code> vs <code>1,431 TFLOPS</code> peak)!
+  </p>
+  <p>
+    We built <strong>8 bit-identical variants</strong> (<code>attack2_bf16.cubin</code>, exact <code>3×</code> SHA-256 match <code>10530c8c7a0d</code>, <code>0 LDL/STL</code> spills, <code>0</code> extra SMEM for XOR-swizzled and <code>33–34 KiB ≤ 48 KiB</code> for padded strides <code>66/68</code>, <strong><code>compute-sanitizer memcheck = 0 errors</code></strong>) and ran <code>3×</code> interleaved AB/BA over <code>≥ 7.4 s</code> steady NVML windows (<code>|PollW − EngW| ≤ 1.19%</code>, <code>MemU = 0.0%</code>, <code>r = 0.9369–0.9372</code> <code>15/16</code> stretcher engaged):
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Variant (<code>attack2_bf16.cubin</code>, <code>k_iters = 8</code>, <code>0</code> Diffs, <code>0</code> Spills)</th>
+        <th>SMEM Epilogue Conflicts</th>
+        <th class="num"><code>us/w</code> (med)</th>
+        <th class="num"><code>TFLOPS</code></th>
+        <th class="num"><code>EngW</code></th>
+        <th class="num"><code>max|P−E|</code></th>
+        <th class="num"><code>ΔT</code> vs Unswiz Base</th>
+        <th><strong><code>ΔT</code> vs Fair XOR <code>32x32b</code> (<code>p_t, df=2</code>)</strong></th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>ev_unswiz_32x32b_sts128</code> <em>(unswizzled base)</em></td>
+        <td><strong>32-way</strong> (<code>stride=64</code>)</td>
+        <td class="num"><code>7.8130</code></td>
+        <td class="num"><code>317.8</code></td>
+        <td class="num"><code>667.4 W</code></td>
+        <td class="num"><code>0.39%</code></td>
+        <td class="num"><code>0.00%</code></td>
+        <td><strong><code>+31.23%</code> SLOWER</strong> (<code>p &lt; 1e-4</code>)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>ev_unswiz_16x256b_sts64</code> <em>(strawman "winner")</em></strong></td>
+        <td><strong>8-way</strong> (<code>stride=64</code>)</td>
+        <td class="num"><code>6.7733</code></td>
+        <td class="num"><code>366.6</code></td>
+        <td class="num"><code>732.9 W</code></td>
+        <td class="num"><code>0.89%</code></td>
+        <td class="num"><code>−13.31%</code></td>
+        <td><strong><code>+13.77%</code> SLOWER</strong> (<code>p &lt; 1e-4</code>)</td>
+      </tr>
+      <tr>
+        <td><code>ev_unswiz_32x32b_sts64</code> <em>(<code>sts64_split</code>)</em></td>
+        <td><strong>2× 32-way</strong></td>
+        <td class="num"><code>9.9447</code></td>
+        <td class="num"><code>249.7</code></td>
+        <td class="num"><code>585.3 W</code></td>
+        <td class="num"><code>0.19%</code></td>
+        <td class="num"><code>+27.29%</code></td>
+        <td><strong><code>+67.05%</code> SLOWER</strong> (<code>p &lt; 1e-4</code>)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>fair_swiz_32x32b_sts128</code></strong> <em>(XOR <code>c4^(row&amp;7)</code>)</em></td>
+        <td><strong>0-way</strong> (<code>STS.128</code> &amp; <code>LDS.128</code>)</td>
+        <td class="num"><strong><code>5.9532</code></strong></td>
+        <td class="num"><strong><code>417.1</code></strong></td>
+        <td class="num"><code>792.5 W</code></td>
+        <td class="num"><code>0.34%</code></td>
+        <td class="num"><strong><code>−23.80%</code></strong></td>
+        <td><strong>FAIR BASELINE (<code>0.00%</code>) — beats unswiz <code>16x256b</code> <code>−12.11%</code>!</strong></td>
+      </tr>
+      <tr>
+        <td><code>fair_swiz_32x32b_sts64</code> <em>(XOR <code>c4^(row&amp;7)</code>)</em></td>
+        <td>2-way on <code>STS.64</code> (half-warp)</td>
+        <td class="num"><code>6.1888</code></td>
+        <td class="num"><code>401.2</code></td>
+        <td class="num"><code>781.1 W</code></td>
+        <td class="num"><code>1.19%</code></td>
+        <td class="num"><code>−20.78%</code></td>
+        <td><code>+3.96%</code> (<code>p &lt; 1e-4</code>)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>fair_pad68_32x32b_sts128</code></strong> <em>(pad <code>stride=68</code>)</em></td>
+        <td><strong>0-way</strong>, 0 XOR ops (<code>LDS.128</code>)</td>
+        <td class="num"><strong><code>5.9609</code></strong></td>
+        <td class="num"><strong><code>416.6</code></strong></td>
+        <td class="num"><code>792.4 W</code></td>
+        <td class="num"><code>0.85%</code></td>
+        <td class="num"><strong><code>−23.71%</code></strong></td>
+        <td><code>+0.13%</code> (statistical tie)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>fair_pad66_32x32b_sts64</code></strong> <em>(pad <code>stride=66</code>)</em></td>
+        <td><strong>0-way</strong> <code>STS.64</code>, 0 XOR (<code>2×LDS.64</code>)</td>
+        <td class="num"><strong><code>5.9621</code></strong></td>
+        <td class="num"><strong><code>416.5</code></strong></td>
+        <td class="num"><code>796.7 W</code></td>
+        <td class="num"><code>0.93%</code></td>
+        <td class="num"><strong><code>−23.69%</code></strong></td>
+        <td><strong><code>+0.02%</code> vs <code>pad68</code></strong> (<code>p = 0.0698</code>, <strong>TIE!</strong>)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>fair_swiz_16x256b_sts64</code></strong> <em>(XOR <code>c4^((row&amp;3)&lt;&lt;1)</code>)</em></td>
+        <td><strong>0-way</strong> <code>STS.64</code> &amp; <code>LDS.128</code></td>
+        <td class="num"><code>5.9093</code></td>
+        <td class="num"><code>420.2</code></td>
+        <td class="num"><code>799.5 W</code></td>
+        <td class="num"><code>0.12%</code></td>
+        <td class="num"><code>−24.37%</code></td>
+        <td><strong><code>−0.70%</code></strong> vs <code>fair_swiz</code> / <code>−0.86%</code> vs <code>pad68</code> (<code>p = 0.0002</code>)</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <strong>Bottom line:</strong> <strong><code>94.8%</code> (<code>12.6 pp</code>)</strong> of the unswizzled <code>−13.31%</code> win was pure SMEM bank-conflict removal! Our fair 0-bank-conflict XOR-swizzled <code>LDTM.32x32b.x32 + STS.128</code> (<code>417.1 TFLOPS</code>) crushes the unswizzled baseline by <strong><code>−23.80%</code></strong> and beats unswizzled <code>ldtm_16x256b</code> (<code>366.6 TFLOPS</code>) by <strong><code>−12.11%</code></strong> (equivalently, unswizzled <code>16x256b</code> is <strong><code>+13.77%</code> slower</strong>!). Once bank conflicts are removed on both sides, <code>sts64_split</code> vs <code>STS.128</code> collapses from <code>+27.29%</code> to a <strong><code>+0.02%</code> tie (<code>p = 0.0698</code>)</strong>, and the true residual edge of <code>fair_swiz_16x256b_sts64</code> shrinks to <strong><code>−0.70%</code></strong> (<code>98</code> SM cycles out of <code>11,350</code>, strictly from combining 0-conflict <code>STS.64</code> — avoiding <code>STS.128</code>'s <code>7/8</code> throttle documented in <a href="blackwell-subinstruction-reuse-rf-pj-cache-cliffs-and-setd-switching.html">Note #028</a> — with <code>LDS.128</code> inside a TMEM-underutilized <code>k=8</code> loop, NOT from <code>LDTM.16x256b</code> outrunning <code>LDTM.32x32b</code>!).
+  </p>
+
+  <h2><span class="idx">03</span> Pre-Warmed <code>1,100 W</code> TDP Ranking Inversions (Exact Student's <code>t</code>) &amp; <code>15/16</code> Stretcher Disengagement</h2>
+  <p>
+    In <a href="blackwell-sass-pj-atlas-nvhbi-write-tax-and-tdp-inversions.html">Note #027</a>, we demonstrated that a candidate kernel with <em>more</em> static cycles can still beat a lower-cycle baseline in wall-clock time under a power cap by burning fewer picojoules per instruction and lifting steady TDP frequency (<code>f_eff</code>). Testing this ranking inversion on live B300 <code>1,100 W</code> TDP silicon caught <strong>two subtle metrology traps</strong> that any GPU benchmarking harness must avoid:
+  </p>
+  <ul>
+    <li><strong>Gaussian Z-Test Bug (<code>b300_metrology.py:1139</code>):</strong> Computing <code>p_val = math.erfc(|t_stat| / sqrt(2.0))</code> applies an infinite-<code>df</code> normal Z-test to a small <code>n = 4</code> paired AB/BA experiment (<code>df = 3, t_crit = 3.1824</code>). On a 4-round <code>R5 (ROUNDS=3)</code> run with <code>t = −3.0442</code>, the true two-sided Student's <strong><code>p_t = 0.05568 &gt; 0.05</code></strong> and the <code>95% t-CI = [−0.876%, +0.020%]</code> crosses zero! Always compute exact Student's <code>t(df = n − 1)</code>.</li>
+    <li><strong>Warm-Up Thermal Confound:</strong> Running Rounds 0–1 while die temperature climbs <code>50 → 58°C</code> inflates early steady deltas (<code>−0.60%, −0.72%</code>) before equilibrium settles at <code>60–62°C</code>.</li>
+  </ul>
+  <p>
+    Pre-warming B300 to <code>60–62°C</code> before Round 0 (<code>3× 12.7 s</code> pre-warm bursts) and running <strong><code>6×</code> paired AB/BA rounds</strong> (<code>8.08–8.11 s</code> steady windows, <code>mean ΔT = +0.14°C</code>, <code>|PollW − EngW| ≤ 1.07%</code> on <code>R=2, 3</code>, <code>MemU = 0.0%</code>, <code>0</code> bit diffs) with <strong>exact Student's <code>t</code></strong> proves the B300 <code>1,100 W</code> TDP sign-flip is <strong>100% genuine</strong> — and designing a cleaner dual-pipe candidate <strong><code>cr5_r3_hyb2</code></strong> (<code>4 UIMAD + 4 IMAD + 2 LDCU + .reuse</code>, <code>0</code> bit diffs, <code>0</code> memcheck errors, against an untouched <code>ptxas -O3</code> baseline) eliminates 31-warp <code>PIPE_UDP</code> overflow and unlocks a <strong><code>4.6×</code> larger TDP ranking inversion (<code>−1.187%</code>)</strong>:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Experiment (<code>0</code> Bit Diffs, <code>MemU = 0.0%</code>, Pre-Warmed)</th>
+        <th class="num">Burst <code>ΔWall</code> (<code>4×</code> AB/BA, <code>p_t</code>)</th>
+        <th class="num">Burst <code>ΔCyc</code></th>
+        <th class="num"><strong>Steady <code>ΔWall</code> (<code>95% t-CI</code>)</strong></th>
+        <th><strong>Steady <code>t (df)</code> &amp; EXACT <code>p_t</code></strong></th>
+        <th class="num">Steady <code>ΔCyc</code></th>
+        <th class="num">Steady <code>Δf_eff</code></th>
+        <th>Equilibrium <code>T</code> (<code>mean ΔT</code>)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>R5 (ROUNDS=2)</code> (<code>3×</code> AB/BA)</td>
+        <td class="num"><code>+0.856%</code> (<code>p_t=0.0858</code>)</td>
+        <td class="num"><code>+1.248%</code></td>
+        <td class="num"><code>−0.257%</code> <code>[−0.599,+0.086]</code> (<code>3/3</code>)</td>
+        <td><code>t = −3.225 (2)</code>, <code>p_t = 0.0842</code></td>
+        <td class="num"><code>+3.087%</code></td>
+        <td class="num"><code>+55.0 MHz</code></td>
+        <td><code>60.5°C</code> (<code>+0.21°C</code>)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>R5 (ROUNDS=3)</code> (<code>6×</code> AB/BA, Equilibrated)</strong></td>
+        <td class="num"><strong><code>+5.630%</code></strong> (<code>p_t=0.0118</code>)</td>
+        <td class="num"><code>+5.856%</code></td>
+        <td class="num"><strong><code>−0.259%</code></strong> <code>[−0.387,−0.132]</code> (<strong><code>6/6</code>!</strong>)</td>
+        <td><strong><code>t = −5.215 (5)</code>, <code>p_t = 0.00342</code></strong></td>
+        <td class="num"><code>+4.982%</code></td>
+        <td class="num"><strong><code>+84.4 MHz</code></strong></td>
+        <td><code>61.9°C</code> (<code>+0.14°C</code>)</td>
+      </tr>
+      <tr>
+        <td><code>R5 (ROUNDS=4)</code> (<code>3×</code> AB/BA)</td>
+        <td class="num"><code>+17.983%</code> (<code>p_t=0.00055</code>)</td>
+        <td class="num"><code>+16.188%</code></td>
+        <td class="num"><code>+5.133%</code> <code>[+5.010,+5.257]</code></td>
+        <td><code>t = +183.7 (2)</code>, <code>p_t = 0.00003</code></td>
+        <td class="num"><code>+16.052%</code></td>
+        <td class="num"><code>+151.4 MHz</code>*</td>
+        <td><code>60.7°C</code> (<code>+0.07°C</code>)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>Dual-Pipe <code>cr5_r3_hyb2</code></strong> (<code>4 UIMAD+4 IMAD+2 LDCU+.reuse</code>, <code>3×</code>)</td>
+        <td class="num"><strong><code>+0.875%</code></strong> (<code>p_t=0.0157</code>)</td>
+        <td class="num"><code>+1.520%</code></td>
+        <td class="num"><strong><code>−1.187%</code></strong> <code>[−1.506,−0.867]</code> (<strong><code>3/3</code>!</strong>)</td>
+        <td><strong><code>t = −15.90 (2)</code>, <code>p_t = 0.00393</code></strong></td>
+        <td class="num"><code>+1.349%</code></td>
+        <td class="num"><strong><code>+36.0 MHz</code></strong></td>
+        <td><code>58.3°C</code> (<code>r2: 60.0°C, −1.04%</code>)</td>
+      </tr>
+      <tr>
+        <td>Dual-Pipe <code>cr5_r4_hyb2</code> (<code>3×</code> AB/BA)</td>
+        <td class="num"><code>+3.845%</code> (<code>p_t=0.00919</code>)</td>
+        <td class="num"><code>+5.771%</code></td>
+        <td class="num"><code>+0.308%</code> <code>[+0.037,+0.579]</code></td>
+        <td><code>t = +4.896 (2)</code>, <code>p_t = 0.0393</code></td>
+        <td class="num"><code>+5.332%</code></td>
+        <td class="num"><code>+81.4 MHz</code></td>
+        <td><code>60.2°C</code> (<code>+0.25°C</code>)</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <em>*B300 <code>15/16</code> TC Clock-Stretcher Physics (<code>r = f_eff / f_NVML</code>):</em> At high V/f operating points (sub-TDP burst <code>tc_fp8_gemm</code>: <strong><code>r = 0.933</code></strong>; <code>793 W</code> fair swizzled <code>tc_bf16_gemm</code>: <strong><code>r = 0.937</code></strong>), B300's <code>15/16 = 0.9375</code> Tensor Core clock-stretcher stays engaged. Once steady <code>1,100 W</code> TDP droop lowers voltage/frequency (<code>tc_fp8_gemm</code> steady: <strong><code>r = 0.985–0.992</code></strong>; <code>R5 R=4 vec</code> at <code>1,450 MHz</code>: <strong><code>r = 0.986</code></strong>), the stretcher <strong>disengages</strong>! Crucially, on <code>R5 (R=4)</code>, lifting <code>udp_reuse</code>'s NVML clock back up to <code>1,665 MHz</code> <strong>re-engaged the <code>15/16</code> stretcher (<code>r = 0.942–0.949</code>)</strong> while <code>vec</code> remained disengaged at <code>1,450 MHz</code>, clipping <code>~6%</code> off <code>udp_reuse</code>'s NVML clock lift!
+  </p>
+
+  <h2><span class="idx">04</span> All 6 Certified Shared-Buffer Paired AB/BA B300 Superopt Wins &amp; NVML <code>|PollW − EngW|</code> Audit</h2>
+  <p>
+    Because HGX B300 is a dual-die package, allocating fresh <code>cuMemAlloc</code> buffers per variant can randomly place baseline vs candidate buffers on opposite dies, injecting cross-die NV-HBI latency variance that masks genuine wins (for example, turning <code>epilogue_fhfma/l2_hot</code> into non-significant <code>p_t = 0.49</code> and <code>sealed_moe_swiglu</code> into <code>p_t = 0.075</code>!). Eliminating cross-die allocation noise via <strong>shared-buffer paired AB/BA</strong> over <code>≥ 7.0 s</code> NVML windows (<code>3×</code> AB/BA, exact Student's <code>t</code>, <code>~250 ms/launch</code> loops) certified <strong>all 6 remaining B300 superopt families</strong> — strengthening <code>epilogue_fhfma</code> and <code>sealed_moe_swiglu</code> and confirming every regression trap:
+  </p>
+
+  <figure>
+    <img src="../assets/figs/fig2_b300_r5_tdp_inversion_and_superopt_wins.png" alt="Left top: Live B300 1,100 W TDP ranking inversions on pre-warmed R5 (+5.63% to -0.26%, p_t=0.0034) and cleaner dual-pipe cr5_r3_hyb2 (+0.88% to -1.19%, p_t=0.0039). Left bottom: B300 15/16 TC clock-stretcher disengagement (r = 0.933 to 0.988) and R5 R=4 re-engagement at 1,665 MHz. Right: All 6 certified shared-buffer AB/BA B300 superopt wins plus fair XOR-swizzled LDTM.32x32b (-23.80%) and certified traps (ex2_bf16x2 +0.63%, LDG.NA +5.45%)">
+    <figcaption><strong>Figure 2.</strong> <em>Top-Left (A1):</em> Pre-warmed thermal-equilibrium B300 <code>1,100 W</code> TDP ranking inversions using exact Student's <code>t</code>: <code>R5 (R=3)</code> (<code>6×</code> AB/BA, <code>61.9°C</code>) flips <strong><code>−5.89 pp</code></strong> from <code>+5.63%</code> burst to <strong><code>−0.26%</code> steady (<code>p_t = 0.00342</code>, <code>6/6</code>)</strong>, while cleaner dual-pipe <code>cr5_r3_hyb2</code> flips <strong><code>4.6×</code> larger</strong> from <code>+0.88%</code> burst to <strong><code>−1.19%</code> steady (<code>p_t = 0.00393</code>, <code>3/3</code>)</strong>. <em>Bottom-Left (A2):</em> B300 <code>15/16</code> TC clock-stretcher ratio (<code>r = f_eff / f_NVML</code>) steps from engaged (<code>r = 0.933</code> burst, <code>0.937</code> <code>793 W</code>) to disengaged at steady <code>1,100 W</code> TDP droop (<code>r = 0.985–0.992</code>), and re-engages on <code>R5 (R=4) udp_reuse</code> at <code>1,665 MHz</code> (<code>r = 0.942–0.949</code>). <em>Right (B):</em> All 6 certified shared-buffer paired AB/BA B300 superopt families, certified regression traps (<code>ex2_bf16x2 +0.63%</code>, bare <code>LDG.E.NA.128 +5.45%</code>), and fair XOR-swizzled <code>LDTM.32x32b</code> (<code>−23.80%</code> vs unswizzled base, <code>−12.11%</code> vs unswizzled <code>16x256b</code>).</figcaption>
+  </figure>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Family / Variant Pair (<code>0</code> Bit Diffs Unless Noted, Shared-Buffer AB/BA)</th>
+        <th class="num"><strong>Certified <code>ΔT</code> <code>[95% t-CI]</code></strong></th>
+        <th><strong>EXACT <code>p_t</code> (<code>df</code>)</strong></th>
+        <th class="num"><strong>Certified <code>ΔE</code></strong></th>
+        <th><code>max|P−E|</code> / <code>MemU</code></th>
+        <th>Verdict</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl2">
+        <td><strong><code>sealed_moe_swiglu</code> [Fam 7]: <code>credux_l2_64b</code> vs <code>base</code></strong></td>
+        <td class="num"><strong><code>−13.973%</code></strong> <code>[−16.89,−10.95]</code></td>
+        <td><strong><code>0.00283</code></strong> (<code>2</code>)</td>
+        <td class="num"><strong><code>−11.96%</code> J/B</strong></td>
+        <td><code>1.29%</code> / <code>0.0%</code></td>
+        <td><strong>CERTIFIED</strong> <em>(stronger!)</em></td>
+      </tr>
+      <tr>
+        <td><code>sealed_moe_swiglu</code> [Fam 7]: <code>full_b300_opt</code> vs <code>credux_l2_64b</code></td>
+        <td class="num"><strong><code>+1.348%</code></strong> <code>[+0.81,+1.89]</code> (<code>3/3</code>)</td>
+        <td><strong><code>0.00835</code></strong> (<code>2</code>)</td>
+        <td class="num"><code>+0.85%</code> J/B</td>
+        <td><code>0.62%</code> / <code>0.0%</code></td>
+        <td><strong>CERTIFIED</strong> <em>(gap real!)</em></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>softmax_fa4</code> [Fam 4]: <code>credux_max_f32</code> vs <code>base</code></strong></td>
+        <td class="num"><strong><code>−11.584%</code></strong> <code>[−19.18,−3.28]</code></td>
+        <td><strong><code>0.02755</code></strong> (<code>2</code>)</td>
+        <td class="num"><strong><code>−6.25%</code> J/B</strong></td>
+        <td><code>3.49%*</code> / <code>0.0%</code></td>
+        <td><strong>CERTIFIED</strong></td>
+      </tr>
+      <tr class="hl">
+        <td><code>softmax_fa4</code> [Fam 4]: <code>ex2_bf16x2_trap</code> vs <code>credux</code> (<code>2.42M</code> bd†)</td>
+        <td class="num"><strong><code>+0.634%</code></strong> <code>[−0.19,+1.47]</code> (<code>3/3</code>)</td>
+        <td><code>0.08040</code> (<code>2</code>)</td>
+        <td class="num"><code>+0.87%</code> J/B</td>
+        <td><code>1.62%*</code> / <code>0.0%</code></td>
+        <td><strong>CERTIFIED</strong> <em>(narrower trap)</em></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>epilogue_fhfma</code> [<code>l2_hot</code>, Fam 3]: <code>track_i_fhfma_reuse</code></strong></td>
+        <td class="num"><strong><code>−2.604%</code></strong> <code>[−3.84,−1.35]</code></td>
+        <td><strong><code>0.01241</code></strong> (<code>2</code>)</td>
+        <td class="num"><strong><code>−5.75%</code> J/B</strong></td>
+        <td><code>1.34%</code> / <code>0.0%</code></td>
+        <td><strong>CERTIFIED</strong> <em>(stronger!)</em></td>
+      </tr>
+      <tr>
+        <td><code>epilogue_fhfma</code> [<code>hbm_cold</code>, Fam 3]: <code>track_i_fhfma_reuse</code></td>
+        <td class="num"><strong><code>−0.316%</code></strong> <code>[−0.36,−0.27]</code></td>
+        <td><strong><code>0.00105</code></strong> (<code>2</code>)</td>
+        <td class="num"><strong><code>−1.88%</code> J/B</strong></td>
+        <td><code>1.38%</code> / <code>99.0%</code></td>
+        <td><strong>CERTIFIED</strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>sealed_rmsnorm_rope_gemv</code> [Fam 8]: <code>fhfma_bf16</code> vs <code>base</code></strong></td>
+        <td class="num"><strong><code>−2.059%</code></strong> <code>[−2.32,−1.80]</code></td>
+        <td><strong><code>0.00086</code></strong> (<code>2</code>)</td>
+        <td class="num"><strong><code>−4.30%</code> J/B</strong></td>
+        <td><code>0.84%</code> / <code>0.0%</code></td>
+        <td><strong>CERTIFIED</strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>tc_fp8_gemm</code> [Fam 2]: <code>sched_b300_flag1</code> [Burst <code>4×</code>]</strong></td>
+        <td class="num"><strong><code>−1.729%</code></strong> (<code>t = −11.81</code>)</td>
+        <td><strong><code>0.00130</code></strong> (<code>3</code>)</td>
+        <td class="num">—</td>
+        <td><code>r = 0.933</code> (<code>15/16</code> ON)</td>
+        <td><strong>CERTIFIED</strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>tc_fp8_gemm</code> [Fam 2]: <code>sched_b300_flag1</code> [Steady]</strong></td>
+        <td class="num"><strong><code>−1.285%</code></strong> <code>[−2.07,−0.50]</code></td>
+        <td><strong><code>0.01975</code></strong> (<code>2</code>)</td>
+        <td class="num"><strong><code>−0.77%</code> J/F</strong></td>
+        <td><code>1.84%*</code> / <code>0.0%</code> (<code>r=0.988</code>)</td>
+        <td><strong>CERTIFIED</strong></td>
+      </tr>
+      <tr>
+        <td><code>mem_decode_hbm</code> [Fam 6]: <code>ldg128_l2_64b_16f</code> vs <code>base</code> (<code>2.60 GiB</code>)</td>
+        <td class="num"><strong><code>−0.144%</code></strong> <code>[−0.15,−0.14]</code></td>
+        <td><strong><code>0.00008</code></strong> (<code>2</code>)</td>
+        <td class="num"><strong><code>−0.91%</code> J/B</strong></td>
+        <td><code>0.90%</code> / <code>100.0%</code></td>
+        <td><strong>CERTIFIED</strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>mem_decode_hbm</code> [Fam 6]: <code>ldg128_na_bare</code> vs <code>base</code></strong> (<code>0x981</code>)</td>
+        <td class="num"><strong><code>+5.447%</code></strong> <code>[+5.44,+5.45]</code></td>
+        <td><strong><code>&lt; 1e-6</code></strong> (<code>2</code>)</td>
+        <td class="num"><strong><code>+9.39%</code> J/B</strong></td>
+        <td><code>1.31%</code> / <code>100.0%</code></td>
+        <td><strong>CERTIFIED</strong> <em>(HBM trap!)</em></td>
+      </tr>
+      <tr>
+        <td>Interleaved <code>k_nop_baseline</code> controls (<code>nop0, nop1</code>)</td>
+        <td class="num"><code>287.2 W @ 37.4°C</code></td>
+        <td><code>283.8 W @ 34.0°C</code></td>
+        <td class="num">—</td>
+        <td><code>0.05% / 0.01%</code></td>
+        <td><strong>CERTIFIED</strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <em>† Precision note on <code>ex2_bf16x2_trap</code>:</em> intentionally reduced-precision BF16x2 exponential verified <code>max_abs_err = 1.64e-5 ≤ 2e-2</code> (<code>2.42M</code> bit diffs), yet still ran unanimously slower (<code>3/3</code>, <code>+0.634%</code> / <code>+0.87% J/B</code>) than bit-exact FP32 <code>credux_max_f32</code>. <em>*NVML <code>|PollW − EngW|</code> Audit:</em> Across <code>155</code> prior steady B300 windows (<code>0</code> windows <code>&lt; 6.8 s</code>, <code>0</code> L2 <code>MemUtil &gt; 0%</code> violations), <code>9/155</code> exceeded <code>1.5%</code> — 4 from <code>~150 Hz</code> EDPp governor oscillation aliasing <code>25 ms</code> polling on <code>R5/R=48</code> (<code>−5.43%..+4.37%</code>), 3 from rapid short launches on <code>epilogue_fhfma/l2_hot</code> (<code>+6.43%, +2.17%, −1.65%</code>), and 2 borderline (<code>−1.52%, −1.67%</code>). Extending per-launch loops to <code>~250 ms/launch</code> cut Batch 2 violations to <strong><code>0/30</code> (<code>max 1.31%</code>)</strong>, while a single isolated <code>3.49%</code> polling spike on <code>softmax_credux r1</code> confirms that <strong>hardware GSP energy integration (<code>EngW</code>) is strictly mandatory</strong> on B300.
+  </p>
+
+  <h2><span class="idx">05</span> Honest Audit of <code>PhysicsV2-B300</code> (Killing <code>G4</code>) &amp; <code>calibrated_hybrid_b300.json</code> Retraining Hold</h2>
+  <p>
+    Superoptimization cost models fail silently when empirical constants get mislabeled as parameter-free physics or when learned weights train on a strawman kernel family. Auditing both B300 modeling tiers line-by-line exposed two clear, actionable findings:
+  </p>
+  <ul>
+    <li><strong><code>PhysicsV2-B300</code> Is NOT "0 Learned Parameters" — and <code>G4</code> Hardcodes the Bank-Conflict Strawman:</strong> Line-by-line inspection of <code>b300_physics_v2_ablation.py:184–373</code> reveals <strong>13 post-hoc hand-fitted empirical multipliers</strong> tuned directly to Training Families 1–6 (<code>1.15, 0.5, 1.25, 1.65, 1.15, 1.055, 1.065, 1.70, 0.80, 0.11, 0.014, 1.075, 1.085</code>). Worse, <strong><code>0</code> of <code>G1..G6</code> ever fire on Sealed Families 7 &amp; 8</strong> (<code>max |PhysicsV2 − RD8| = 0.000000%</code>!), and <strong><code>G4</code> (<code>eff_cy *= 0.80</code> for <code>LDTM.16x256b + STS.64</code>) directly encodes the Family-1 32-way bank-conflict strawman</strong>! Evaluated on our fair 0-bank-conflict Attack #2 cubins, <code>PhysicsV2(G4)</code> mis-predicts <code>fair_swiz_16x256b</code> by <strong><code>−7.68 pp</code></strong> (<code>−8.38%</code> predicted vs <code>−0.70%</code> observed!) and <code>fair_pad66_32x32b_sts64</code> by <strong><code>+16.59 pp</code></strong> (<code>+16.61%</code> predicted vs <code>+0.02%</code> observed!). <strong>Action:</strong> keep structural physics fixes <code>G1</code>, <code>G2</code>, <code>G3</code>; <strong>strip <code>G4</code> completely</strong>; honestly document <code>G5/G6</code> multipliers as calibrated B300 <code>PhysicsDVFSParams</code> fields.</li>
+    <li><strong><code>calibrated_hybrid_b300.json</code> — Zero-Leakage &amp; Schema Parity Certified, Weights HELD for Post-Fix Retraining:</strong> <code>SEALED_FAMILIES</code> (<code>7, 8</code>) are strictly excluded from training pairs, scaling, and fits (<code>ridge_alpha = 120.0, gbdt_trees = 0</code> is genuinely the exact LOFO CV optimum on Families 1–6, whereas Sealed 7 &amp; 8 would favor <code>alpha = 240.0</code>, proving zero peeking), and <code>PairwiseLearnedPredictor.load()</code> achieves exact 21-feature parity with SM120. <strong>However, three defects block immediate merge:</strong> (1) <strong><code>6 / 21</code> features are completely dead (<code>sigma == 1.0</code>, weight <code>0.0</code>)</strong> — <code>d_w_bar_before_drain</code>, <code>d_w_shadow_theft_per_cy</code>, <code>inter_d_shadow_x_tdp</code>, <code>inter_d_tc_s02_alu</code>, <code>inter_d_qmma_s02_x_steady</code>, <code>inter_d_l2_ef_x_tc_full</code> — because training ran before adding <code>UTCHMMA/UTCQMMA</code> to <code>PIPE_TC</code> (leaving <code>w_has_tc == 0.0</code> everywhere!); (2) on Sealed 7 &amp; 8, RMSE (<code>3.97%</code> orig / <code>3.45%</code> shared-buf) is worse than <code>CycleOnly</code> (<code>2.65% / 2.38%</code>) and <code>PhysRD8</code> (<code>3.03%</code>), even though Top-1 regret is <strong><code>0.00%</code></strong> (vs <code>CycleOnly</code> <code>0.67%</code> mean / <code>1.35%</code> max on Family 7); and (3) training included the broken unswizzled <code>tc_bf16_gemm</code> strawman!</li>
+  </ul>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Training Regime (<code>ridge_alpha = 120, gbdt_trees = 0</code>)</th>
+        <th class="num">LOFO <code>CycleOnly</code> (RMSE / Sign / Top-1)</th>
+        <th class="num">LOFO <code>HybridB300</code> (RMSE / Sign / Top-1)</th>
+        <th class="num">Sealed 7&amp;8 <code>CycleOnly</code> (RMSE / Top-1)</th>
+        <th class="num"><strong>Sealed 7&amp;8 <code>HybridB300</code> (RMSE / Sign / Top-1)</strong></th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>A: Original</strong> <em>(with unswizzled <code>tc_bf16_gemm</code> strawman)</em></td>
+        <td class="num"><code>9.84% / 78.9% / 3.33%</code></td>
+        <td class="num"><code>9.99% / 83.1% / 2.92%</code></td>
+        <td class="num"><code>2.65% / 0.16%</code></td>
+        <td class="num"><code>3.97% / 82.3% / 0.00%</code></td>
+      </tr>
+      <tr>
+        <td><strong>B: Strawman Removed</strong> <em>(only <code>base</code> / <code>ldg_na</code> kept in Fam 1)</em></td>
+        <td class="num"><strong><code>7.18%</code></strong> <code>/ 80.0% / 0.89%</code></td>
+        <td class="num"><code>7.79% / 81.7% /</code> <strong><code>0.48%</code></strong></td>
+        <td class="num"><code>2.65% / 0.16%</code></td>
+        <td class="num"><code>4.02% / 82.3% / 0.00%</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>C: Replaced w/ Fair Swizzled/Padded Attack #2 Data</strong></td>
+        <td class="num"><code>8.37% / 78.7% / 0.89%</code></td>
+        <td class="num"><code>9.78% / 67.2% / 4.41%</code></td>
+        <td class="num"><code>2.65% / 0.16%</code></td>
+        <td class="num"><strong><code>2.45%</code></strong> <code>/ 82.3% /</code> <strong><code>0.00%</code></strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    Replacing the Family-1 bank-conflict strawman with our fair Attack #2 swizzled/padded B300 data immediately cuts out-of-family Sealed 7 &amp; 8 RMSE from <strong><code>3.97% → 2.45%</code></strong> — beating <code>CycleOnly</code> (<code>2.65%</code>) while preserving <strong><code>0.00%</code> Top-1 regret</strong> — while simultaneously exposing LOFO instability until <code>PIPE_TC</code> is fixed. Accordingly, <strong><code>calibrated_hybrid_b300.json</code> is explicitly held back from merge</strong> until retrained cleanly on Families 1–6 <em>after</em> Phase 3 lands the <code>PIPE_TC</code> and <code>LDG.NA</code> fixes!
+  </p>
+
+  <h2><span class="idx">06</span> Certified Phase-3 <code>physopt</code> Propagation Spec (Exact Patches Required Before Merge)</h2>
+
+<pre><span class="cm">// Certified 5-Item Phase-3 Patch Checklist for physopt (B300 sm_103a):</span>
+<span class="kw">1. physopt/verify.py [CORRECTED]:</span>
+   • Upgrade <span class="hi">RD9_B300_TCGEN05_UR_UP_LATENCY</span>: check BOTH <span class="hi">x.operands_text</span> (expand gdesc[UR_k]-&gt;{k,k+1})
+     AND <span class="hi">x.pred_guard</span> (@UPx 10c cliff!) on UTCQMMA/UTCHMMA/UTCOMMA/UTCMMA/UTCBAR; require &gt;=12c, <span class="hi">strict Y=0</span>.
+   • Add NEW P0 <span class="rd">RD9_B300_Y1_STALL_GE12</span> (severity="error", arch="sm103a"): ban ANY [Y=1, S12..S15]!
+   • Merge CERTIFIED <span class="hi">LDG.E.NA.128 __raw__ fallback decoder</span> (opcode 0x981 + mask 0x0c5e1d00).
+
+<span class="kw">2. physopt/features.py [CERTIFIED]:</span>
+   • Extend PIPE_TC with UTCHMMA/UTCQMMA/UTCMMA/UTCOMMA/UTCIMMA/UTCDMMA, map B300_PJ_DYN_WARP["UTCHMMA_{BF16,FP8}"]/4.0,
+     and include UTCQMMA in qmma_count (lines 43, 350, 765) -&gt; revives all 6/21 dead TC features!
+
+<span class="kw">3. physopt/model.py [CORRECTED]:</span>
+   • KEEP structural fixes <span class="hi">G1</span> (tcgen05 64c/128c + has_tc=True), <span class="hi">G2</span> (decoded LDG.E.NA/EF), <span class="hi">G3</span> (MUFU.EX2.BF16x2 trap).
+   • <span class="rd">STRIP G4 (eff_cy *= 0.80) COMPLETELY</span> (encodes bank-conflict strawman; breaks fair swizzled by -7.68 pp!).
+   • Disclose G5/G6 multipliers honestly as calibrated B300 PhysicsDVFSParams fields (NOT "0 learned params").
+
+<span class="kw">4. physopt/search.py [CERTIFIED + P0 GUARD]:</span>
+   • Fix line 2850 (IMAD.SHL.U32 Rt, Rsrc, 0x10000, RZ unpack idiom) &amp; line 3167 (drop conflicting flag_rule="1"
+     on sched_b300_wide_tensor); update post-S1_SCHED guard for @UPx + strict Y=0 (S12:-) + [Y=1, S12..S15] ban.
+
+<span class="kw">5. results/calibrated_hybrid_b300.json + metrology [HOLD &amp; RETRAIN]:</span>
+   • <span class="am">DO NOT MERGE</span> current weights; retrain cleanly on Families 1-6 AFTER Items 2-3 using fair Attack #2 Fam 1 data.
+   • Fix b300_metrology.py:1139 to use exact Student's t(df = n - 1) instead of math.erfc(|t|/sqrt(2)).</pre>
+
+  <h2><span class="idx">07</span> Adversarial Verification Hygiene, Prior-Art Links &amp; Honest Scope Boundaries</h2>
+  <div class="callout">
+    <div class="callout-title">Independent SOLO B300 Verification Matrix &amp; Honest Scope Boundaries</div>
+    <p>
+      <strong>1. Hardware &amp; Sanitizer Certification:</strong> Every single B300 measurement in this note ran 100% solo on <code>cold-face</code> HGX B300 (<code>sm_103a</code>) with cooperative <code>≤ 25 s</code> bursts and <code>≥ 2.2 s</code> inter-burst pauses, <strong><code>compute-sanitizer --tool memcheck = 0 errors</code></strong> across all new anti-strawman (<code>fair_swiz/fair_pad</code>) and dual-pipe (<code>cr5_r3_hyb2</code>) flagship binaries, <strong><code>0 LDL/STL</code></strong> spills and <strong><code>0</code> bit diffs</strong> (<code>3×</code> SHA-256 deterministic, except the intentionally reduced-precision <code>ex2_bf16x2_trap</code> at <code>max_abs_err = 1.64e-5</code>), interleaved <code>k_nop_baseline</code> controls (<code>287.2 W @ 37.4°C</code> / <code>283.8 W @ 34.0°C</code>), and clean idle exit confirmed at <code>0 MiB / 0% / 29°C / 184.20 W</code>.<br>
+      <strong>2. Prior-Art Continuity:</strong> Extends <a href="b300-halved-l1-icache-udp-port-and-16-bssy.html">Note #020</a> (B300 <code>PIPE_UDP</code> 1/2c throughput), <a href="blackwell-l1d-l2-replacement-na-rescue-and-ltc64b-power.html">Note #021</a> (B300 bare <code>LDG.E.NA</code> spill trap), <a href="blackwell-sass-pj-atlas-nvhbi-write-tax-and-tdp-inversions.html">Note #027</a> (SASS <code>pJ</code> atlas &amp; TDP inversions), <a href="blackwell-subinstruction-reuse-rf-pj-cache-cliffs-and-setd-switching.html">Note #028</a> (<code>STS.128</code> <code>7/8</code> BW throttle, <code>.reuse</code> &amp; <code>LDCU</code> energy), and <a href="b300-tcgen05-port-b-acollector-and-governor.html">Note #013</a> (B300 <code>tcgen05</code> governor dynamics) with exact <code>tcgen05</code> <code>UR/UP</code> soundness cliffs, the brand-new <code>[Y=1, S12..S15]</code> trap, and end-to-end B300 superoptimization.<br>
+      <strong>3. Honest Scope Boundaries:</strong> (a) <code>tc_bf16_gemm</code> Attack #2 runs at <code>k_iters = 8</code> (<code>417–420 TFLOPS</code>, TMEM-underutilized), where fair <code>16x256b + STS.64</code> holds only a <code>−0.70%</code> epilogue edge over fair XOR-swizzled <code>32x32b + STS.128</code> — NOT a <code>−13.37%</code> <code>LDTM</code> win; (b) <code>calibrated_hybrid_b300.json</code> weights are NOT production-ready until retrained post-<code>PIPE_TC</code> fix on fair Family-1 data; and (c) on B300, high-frequency EDPp governor oscillation (<code>~150 Hz</code>) can alias <code>25 ms</code> NVML polling, making hardware GSP <code>EngW</code> integration mandatory alongside exact Student's <code>t</code> inference.
+    </p>
+  </div>
+
+  <div class="post-nav">
+    <a href="../index.html">← all notes</a>
+    <a href="blackwell-subinstruction-reuse-rf-pj-cache-cliffs-and-setd-switching.html">#028 .reuse &amp; 26% 4nm rf share, ldgsts waw &amp; set d →</a>
+  </div>
+</article>
+
+<footer class="footer">
+  <div class="footer-inner">
+    <div>blackwellsmatter.com · #032 · 2026-12-15</div>
+    <div class="footer-links">
+      <a href="../index.html">notes</a>
+      <a href="../card.html?card=30">x-card</a>
+      <a href="https://github.com/kacper-daftcode/cubit">cubit</a>
+      <a href="https://github.com/kacper-daftcode/blackwell-isa">blackwell-isa</a>
+      <a href="https://github.com/kacper-daftcode/vLLM-Moet">vLLM-Moet</a>
+      <a href="mailto:kacper@daftcode.com">kacper@daftcode.com</a>
+    </div>
+  </div>
+</footer>
+<!--/email_off-->
+</body>
+</html>

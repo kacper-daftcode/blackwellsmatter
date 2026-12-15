@@ -75,6 +75,10 @@
     <button class="tab-btn" data-card="24" onclick="setCard(24, this)">#026 · GigaThread, TMEM CILP &amp; P+D</button>
     <button class="tab-btn" data-card="25" onclick="setCard(25, this)">#027 · SASS pJ, NV-HBI &amp; TDP</button>
     <button class="tab-btn" data-card="26" onclick="setCard(26, this)">#028 · .reuse, RF pJ, Cache Cliffs &amp; Set D</button>
+    <button class="tab-btn" data-card="27" onclick="setCard(27, this)">#029 · A-Stationary/B-Streaming, Transpose &amp; SV</button>
+    <button class="tab-btn" data-card="28" onclick="setCard(28, this)">#030 · PDL Carveout Piling, SWITCH &amp; Dispatch</button>
+    <button class="tab-btn" data-card="29" onclick="setCard(29, this)">#031 · PCIe Egress, Asym AllReduce &amp; NVDEC CILP</button>
+    <button class="tab-btn" data-card="30" onclick="setCard(30, this)">#032 · B300 tcgen05 UR/UP, [Y=1,S12] &amp; physopt</button>
   </div>
   <div style="color: var(--dim);">Tip: append <code>?clean=1</code> for chrome-free 16:9 X screenshot</div>
 </div>
@@ -439,6 +443,54 @@ const CARDS = [
       ["6.00% · 5.44%", "14-KERNEL HELD-OUT OOS", "4.2× real OOS cut (25.5→6.0 / 22.8→5.4%) · GEMM +6.4/+7.8%", false],
     ],
     foot: "RTX PRO 6000 sm_120a (GPU 4, 400 W) · HGX B300 sm_103a (1,100 W, 0 memcheck err) · 2026-12-14"
+  },
+  {
+    credit: "note #029 · a-stationary / b-streaming · b300 tdp transpose inversion · 40b/36b/34b accumulators · mufu.ex2 |x| ≥ 128",
+    title: "Blackwell A-Stationary/B-Streaming, Transpose & SV Physics",
+    sub: "Universal B/A law (208.5× B300 · 4.43× SM120) · Row-sparse +14.6% vs Elem ≤50% inversion (−5.4%) · MXINT8 40b / K=96 36b · EX2 cliff @ |x|≥128 (0x86)",
+    cols: [
+      ["208.5× · 4.43×", "A-STATIONARY / B-STREAMING", "B300 tcgen05 (29.1–208.5×) · SM120 HMMA/OMMA/QMMA (2.55–4.43×)", true],
+      ["+14.6% · −5.4%", "B300 TDP TRANSPOSE LAW", "Row-sparse +5.9..+14.6% (−387 W @100%) · Elem ≤50% INVERTS!", false],
+      ["40b · |x| ≥ 128", "ACCUMULATORS & EX2 CLIFF", "MXINT8 40b · K=96 36b (−14.6% fJ/F) · EX2 LUT cliff @ 0x86", false],
+      ["−33 W vs +23 W", "CROSS-CHIP qNaN & 0.00c SV", "SM120 gates qNaN · B300 0x7fffffff TMEM · 0.00c SV (≤0.016c)", false],
+    ],
+    foot: "RTX PRO 6000 sm_120a (GPU 6, 400 W) · SOLO HGX B300 sm_103a (1,100 W, 364/364 windows, memcheck = 0) · 2026-12-15"
+  },
+  {
+    credit: "note #030 · pdl carveout cta-piling (+56 pp) · b300 pdl_launchord > megavm · switch refuted 6/6 · isolated updates · 2.45% track g",
+    title: "Blackwell Dispatch Physics: PDL Carveout, B300 Flip & SWITCH",
+    sub: "Q4 Carveout cure +56 pp B300 (16%) / +34.4 pp SM120 (33–50%) · B300 PDL_LaunchOrd 746.2 < MegaVM 749.7 µs · ZeroCopy Host beats SWITCH 6/6 (−27%) · ExecUpdate_1Ptr #1 N=1..512 · 2.45%/3.02% OOD",
+    cols: [
+      ["+56.0 pp · +34.4 pp", "Q4 PDL CARVEOUT CURE", "B300 −41%→+15.0% @ 16% (10/10% +57.2 pp) · SM120 −13.8%→+20.9%", true],
+      ["746.2 vs 749.7 µs", "B300 DECODE #1 FLIP", "PDL_LaunchOrd_0B beats MegaVM · no-fence −32.2 µs CCTL.IVALL", false],
+      ["−27.0% · 6×–9×", "SWITCH REFUTED (6/6)", "ZeroCopy Host (5.10/6.82 µs) beats SWITCH (7.8/13.9) · MegaVM 0.92/1.51", false],
+      ["2.45% · 3.02%", "TRACK G FRESH OOD", "50.4 / 38.2 ns RMSE (6.4×/2.4×↓) · ExecUpdate_1Ptr #1 (N=1..512)", false],
+    ],
+    foot: "RTX PRO 6000 sm_120a (188 SMs, drv 610.43) · HGX B300 sm_103a (76+72 dual-die, 0 memcheck err) · 2026-12-15"
+  },
+  {
+    credit: "note #031 · one-pcie-aperture-egress law · asym {x8,x16,x16} allreduce · greenctx 180+8 · 2-proc nvdec cilp & persisting-l2 split",
+    title: "Blackwell PCIe Aperture Law, Asym AllReduce & NVDEC Preemption",
+    sub: "BAR1+SysMem 16× & CE+SM 14.4× collapse · AsymAltCycle 30.95 GB/s (+9.4% >x8) · GreenCtx 180+8 beats CE_P2P in BOTH · B300 2-Proc map=1 −16.9% TF / −18.8% HBM · Persisting L2 FAILS 0% on B300 ≥16M",
+    cols: [
+      ["14.4× · 30.95 GB/s", "ONE-APERTURE & ASYM ALLREDUCE", "CE drops 56.5→3.92 beside SM · +9.4% >x8 (+61.5/+48.5% SpinPool)", true],
+      ["1,898 + 100.2 GB/s", "GREENCTX 180+8 PARETO CROWN", "Cures 64 KB trap (−41%→−3.1%) & TMA8 6.4× · beats CE_P2P in BOTH", false],
+      ["−16.9% · −18.8%", "B300 2-PROC MAP=1 CILP CLIFF", "−245.6 TF BF16 / −441.4 TF FP8 / −1,338 GB/s HBM (map=0 = 0 pp)", false],
+      ["0% ≥16M · +1.5%", "PERSISTING-L2 SPLIT (B300/SM120)", "SM120 rescues 4–64M (+1.5%) · B300 home-die ONLY (0% ≥16M)", false],
+    ],
+    foot: "3× RTX PRO 6000 sm_120a (400 W, CUDA 13.2) · SOLO HGX B300 sm_103a (7× NVDEC, 1,100 W, 0 memcheck) · 2026-12-15"
+  },
+  {
+    credit: "note #032 · tcgen05 1c–10c law · [y=1, s12..s15] p0 collapse · 1,100 w tdp inversions · 6 b300 superopt wins",
+    title: "B300 tcgen05 1c–10c, [Y=1, S12] Trap & Superopt",
+    sub: "1,240-var bisection (UMOV 1c/2c, ALU 8c, UP 9c/@UPx 10c) · [Y=1,S12..S15] 444/444 FAIL · cr5_r3_hyb2 −1.19% TDP flip · MoE −13.97% · Fair XOR LDTM −23.80% · Hybrid 3.97→2.45%",
+    cols: [
+      ["1c–10c · Y=1 Trap", "TCGEN05 UR/UP & [Y=1, S12..S15]", "UMOV 1c/2c · ALU 8c · @UPx 10c · [Y=1,S12..S15] 444/444 FAIL", true],
+      ["−1.19% · −0.26%", "1,100 W TDP INVERSIONS (t-TEST)", "cr5_r3_hyb2 p_t=0.0039 · R5 6× eq p_t=0.0034 · r: 0.933→0.988", false],
+      ["−13.97% · −23.80%", "6 CERTIFIED WINS & FAIR XOR LDTM", "MoE −13.97% · FA4 −11.58% · FHFMA −2.60% · Fair 32x32b −23.80%", false],
+      ["3.97% → 2.45%", "HYBRID RETRAIN HOLD & G4 KILL", "0.00% Sealed Top-1 · G4 0.80 killed · revives 6/21 TC feats", false],
+    ],
+    foot: "SOLO HGX B300 sm_103a (148 SMs, 1,100 W TDP, 0 memcheck err, 0 spills) · 2026-12-15"
   }
 ];
 

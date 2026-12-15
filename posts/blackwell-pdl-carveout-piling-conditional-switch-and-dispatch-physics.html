@@ -1,0 +1,611 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>#030 Blackwell Dispatch Physics: PDL L1/SMEM Carveout CTA-Piling (+56 pp Cure), Dual-Die B300 PDL_LaunchOrd Beating MegaVM, Conditional SWITCH Refuted (6/6), Isolated Graph-Update Cliffs &amp; 2.45%/3.02% Track G Model — blackwellsmatter.com</title>
+<meta name="description" content="Cross-GPU clean-room dispatch forensics on NVIDIA RTX PRO 6000 Blackwell (sm_120a, GPU 5, 188 SMs, driver 610.43.02) and HGX B300 SXM6 AC (sm_103a, 76+72 dual-die 148 SMs, driver 580.126.09): single-address ATOMG certifies exact 76 Die-0 + 72 Die-1 split with dual-die interleaving at G=4 (2+2) and zero 76-&gt;78 cliff; B300 MegaVM_1Atom flips 1.92x by barrier home die (450.8 vs 867.1 ns); zero 4 KB c[0x0] cliff to 32,764 B with host-staging-bound cuLaunchKernelEx wins (-375 ns SM120 / -280 ns GPU B300); Q4 Blackwell L1/SMEM Carveout CTA-Piling Law (-41% B300 37x4 SMs / -13.8% SM120 47x4 SMs) cured +56.0 pp at 16% (B300, +57.2 pp at 10%/10% matched) and +34.4 pp at 33-50% (SM120), proving High_128r_96KB_256T is SMEM-bin overflow (cured >=50%) rather than RF-blocked; Q5 64-kernel LLM decode architecture flip where clean PDL_Prog beats CUDA_Graph on both chips (499.1 vs 513.0 us SM120; 755.0 vs 767.7 us B300 after stripping redundant __threadfence() CCTL.IVALL +397/+502 ns/k) and B300 PDL_LaunchOrd_0B (746.2 us GPU / 753.4 us E2E) beats Persistent_MegaVM (749.7 / 759.2 us) while SM120 MegaVM (493.7 us) stays #1; Q2 Conditional SWITCH(K=2..64) O(1) 7.8/13.9 us stall refuted 6/6 by optimal st.release.sys zero-copy host polling (-3.4..-15.6% SM120, -10.7..-27.0% B300) and 6x-9x by MegaVM_Indirect; Q3 isolated-handle 4-tier graph updates proving pre-built cuGraphExecUpdate_1Ptr wins E2E across N=1..512 (347.3/393.4 us vs Indirect_GPU 376.3/510.0 us) and exposing B300 +51.5-&gt;+267 ns/n QMD cliff + permanent +78 ns/n handle degradation; and upgraded Track G t_launch_ms() achieving 2.45% (50.4 ns) B300 &amp; 3.02% (38.2 ns) SM120 fresh 20-shape OOD MAPE.">
+<link rel="stylesheet" href="../assets/style.css?v=3">
+<script src="../assets/site.js?v=3" defer></script>
+</head>
+<body>
+<!--email_off-->
+
+<header class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="../index.html">blackwellsmatter<span>.com</span></a>
+    <div class="nav-right">
+      <nav class="nav-links">
+        <a href="../index.html#posts" class="active">notes</a>
+        <a href="../index.html#tools">tools</a>
+        <a href="../card.html">cards</a>
+      </nav>
+      <div class="measured-pill"><span class="dot-live"></span>MEASURED</div>
+    </div>
+  </div>
+</header>
+
+<article class="article">
+  <div class="article-crumb"><a href="../index.html">← blackwellsmatter.com</a> / #030 · 2026-12-15</div>
+
+  <header class="article-head">
+    <div class="article-kicker">
+      <span>note #030 · pdl carveout cta-piling (+56 pp) · b300 pdl_launchord &gt; megavm · switch refuted 6/6 · isolated graph updates · 2.45% track g</span>
+      <span>rtx pro 6000 sm_120a (gpu 5, 188 sms, drv 610.43) · hgx b300 sm_103a (76+72 dual-die, drv 580.126) · 0 memcheck err</span>
+    </div>
+    <h1 class="article-title">Blackwell Dispatch Physics: PDL L1/SMEM Carveout CTA-Piling (<code>+56 pp</code> Cure), B300 <code>PDL_LaunchOrd</code> Beating <code>MegaVM</code>, Conditional <code>SWITCH</code> Refuted (<code>6/6</code>), Isolated Graph Updates &amp; <code>2.45% / 3.02%</code> Track <code>G</code> Model</h1>
+    <p class="article-sub">Cross-GPU bare-metal dispatch forensics on single-die RTX PRO 6000 Blackwell (sm_120a, 188 SMs, PCIe Gen5 x16) &amp; dual-die HGX B300 SXM6 AC (sm_103a, 76 Die-0 + 72 Die-1 SMs) · single-address serialized ATOMG certifies exact 76+72 die split, dual-die interleaving at G=4 (2+2), zero 76→78 cliff &amp; 1.92× B300 MegaVM barrier home-die bimodality (450.8 vs 867.1 ns) · zero 4 KB c[0x0] cliff to 32,764 B with host-staging-bound cuLaunchKernelEx wins (−375 ns SM120 / −280 ns GPU B300) · Headline Q4 Law: L1/SMEM carveout mismatch collapses full-chip PDL −41% (B300 37×4 SMs) / −13.8% (SM120 47×4 SMs), cured +56.0 pp at 16% (B300, +57.2 pp at 10%/10% matched) &amp; +34.4 pp at 33–50% (SM120), while High_128r_96KB_256T is SMEM-bin overflow (cured ≥50%), NOT RF-blocked · Q5 64-kernel LLM decode flips winners across dies: dropping redundant __threadfence() (CCTL.IVALL + MEMBAR, +397/+502 ns/k) lets clean PDL_Prog beat CUDA_Graph on both chips (499.1 vs 513.0 µs SM120; 755.0 vs 767.7 µs B300), and B300 PDL_LaunchOrd_0B (746.2 µs GPU / 753.4 µs E2E) beats Persistent_MegaVM (749.7 / 759.2 µs) by avoiding 64 cross-die NV-HBI atomic barriers · Q2 Conditional SWITCH(K=2..64) O(1) 7.8/13.9 µs stall loses 6/6 to optimal st.release.sys zero-copy host polling (−3.4..−15.6% SM120; −10.7..−27.0% B300) &amp; 6×–9× to MegaVM_Indirect · Q3 isolated-handle 4-tier updates prove pre-built cuGraphExecUpdate_1Ptr wins E2E across N=1..512 (347.3/393.4 vs Indirect_GPU 376.3/510.0 µs) and expose B300 +51.5→+267 ns/n QMD cliff + permanent +78 ns/n handle degradation · Track G t_launch_ms() hits 2.45% (50.4 ns) B300 &amp; 3.02% (38.2 ns) SM120 fresh 20-shape OOD MAPE</p>
+    <div class="telemetry-grid">
+      <div><div class="t-val em">+56.0 pp · +34.4 pp</div><div class="t-lbl">Q4 PDL CARVEOUT CURE</div><div class="t-sub">B300 −41%→+15.0% @ 16% (10/10% +57.2 pp) · SM120 −13.8%→+20.9% @ 33–50%</div></div>
+      <div><div class="t-val">746.2 vs 749.7 µs</div><div class="t-lbl">B300 DECODE #1 FLIP</div><div class="t-sub">PDL_LaunchOrd_0B beats MegaVM (SM120: 493.7 vs 499.1) · no-fence −32.2 µs</div></div>
+      <div><div class="t-val">−27.0% · 6×–9×</div><div class="t-lbl">SWITCH REFUTED (6/6)</div><div class="t-sub">ZeroCopy Host (5.10/6.82 µs) beats O(1) SWITCH (7.8/13.9 µs) · MegaVM 0.92/1.51</div></div>
+      <div><div class="t-val">2.45% · 3.02%</div><div class="t-lbl">TRACK G FRESH OOD</div><div class="t-sub">50.4 / 38.2 ns RMSE (6.4×/2.4×↓) · ExecUpdate_1Ptr #1 E2E (N=1..512)</div></div>
+    </div>
+  </header>
+
+  <h2><span class="idx">01</span> Dual-Die <code>76+72</code> Placement, Empty Dispatch, <code>MegaVM</code> Home-Die Bimodality &amp; <code>32,764 B</code> <code>c[0x0]</code> Physics</h2>
+  <p>
+    Low-batch LLM decode kernels execute in single-digit microseconds, shifting end-to-end token latency from Tensor Core throughput directly onto GPU command-processor dispatch, Programmatic Dependent Launch (PDL), dynamic control flow, and CUDA Graph parameter updates. Pioneering systems analyses — <strong>Together AI / AgentsPulse</strong> on persistent megakernel VMs, <strong>Bojie Li (<code>ai-infra-book</code>)</strong> on CUDA launch/graph overhead, <strong>Dogacel</strong> on Hopper/Blackwell PDL overlap, and the <strong>NVIDIA CUDA 12.8 Blog</strong> on Conditional Graph <code>SWITCH</code> nodes — framed the modern dispatch design space, yet left Blackwell's single-die (<code>sm_120a</code>) vs dual-die NV-HBI (<code>sm_103a</code>) silicon laws unmeasured side-by-side.
+  </p>
+  <p>
+    We built <strong>12 clean-room CUDA probes</strong> across strictly isolated <strong>RTX PRO 6000 Blackwell (<code>sm_120a</code>, GPU 5, <code>188 SMs</code> single-die, <code>~2,875–2,915 MHz</code>, PCIe Gen5 x16, driver <code>610.43.02</code>)</strong> and <strong>HGX B300 SXM6 AC (<code>sm_103a</code>, GPU 0, <code>148 SMs</code> dual-die, <code>2,030 MHz</code>, driver <code>580.126.09</code>)</strong> with <strong><code>0</code> <code>LDL/STL</code> register spills</strong>, <strong><code>0</code> <code>LDG.E.CONSTANT</code> violations</strong>, <strong><code>0</code> numerical bit diffs</strong>, <code>≥ 4</code> interleaved AB/BA rounds, and <strong><code>compute-sanitizer --tool memcheck = 0 errors</code></strong> on B300 flagship Q4 &amp; Q5 binaries.
+  </p>
+
+<pre class="ascii-diagram"><span class="kw">B300 Dual-Die Placement &amp; Empty-Grid Dispatch Hierarchy (SM120 188 SMs | B300 76 Die-0 + 72 Die-1)</span>
+
+  B300 Single-Address Serialized ATOMG.E.ADD Die Classification:
+    • Silicon Split  : <span class="hi">76 Die-0 + 72 Die-1</span> (<span class="am">+458c</span> cross-die NV-HBI atomic latency gap)
+    • Interleaving   : <span class="hi">G = 1, 2</span> stay on Die 1 → dual-die starts at <span class="hi">G = 4 (2+2)</span> · G=8 (4+4) · <span class="hi">G=16 (12+4)</span>
+    • 76 → 78 Cliff  : <span class="hi">ZERO CLIFF</span> (567.5 → 567.3 ns — smooth GigaThread distribution!)
+
+  Empty-Grid Dispatch Latency (Full Chip: G = 188 SM120 | G = 148 B300):
+    Graph_PDL_LaunchOrd  : <span class="hi">255 ns</span> (SM120)  |  <span class="hi">413 ns</span> (B300)           ← fastest empty dispatch!
+    CUDA_Graph           : 441 ns (SM120)  |  593 ns (B300)           ← ~1,200–1,270 SM cycles on BOTH!
+    MegaVM_1Atom         : 549 ns (SM120)  |  <span class="am">1,038.9 / 1,085.2 ns</span>    ← B300 bimodal by barrier home die!
+      ↳ B300 G = 1 flip  :                    <span class="hi">450.8 ns</span> (Local Die 1) vs <span class="rd">867.1 ns</span> (Remote Die 0) = <span class="rd">1.92×</span>!
+      ↳ B300 G = 2048    :                    <span class="hi">1.936 ns/CTA</span> (516 M/s) vs <span class="rd">2.081 ns/CTA</span> (480 M/s, +7.5%)
+    GridSync (Coop)      :                 |  1,161.8 ns (B300)</pre>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Dispatch / Parameter-Bank / Large-Grid Probe</th>
+        <th class="num"><strong>SM120 (<code>sm_120a</code>, <code>188 SMs</code>)</strong></th>
+        <th class="num"><strong>B300 (<code>sm_103a</code>, <code>76+72 SMs</code>)</strong></th>
+        <th>Certified Silicon Mechanism</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl2">
+        <td><strong><code>Graph_PDL_LaunchOrd</code> (Empty Full Chip)</strong></td>
+        <td class="num"><strong><code>255 ns</code></strong></td>
+        <td class="num"><strong><code>413 ns</code></strong></td>
+        <td>Fastest hardware-queued dispatch; no explicit <code>ACQBULK</code> barrier</td>
+      </tr>
+      <tr>
+        <td><code>CUDA_Graph</code> (Empty Full Chip)</td>
+        <td class="num"><code>441 ns</code></td>
+        <td class="num"><code>593 ns</code> (<code>592.8 ns</code>)</td>
+        <td>Cycle-exact across both chips (<code>~1,200–1,270</code> SM cycles!)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>MegaVM_1Atom_SenseFlip</code> (<code>G = 1</code>)</strong></td>
+        <td class="num"><code>345.6 ns</code></td>
+        <td class="num"><strong><code>450.8</code> / <code>867.1 ns</code> (<code>1.92×</code>!)</strong></td>
+        <td><strong>B300 bimodal:</strong> Local Die 1 vs Remote Die 0 barrier allocation</td>
+      </tr>
+      <tr>
+        <td><code>MegaVM_1Atom_SenseFlip</code> (Full Chip / <code>G=2048</code>)</td>
+        <td class="num"><code>549 ns</code> / <code>2.080 ns/CTA</code></td>
+        <td class="num"><strong><code>1,038.9 / 1,085.2 ns</code></strong> · <strong><code>1.936 / 2.081</code></strong></td>
+        <td>B300 <code>G=2048</code>: <code>3,965.9 ns (516 M/s)</code> vs <code>4,261.8 ns (480 M/s)</code></td>
+      </tr>
+      <tr>
+        <td><code>c[0x0]</code> <code>32,764 B</code> (<code>EIATTR_PARAM_CBANK 0x7ffc0380</code>)</td>
+        <td class="num">Zero <code>4 KB</code> cliff</td>
+        <td class="num">Zero <code>4 KB</code> cliff</td>
+        <td>Full <code>32,764 B</code> hardware constant parameter bank certified</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>cuLaunchKernelEx</code> vs <code>cuLaunchKernel</code> (<code>32 KB</code>)</strong></td>
+        <td class="num"><strong><code>−375.4 ns</code></strong></td>
+        <td class="num"><strong><code>−280.3 ns</code> GPU / <code>−405.5 ns</code> submit</strong></td>
+        <td>SM120 Gen5 x16 vs x8 proves win is <strong>host-CPU staging-copy bound</strong></td>
+      </tr>
+      <tr>
+        <td><code>Graph_PDL_LaunchOrd</code> (<code>4 KB → 32 KB</code>)</td>
+        <td class="num"><strong>Flat <code>253.8 → 254.5 ns</code></strong></td>
+        <td class="num"><strong>Rises <code>423.7 → 545.9 ns</code></strong></td>
+        <td>B300 rises above <code>4 KB</code> (<code>423.7→478.6→509.2→545.9</code>), still <code>−28.9%</code> vs <code>Graph 767.8</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong>Q1c Large-Grid <code>G = 2048</code>: <code>Graph_PDL_Prog</code></strong></td>
+        <td class="num"><strong><code>+65.3%</code> slower vs Graph!</strong></td>
+        <td class="num"><strong><code>+71.5%</code> slower vs Graph!</strong></td>
+        <td>Per-CTA <code>ACQBULK</code> overhead doubles slope (<code>0.77/0.99</code> vs <code>0.38/0.45 ns/CTA</code>)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>Q1c Large-Grid <code>G = 2048</code>: <code>Graph_PDL_LaunchOrd</code></strong></td>
+        <td class="num"><strong><code>−14.0%</code> faster vs Graph!</strong></td>
+        <td class="num"><strong><code>−8.0%</code> faster vs Graph!</strong></td>
+        <td><strong>NEVER inverts at <code>G = 2048</code></strong> — strictly dominates <code>PDL_Prog</code> at large grids</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    Two subtle dual-die silicon properties emerge immediately on B300. First, probing distinct per-CTA addresses (<code>target + bid × 32</code>) hashes across both dies' L2 partitions and corrupts die classification; a <strong>single-address serialized <code>ATOMG.E.ADD</code></strong> probe recovers the exact physical silicon split of <strong><code>76 Die-0 + 72 Die-1</code> SMs (<code>+458c</code>)</strong> and proves GigaThread already interleaves across both dies at <strong><code>G = 4</code> (<code>2+2</code>)</strong> (<code>G = 1, 2</code> stay on Die 1; <code>G = 8</code> is <code>4+4</code>; <code>G = 16</code> is <code>12+4</code>) with zero launch cliff across <code>76 → 78</code> CTAs (<code>567.5 → 567.3 ns</code>). Second, pinning a persistent <code>MegaVM</code> barrier onto Local Die 1 vs Remote Die 0 shifts single-CTA barrier latency by <strong><code>1.92×</code> (<code>450.8 vs 867.1 ns</code>)</strong> and shifts <code>G = 2048</code> saturation throughput by <strong><code>+7.5%</code> (<code>1.936 vs 2.081 ns/CTA</code>)</strong>.
+  </p>
+
+  <h2><span class="idx">02</span> Headline Law (Q4): Blackwell L1/SMEM Carveout CTA-Piling &amp; Exact <code>0 B</code>-SMEM Cure Curves</h2>
+  <p>
+    Programmatic Dependent Launch (PDL) promises zero-bubble tail/prologue overlap between back-to-back kernels — yet enabling PDL naively on a full-chip boundary (<code>G ≥ SMs</code>) where a <code>0 B</code>-SMEM producer feeds a consumer requesting <code>≤ 16 KB</code> shared memory triggers a <strong>catastrophic regression</strong>: <strong><code>−41.0%</code> on B300 (<code>37×4 = 148</code> SMs)</strong> and <strong><code>−13.8%</code> on SM120 (<code>47×4 = 188</code> SMs)</strong>!
+  </p>
+  <p>
+    Why does PDL make a fast kernel pair up to <strong><code>41%</code> slower</strong>? Because GigaThread cannot co-schedule a primary CTA and a secondary CTA onto the same SM unless both kernels map to the <strong>same physical L1D/SMEM hardware carveout bin</strong> AND their combined dynamic/static SMEM fits inside that bin. When a <code>0 B</code>-SMEM producer defaults to the minimal-SMEM bin while its consumer requests a higher bin, the consumer is blocked from co-residency until an SM completely drains its primary CTAs — causing severe <strong>CTA piling</strong> across the chip!
+  </p>
+
+  <div class="callout">
+    <div class="callout-title">Certified Q4 Engineering Law — Exact <code>0 B</code>-SMEM <code>cudaFuncAttributePreferredSharedMemoryCarveout</code> Thresholds &amp; SMEM-Bin vs RF Rule</div>
+    <p>
+      <strong>1. Exact <code>0 B</code>-SMEM Producer Cure Thresholds (<code>0</code> bit diffs, <code>0</code> B300 memcheck errors):</strong> Setting the producer's <code>cudaFuncAttributePreferredSharedMemoryCarveout</code> snaps both kernels into the same L1/SMEM bin and unleashes massive co-resident PDL overlap:
+      <br>• <strong>B300 (<code>256 KB</code> L1/SMEM, <code>37×4</code> SMs):</strong> <code>0%..12%</code> FAIL in the mismatch bin (<code>−41.0%</code>); crossing <strong><code>16%</code></strong> triggers a <strong><code>+56.0 pp</code> swing to <code>+15.03%</code></strong>! Even better, matching <strong>BOTH producer and consumer to <code>10% / 10%</code></strong> hits <strong><code>+15.65%</code> (<code>+57.2 pp</code> swing!)</strong> while preserving peak L1D capacity!
+      <br>• <strong>SM120 (<code>128 KB</code> L1/SMEM, <code>47×4</code> SMs):</strong> <code>0%, 16%, 25%</code> all FAIL in the mismatch bin (<code>−13.8%</code>); crossing <strong><code>33%–50%</code></strong> triggers a <strong><code>+34.4 pp</code> swing to <code>+20.93%</code></strong>! (Matching both sides to <code>0%–16%</code> likewise preserves peak L1D.)
+      <br><strong>2. SMEM-Bin Overflow Is NOT RF Blocking:</strong> Heavy producers such as <code>High_128reg_96KB_256T</code> (<code>59–65%</code> register-file occupancy) feeding an <code>8.2 KB</code> consumer fail under default carveout because <strong><code>96 + 8.2 &gt; 100 KB</code> overflows the SMEM carveout bin — NOT because of register-file blocking!</strong> Setting <code>Carveout ≥ 50%</code> cures <code>High_128r_96KB_256T</code> on BOTH chips: <strong><code>+16.65%</code> on SM120</strong> (even at <code>167</code> regs / <code>65.2%</code> RF!) and <strong><code>+12.51%</code> (<code>50%/50%</code>, <code>132 KB</code> bin) to <code>+17.66%..+18.79%</code> (<code>66%..100%</code>) on B300</strong>. True hardware RF blocking occurs <strong>ONLY when <code>RF_prod + RF_cons &gt; 100%</code> (<code>512T</code>)</strong>!
+    </p>
+  </div>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Q4 PDL Co-Residency Regime (<code>G ≥ SMs</code>, <code>0</code> Bit Diffs)</th>
+        <th class="num">Carveout Setting</th>
+        <th class="num"><strong>SM120 (<code>47×4</code> SMs, <code>128 KB</code>)</strong></th>
+        <th class="num"><strong>B300 (<code>37×4</code> SMs, <code>256 KB</code>)</strong></th>
+        <th>Hardware Co-Residency Verdict</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl">
+        <td><strong><code>0 B</code>-SMEM Producer → <code>≤ 16 KB</code> Consumer (Default)</strong></td>
+        <td class="num"><code>0%</code> (Def.)</td>
+        <td class="num"><strong><code>−13.8%</code></strong> (<code>0,16,25%</code> FAIL)</td>
+        <td class="num"><strong><code>−41.0%</code></strong> (<code>0%..12%</code> FAIL)</td>
+        <td>Severe L1/SMEM bin mismatch → CTA piling!</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>0 B</code>-SMEM Producer Cure Threshold</strong></td>
+        <td class="num"><strong><code>33–50%</code> / <code>16%</code></strong></td>
+        <td class="num"><strong><code>+20.93%</code> (<code>+34.4 pp</code>!)</strong></td>
+        <td class="num"><strong><code>+15.03%</code> (<code>+56.0 pp</code>!)</strong></td>
+        <td>Snaps producer into consumer's L1/SMEM bin</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>Matched Low-Bin Cure (Peak L1D Preserved)</strong></td>
+        <td class="num"><code>0–16%</code> / <strong><code>10%/10%</code></strong></td>
+        <td class="num">Peak L1D matched</td>
+        <td class="num"><strong><code>+15.65%</code> (<code>+57.2 pp</code>!)</strong></td>
+        <td>Best B300 latency + largest L1D cache</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>High_128reg_96KB_256T</code> (<code>59–65%</code> RF) + <code>Carveout ≥ 50%</code></strong></td>
+        <td class="num"><code>50%</code> / <code>66–100%</code></td>
+        <td class="num"><strong><code>+16.65%</code></strong> (<code>167r / 65.2%</code> RF)</td>
+        <td class="num"><strong><code>+12.51%</code></strong> · <strong><code>+17.66..+18.79%</code></strong></td>
+        <td><strong>SMEM-bin overflow (<code>96+8.2 &gt; 100 KB</code>), NOT RF-blocked!</strong></td>
+      </tr>
+      <tr>
+        <td>Hard RF Co-Residency Wall (<code>512T</code>)</td>
+        <td class="num">Any</td>
+        <td class="num">Blocked</td>
+        <td class="num">Blocked</td>
+        <td>True RF block ONLY when <code>RF_prod + RF_cons &gt; 100%</code></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2><span class="idx">03</span> Q5 64-Kernel LLM Decode E2E: The Dual-Die Winner Flip &amp; The <code>+502 ns/k</code> <code>CCTL.IVALL</code> Fence Trap</h2>
+  <p>
+    How do these launch and PDL laws compound across a realistic <strong>64-kernel LLM decode chain</strong> (8 Transformer layers × 8 stages/layer, <code>0</code> numerical bit diffs, <code>0</code> B300 <code>memcheck</code> errors)? Our clean-room audit uncovered two major findings that completely invert naive PDL assumptions — and flip the winning dispatch architecture between single-die SM120 and dual-die B300!
+  </p>
+
+  <figure>
+    <img src="../assets/figs/fig1_pdl_carveout_piling_and_decode_chain.png" alt="Q4 Blackwell L1/SMEM Carveout CTA-Piling cure curve (-41% B300 37x4 SMs cured +56.0 pp at 16% and +57.2 pp at 10%/10% matched; -13.8% SM120 47x4 SMs cured +34.4 pp at 33-50%), High_128r_96KB SMEM-bin overflow proof vs hard RF block, and Q5 64-kernel LLM decode E2E comparison showing SM120 MegaVM #1 (493.7 vs clean PDL_Prog 499.1 us) and dual-die B300 architecture flip where PDL_LaunchOrd_0B (746.2 us GPU / 753.4 us E2E) beats Persistent_MegaVM (749.7 / 759.2 us)">
+    <figcaption><strong>Figure 1.</strong> <em>Top-Left (A1):</em> Q4 Blackwell L1/SMEM Carveout CTA-Piling &amp; exact <code>0 B</code>-SMEM <code>cudaFuncAttributePreferredSharedMemoryCarveout</code> cure curves: default mismatch collapses PDL <strong><code>−41.0%</code> on B300 (<code>37×4</code> SMs, <code>256 KB</code>)</strong> and <strong><code>−13.8%</code> on SM120 (<code>47×4</code> SMs, <code>128 KB</code>)</strong>; setting <code>16%</code> cures B300 by <strong><code>+56.0 pp</code> (<code>+15.03%</code>)</strong> (matched <code>10%/10%</code> hits <strong><code>+15.65%</code>, <code>+57.2 pp</code></strong>), while <code>33%–50%</code> cures SM120 by <strong><code>+34.4 pp</code> (<code>+20.93%</code>)</strong>. <em>Bottom-Left (A2):</em> Proving <code>High_128r_96KB_256T</code> (<code>59–65%</code> RF) was SMEM-bin overflow (<code>96+8.2 &gt; 100 KB</code>, cured by <code>Carveout ≥ 50%</code> to <code>+16.65%</code> SM120 and <code>+12.51%..+18.79%</code> B300), NOT RF-blocked (only <code>RF_prod + RF_cons &gt; 100%</code> at <code>512T</code> is RF-blocked). <em>Top-Right (B1):</em> Q5 64-kernel LLM decode on single-die SM120: <code>Persistent_MegaVM</code> (<strong><code>493.7 µs</code></strong>) edges clean <code>PDL_Prog</code> (<strong><code>499.1 µs</code></strong>, <code>−13.9 µs</code> vs <code>CUDA_Graph 513.0 µs</code>), whereas a redundant <code>__threadfence()</code> adds <code>+25.4 µs</code> (<code>524.5 µs</code>) and 64-stage <code>PDL_LaunchOrd</code> floods GigaThread (<code>544.1 µs</code>). <em>Bottom-Right (B2):</em> <strong>Dual-die B300 architecture flip:</strong> <strong><code>PDL_LaunchOrd_0B</code> (<code>746.2 µs</code> GPU / <code>753.4 µs</code> E2E, <code>1.198×</code> vs Eager) beats <code>Persistent_MegaVM</code> (<code>749.7 / 759.2 µs</code>)</strong> by avoiding <code>64</code> cross-die NV-HBI atomic barriers, while removing the redundant fence saves <code>−32.2 µs</code> (<code>CCTL.IVALL + MEMBAR.SC.GPU</code>) so clean <code>PDL_Prog</code> (<code>755.0 µs</code>) cleanly beats <code>CUDA_Graph</code> (<code>767.7 µs</code>)!</figcaption>
+  </figure>
+
+  <div class="callout amber">
+    <div class="callout-title">Critical PDL SASS Trap — Never Place <code>__syncthreads(); __threadfence();</code> Before <code>griddepcontrol.launch_dependents</code> (<code>PREEXIT; EXIT;</code>)!</div>
+    <p>
+      The PTX ISA guarantees that a secondary kernel's <code>griddepcontrol.wait</code> (<code>ACQBULK</code>) already waits for primary CTA completion <em>and</em> global memory write visibility. Inserting a defensive <code>__syncthreads(); __threadfence();</code> immediately before <code>griddepcontrol.launch_dependents</code> (<code>PREEXIT; EXIT;</code>) is 100% redundant — yet <code>ptxas</code> lowers it to <code>BAR.SYNC.DEFER_BLOCKING + MEMBAR.SC.GPU + ERRBAR + CGAERRBAR</code> on SM120 (<strong><code>+397 ns/kernel = +25.42 µs</code></strong> across 64 kernels) and adds a full L1 cache invalidation <strong><code>CCTL.IVALL</code></strong> on B300 (<strong><code>+502 ns/kernel = +32.16 µs</code></strong>)! Stripping that redundant fence immediately flips <code>PDL_Prog</code> from an apparent regression into a clear victory over <code>CUDA_Graph</code> on <strong>BOTH</strong> architectures (<code>499.1 vs 513.0 µs</code> on SM120; <code>755.0 vs 767.7 µs</code> on B300) with <code>0</code> bit diffs and <code>0</code> <code>memcheck</code> errors. (Beware also of <code>ptxas</code> dead-store-eliminating unused SMEM buffers to <code>SHARED: 0</code>, which silently breaks manual carveout matching unless live or explicitly set via <code>PreferredSharedMemoryCarveout</code>!)
+    </p>
+  </div>
+
+  <table>
+    <thead>
+      <tr>
+        <th>64-Kernel LLM Decode Mode (<code>0</code> Diffs, <code>0</code> B300 Memcheck)</th>
+        <th class="num"><strong>SM120 GPU (<code>µs</code>)</strong></th>
+        <th class="num">SM120 Rank / Δ vs Graph</th>
+        <th class="num"><strong>B300 GPU (<code>µs</code>)</strong></th>
+        <th class="num">B300 Rank / Δ vs Graph</th>
+        <th>Physical Mechanism</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl2">
+        <td><strong><code>PDL_LaunchOrd_0B</code> (No-Fence, Clean)</strong></td>
+        <td class="num"><code>544.11 µs</code></td>
+        <td class="num">#5 (<code>+31.1 µs</code>)</td>
+        <td class="num"><strong><code>746.20 µs</code></strong> (<code>753.36</code> E2E)</td>
+        <td class="num"><strong>#1 B300! (<code>−21.5 µs</code>, <code>1.198×</code> Eager)</strong></td>
+        <td><strong>B300 #1:</strong> avoids 64× NV-HBI atomics · SM120 floods GigaThread (<code>56/64</code> piled)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>Persistent_MegaVM</code></strong></td>
+        <td class="num"><strong><code>493.71 µs</code></strong></td>
+        <td class="num"><strong>#1 SM120! (<code>−19.3 µs</code>)</strong></td>
+        <td class="num"><code>749.73 µs</code> (<code>759.22</code> E2E)</td>
+        <td class="num">#2 B300 (<code>−18.0 µs</code>)</td>
+        <td><strong>SM120 #1:</strong> cheap single-die barrier · B300 pays <code>64 × ~1.05 µs</code> cross-die atomics</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>Clean <code>PDL_Prog</code> (No-Fence)</strong></td>
+        <td class="num"><strong><code>499.07 µs</code></strong></td>
+        <td class="num"><strong>#2 (<code>−13.91 µs</code>, <code>−2.71%</code>)</strong></td>
+        <td class="num"><strong><code>755.02 µs</code></strong></td>
+        <td class="num"><strong>#3 (<code>−12.67 µs</code>)</strong></td>
+        <td>Beats <code>CUDA_Graph</code> on BOTH chips; within <code>1.08%</code> of <code>MegaVM</code> on SM120!</td>
+      </tr>
+      <tr>
+        <td><code>CUDA_Graph</code> (Static Replay)</td>
+        <td class="num"><code>512.98 µs</code></td>
+        <td class="num">#3 (REF)</td>
+        <td class="num"><code>767.70 µs</code></td>
+        <td class="num">#4 (REF)</td>
+        <td>Clean static graph replay baseline</td>
+      </tr>
+      <tr class="hl">
+        <td><em>Buggy Fenced <code>PDL_Prog</code> (<code>__threadfence()</code>)</em></td>
+        <td class="num"><em><code>524.49 µs</code></em></td>
+        <td class="num"><em><code>+25.42 µs</code> bug!</em></td>
+        <td class="num"><em><code>787.18 µs</code></em></td>
+        <td class="num"><em><code>+32.16 µs</code> bug!</em></td>
+        <td>Redundant <code>MEMBAR.SC.GPU</code> (+ <code>CCTL.IVALL</code> on B300) before <code>PREEXIT; EXIT;</code></td>
+      </tr>
+      <tr>
+        <td><code>Eager</code> Launch</td>
+        <td class="num"><code>525.0 µs</code></td>
+        <td class="num">#4 (<code>+12.0 µs</code>)</td>
+        <td class="num"><code>893.7 µs</code></td>
+        <td class="num">#6 (<code>+126.0 µs</code>)</td>
+        <td>B300 pays <code>2.05 µs/k</code> eager floor vs SM120 <code>~1.43 µs/k</code></td>
+      </tr>
+      <tr class="hl">
+        <td><code>Cond_SWITCH_K8</code></td>
+        <td class="num"><code>580.5 µs</code></td>
+        <td class="num">#6 (<code>+67.5 µs</code>)</td>
+        <td class="num"><code>865.6 µs</code></td>
+        <td class="num">#5 (<code>+97.9 µs</code>)</td>
+        <td><code>8.2 / 12.2 µs</code> per-switch front-end stall overwhelms decode savings</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <strong>The architectural lesson for LLM serving stacks (extending Together AI / AgentsPulse):</strong> On monolithic <strong>SM120</strong>, all 188 SMs share one local L2 die, so a single-die atomic sense-flip barrier inside <code>Persistent_MegaVM</code> (<code>493.7 µs</code>) beats clean <code>PDL_Prog</code> (<code>499.1 µs</code>) by <code>1.1%</code> while 64-stage <code>PDL_LaunchOrd</code> overflows the single-die GigaThread queue (<code>544.1 µs</code>, <code>56/64</code> stages piled). On dual-die <strong>B300</strong>, however, 64 global atomic barriers must cross the NV-HBI inter-die bridge (<code>~1.05 µs</code> each), allowing hardware-queued <strong><code>PDL_LaunchOrd_0B</code> (<code>746.2 µs</code> GPU / <code>753.4 µs</code> Host E2E, <code>1.198×</code> vs Eager)</strong> to <strong>dethrone <code>Persistent_MegaVM</code> (<code>749.7 µs</code> GPU / <code>759.2 µs</code> Host E2E)</strong> without writing a single line of persistent VM scheduler code!
+  </p>
+
+  <h2><span class="idx">04</span> Q2 Conditional <code>SWITCH(K=2..64)</code> vs <code>CDP2</code>, Optimal Zero-Copy Host Polling &amp; <code>MegaVM_Indirect</code></h2>
+  <p>
+    The <strong>NVIDIA CUDA 12.8 Blog</strong> promoted device-side Conditional Graph <code>SWITCH</code> nodes as a <code>~2×</code> speedup over host-driven conditional graph selection. Measuring <code>SWITCH(K=2..64)</code> directly on SM120 and B300 silicon certifies an <strong><code>O(1)</code> front-end stall of <code>7.8 µs</code> on SM120 (<code>8.21 µs</code> net in-graph; <code>5.6 µs</code> <code>WHILE</code>)</strong> and <strong><code>12.1–14.2 µs</code> (<code>13.9 µs</code> headline; <code>12.24 µs</code> net; <code>9.44–10.40 µs</code> <code>WHILE</code>) on B300</strong> — independent of branch count <code>K</code>.
+  </p>
+  <p>
+    Even more decisively: comparing <code>SWITCH</code> against naive <code>cudaMemcpyAsync + cudaStreamSynchronize</code> (<code>Host_SyncSelect_DtoH</code>: <code>6.93 / 9.75 µs</code>) is a <strong>suboptimal host baseline</strong>! Replacing <code>cudaMemcpyAsync + sync</code> with an optimal zero-copy mapped host spin-poll (<strong><code>st.release.sys</code> from GPU + tight CPU spin loop</strong>, <code>Host_MappedZeroCopy_Poll</code>: <strong><code>5.10 µs</code> SM120 / <code>6.82 µs</code> B300</strong> 1-step) beats an apples-to-apples <strong>8-chained <code>SWITCH(K=8)</code></strong> graph on <strong>ALL 6/6 empty and real BF16 workloads across BOTH architectures</strong>! Meanwhile, device-side <code>CDP2</code> on B300 runs in <code>3.26–3.84 µs</code> (<code>FaF</code>) / <code>4.94–5.96 µs</code> (<code>Tail</code>, shifting <code>+0.22..1.36 µs</code> by Die 1 vs Die 0 locality), and in-kernel pointer/table indirection (<strong><code>MegaVM_Indirect_K64</code>: <code>0.92 µs</code> SM120 / <code>1.51 µs</code> B300</strong>) remains <strong><code>6×–9×</code> faster</strong> than Conditional <code>SWITCH</code>!
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Apples-to-Apples 8-Chained Routing Workload (<code>K = 8</code>)</th>
+        <th class="num"><code>Chained_8xSWITCH_K8</code></th>
+        <th class="num"><strong><code>Host_8xMappedZeroCopy_Poll</code></strong></th>
+        <th class="num"><strong>ZeroCopy Win vs <code>SWITCH</code></strong></th>
+        <th>Notes / Naive <code>DtoH</code> Comparison</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl2">
+        <td><strong>SM120 · <code>1-Empty</code></strong></td>
+        <td class="num"><code>71.13 µs</code></td>
+        <td class="num"><strong><code>60.00 µs</code></strong></td>
+        <td class="num"><strong><code>−15.6%</code></strong></td>
+        <td><code>SWITCH</code> beat naive <code>DtoH</code> <code>1.08–1.14×</code>, loses to ZeroCopy!</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>SM120 · <code>4-Empty</code></strong></td>
+        <td class="num"><code>87.79 µs</code></td>
+        <td class="num"><strong><code>76.85 µs</code></strong></td>
+        <td class="num"><strong><code>−12.5%</code></strong></td>
+        <td><code>st.release.sys</code> + CPU spin avoids <code>8 × 8.2 µs</code> stall</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>SM120 · <code>4-Work BF16</code></strong></td>
+        <td class="num"><code>153.27 µs</code></td>
+        <td class="num"><strong><code>147.99 µs</code></strong></td>
+        <td class="num"><strong><code>−3.4%</code></strong></td>
+        <td>Host ZeroCopy still wins on real BF16 compute!</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>B300 · <code>1-Empty</code></strong></td>
+        <td class="num"><code>107.46 µs</code></td>
+        <td class="num"><strong><code>78.46 µs</code></strong></td>
+        <td class="num"><strong><code>−27.0%</code></strong></td>
+        <td>Even naive <code>Host_8xSyncSelect_DtoH</code> (<code>93.98 µs</code>) beats <code>SWITCH</code>!</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>B300 · <code>4-Empty</code></strong></td>
+        <td class="num"><code>126.39 µs</code></td>
+        <td class="num"><strong><code>102.44 µs</code></strong></td>
+        <td class="num"><strong><code>−18.9%</code></strong></td>
+        <td>B300 <code>12.2 µs</code> front-end stall is nearly <code>2×</code> SM120</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>B300 · <code>4-Work BF16</code></strong></td>
+        <td class="num"><code>212.56 µs</code></td>
+        <td class="num"><strong><code>189.83 µs</code></strong></td>
+        <td class="num"><strong><code>−10.7%</code></strong></td>
+        <td><strong>6/6 sweep:</strong> NEVER use <code>SWITCH</code> for hot per-layer MoE routing!</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2><span class="idx">05</span> Q3 Isolated-Handle 4-Tier CUDA Graph Updates: Why <code>ExecUpdate_PreBuilt_1Ptr</code> Wins <code>N = 1..512</code></h2>
+  <p>
+    Measuring CUDA Graph update costs without isolating one dedicated <code>CUgraphExec</code> handle per update mode — and without pinning dual-die B300 target buffers onto the same die — produces severe measurement artifacts. Our diagnostic one-shot trace on B300 (driver <code>580.126.09</code>) proved that mutating <code>GridDim</code> on a <code>CUgraphExec</code> injects not only a <code>+62.6..+64.8 µs</code> (<code>+122–127 ns/node</code>) one-shot GPU QMD re-upload, but also a <strong>permanent <code>+40.0 µs</code> (<code>+78 ns/node</code>) handle degradation</strong> (<code>+35 µs</code> on SM120) that persists <em>even after reverting <code>GridDim</code> back to its original value</em>!
+  </p>
+
+  <figure>
+    <img src="../assets/figs/fig2_dispatch_switch_and_execupdate.png" alt="Q2 single-decision dispatch latency comparing MegaVM_Indirect (0.92/1.51 us), B300 CDP2 FaF/Tail (3.26-3.84 / 4.94-5.96 us), optimal Host_MappedZeroCopy_Poll (5.10/6.82 us), WHILE, SyncSelect, and O(1) SWITCH (7.8/13.9 us), plus 6/6 apples-to-apples 8-chained SWITCH refutation (-3.4%..-27.0%); Q3 isolated-handle 4-tier SetParams vs ExecUpdate_PreBuilt CPU+Launch+GPU breakdown showing B300 +51.5 to +267 ns/n QMD cliff and N=512 empty-node E2E crown (ExecUpdate_PreBuilt_1Ptr 347.3/393.4 us beating Indirect_GPU 376.3/510.0 us); and Q5b Track G fresh 20-shape OOD accuracy (2.45% / 50.4 ns B300 and 3.02% / 38.2 ns SM120)">
+    <figcaption><strong>Figure 2.</strong> <em>Top-Left (A1):</em> Q2 single-decision routing latency: <code>MegaVM_Indirect</code> (<code>0.92 / 1.51 µs</code>) is <code>6×–9×</code> faster than <code>SWITCH</code>, and optimal <code>Host_MappedZeroCopy_Poll</code> (<code>5.10 / 6.82 µs</code>) already undercuts <code>O(1)</code> <code>SWITCH(K=2..64)</code> (<code>7.8 / 13.9 µs</code>, range <code>12.1–14.2 µs</code> B300; B300 <code>CDP2</code> shown with Die 1→0 locality range). <em>Bottom-Left (A2):</em> Apples-to-apples 8-chained <code>SWITCH(K=8)</code> vs <code>Host_8xMappedZeroCopy_Poll</code>: zero-copy host polling wins <strong>6/6 workloads across both chips</strong> (<code>−15.6% / −12.5% / −3.4%</code> SM120; <strong><code>−27.0% / −18.9% / −10.7%</code></strong> B300), decisively refuting the NVIDIA CUDA 12.8 Blog <code>~2×</code> claim. <em>Top-Right (B1):</em> Q3 strictly isolated-handle 4-tier graph update breakdown (CPU update + CPU <code>cuGraphLaunch</code> + GPU QMD re-upload; SM120 solid left, B300 dotted right): B300 pays <strong><code>+51.5 ns/n</code> GPU</strong> on <code>1Ptr</code> and jumps to <strong><code>+258.5–267.0 ns/n</code> GPU</strong> on structural <code>GridDim/Smem/FuncSwap</code> (SM120: <code>~5.2 → +57.5–58.1 ns/n</code>); ping-ponged <strong><code>ExecUpdate_PreBuilt_1Ptr</code> wins E2E across <code>N = 1..512</code> on empty nodes</strong> (<code>347.3 vs 376.3 µs</code> SM120; <code>393.4 vs 510.0 µs</code> B300). <em>Bottom-Right (B2):</em> Q5b <code>physopt</code> Track <code>G</code> fresh 20-shape OOD accuracy (<code>n = 100</code>/arch): fixing B300's <code>G &gt; 1152</code> <code>2048→4096 ns</code> eager ramp and SM120's host intercept + smooth <code>MegaVM</code> knee cuts OOD RMSE <strong><code>6.4×</code> on B300 (<code>320.9 → 50.4 ns</code>, <code>2.45%</code> MAPE)</strong> and <strong><code>2.4×</code> on SM120 (<code>93.2 → 38.2 ns</code>, <code>3.02%</code> MAPE)</strong>, while adding first-class <code>PDL_LaunchOrd</code> (<code>21 / 20 ns</code>).</figcaption>
+  </figure>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Isolated-Handle Graph Update Tier (<code>ns / node</code>)</th>
+        <th class="num">SM120 CPU Upd</th>
+        <th class="num">SM120 Launch</th>
+        <th class="num">SM120 GPU</th>
+        <th class="num"><strong>SM120 Total</strong></th>
+        <th class="num">B300 CPU Upd</th>
+        <th class="num">B300 Launch</th>
+        <th class="num">B300 GPU</th>
+        <th class="num"><strong>B300 Total</strong></th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl2">
+        <td><strong><code>ExecUpdate_PreBuilt_1Ptr</code> (#1 E2E!)</strong></td>
+        <td class="num"><strong><code>57.3</code></strong></td>
+        <td class="num"><code>13.1</code></td>
+        <td class="num"><code>5.1</code></td>
+        <td class="num"><strong><code>75.5</code></strong></td>
+        <td class="num"><strong><code>52.1</code></strong></td>
+        <td class="num"><code>12.8</code></td>
+        <td class="num"><strong><code>51.8</code></strong></td>
+        <td class="num"><strong><code>116.7</code></strong></td>
+      </tr>
+      <tr>
+        <td><code>SetParams_1Ptr</code></td>
+        <td class="num"><code>84.9</code></td>
+        <td class="num"><code>13.3</code></td>
+        <td class="num"><code>5.2</code></td>
+        <td class="num"><code>103.4</code></td>
+        <td class="num"><code>80.3</code></td>
+        <td class="num"><code>12.8</code></td>
+        <td class="num"><strong><code>51.5</code></strong></td>
+        <td class="num"><code>144.6</code></td>
+      </tr>
+      <tr>
+        <td><code>SetParams_16Args</code></td>
+        <td class="num"><code>98.2</code></td>
+        <td class="num"><code>16.5</code></td>
+        <td class="num"><code>38.9</code></td>
+        <td class="num"><code>153.6</code></td>
+        <td class="num"><code>90.4</code></td>
+        <td class="num"><code>17.4</code></td>
+        <td class="num"><code>55.0</code></td>
+        <td class="num"><code>162.8</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>ExecUpdate_PreBuilt_Grid</code> (Structural)</strong></td>
+        <td class="num"><code>196.1</code></td>
+        <td class="num"><code>48.5</code></td>
+        <td class="num"><strong><code>57.7</code></strong></td>
+        <td class="num"><code>302.3</code></td>
+        <td class="num"><code>176.9</code></td>
+        <td class="num"><code>48.0</code></td>
+        <td class="num"><strong><code>267.0</code></strong></td>
+        <td class="num"><code>491.9</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>SetParams_GridDim / Smem</code> (Structural)</strong></td>
+        <td class="num"><code>240.8</code></td>
+        <td class="num"><code>48.5</code></td>
+        <td class="num"><strong><code>58.1</code></strong></td>
+        <td class="num"><code>347.4</code></td>
+        <td class="num"><code>228.7</code></td>
+        <td class="num"><code>49.3</code></td>
+        <td class="num"><strong><code>258.5</code></strong></td>
+        <td class="num"><code>536.5</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>SetParams_FuncSwap</code> (Structural)</strong></td>
+        <td class="num"><code>289.9</code></td>
+        <td class="num"><code>67.0</code></td>
+        <td class="num"><strong><code>57.5</code></strong></td>
+        <td class="num"><code>414.4</code></td>
+        <td class="num"><code>272.4</code></td>
+        <td class="num"><code>71.7</code></td>
+        <td class="num"><strong><code>259.8</code></strong></td>
+        <td class="num"><code>603.9</code></td>
+      </tr>
+      <tr>
+        <td><code>TopoFail_ReInstantiate</code></td>
+        <td class="num"><code>668.5</code></td>
+        <td class="num"><code>0.5</code></td>
+        <td class="num"><code>1.4</code></td>
+        <td class="num"><code>670.4</code></td>
+        <td class="num"><code>625.0</code></td>
+        <td class="num"><code>0.5</code></td>
+        <td class="num"><code>80.0</code></td>
+        <td class="num"><code>705.5</code></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <strong>Three clean isolated-handle laws:</strong> (1) <strong>True <code>1Ptr</code> GPU penalty</strong> is only <strong><code>~0–5.2 ns/n</code> on SM120</strong> (driver <code>610.43.02</code>) and <strong><code>+51.5–51.8 ns/n</code> on B300</strong> (driver <code>580.126.09</code>, <code>+26.4 µs</code> at <code>N = 512</code>); (2) <strong>Structural mutations (<code>GridDim / Smem / FuncSwap</code>)</strong> trigger a sharp cliff on BOTH chips — jumping GPU QMD re-upload to <strong><code>+57.5–58.1 ns/n</code> (SM120, <code>+29.5 µs</code>)</strong> and <strong><code>+258.5–267.0 ns/n</code> (B300, <code>+132–137 µs</code>)</strong> while simultaneously adding <code>+48.0–71.7 ns/n</code> to host <code>cuGraphLaunch</code>; (3) <strong>Ping-ponged pre-built <code>cuGraphExecUpdate</code></strong> cuts CPU update time <strong><code>−32.5%</code> (SM120: <code>57.3 vs 84.9 ns/n</code>)</strong> and <strong><code>−35.1%</code> (B300: <code>52.1 vs 80.3 ns/n</code>)</strong> vs <code>SetParams_1Ptr</code> and <strong>WINS E2E across <code>N = 1..512</code> on empty nodes</strong> (<code>N = 512</code>: <strong><code>347.3 vs 376.3 µs</code> SM120</strong>; <strong><code>393.4 vs 510.0 µs</code> B300</strong>)! Switch to GPU-side <code>Indirect_GPU</code> parameter buffers ONLY for structural mutations (<code>GridDim/Smem/FuncSwap</code> at <code>N ≥ 16</code>: <code>−13%..−28%</code>) or real compute/memory decode kernels that hide the L2 pointer-chase load (<code>N ≥ 2</code>).
+  </p>
+
+  <h2><span class="idx">06</span> Certified <code>physopt</code> Track <code>G</code> Closed-Form Dispatch Equations (<code>2.45% / 3.02%</code> Fresh OOD)</h2>
+  <p>
+    Evaluating closed-form launch formulas solely on small grids (<code>G ≤ 1024</code>) misses a dramatic hardware pacing law on B300: above <strong><code>G &gt; 1152</code></strong>, BOTH <code>cuLaunchKernel</code> and <code>cuLaunchKernelEx</code> ramp linearly as <code>2.00 × G</code> from <code>2,048 ns</code> up to a <strong><code>4,096 ns</code> cap</strong> (jumping early to <code>4,096 ns</code> at <code>G = 1536, P ≥ 4–5 KB</code>), creating a <code>−50.1%</code> (<code>−2,052.6 ns</code>) error on unfixed models! On SM120, host-CPU staging affinity shifts eager intercepts by <code>~125 ns</code> across CPU cores, and an unsmoothed <code>max()</code> knee spikes <code>+29.9%</code> on <code>MegaVM</code> at <code>G = 384</code>. Fixing all three — and promoting <strong><code>Graph_PDL_LaunchOrd</code></strong> to a first-class mode — cuts fresh 20-shape OOD (<code>n = 100</code> pts/arch, <code>G = 4..1536</code>) RMSE by <strong><code>6.4×</code> on B300</strong> and <strong><code>2.4×</code> on SM120</strong>:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Track <code>G</code> Validation Benchmark</th>
+        <th class="num">Pre-Audit RMSE / MAPE</th>
+        <th class="num"><strong>Upgraded Track <code>G</code> RMSE / MAPE</strong></th>
+        <th>Root-Cause Improvement</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl2">
+        <td><strong>B300 Fresh 20-Shape OOD (<code>n = 100</code>, <code>G = 4..1536</code>)</strong></td>
+        <td class="num"><code>320.9 ns</code> / <code>4.22%</code> (<code>−50.1%</code> max)</td>
+        <td class="num"><strong><code>50.4 ns</code> / <code>2.45%</code></strong> (<strong><code>6.4×↓</code></strong>)</td>
+        <td>B300 <code>G &gt; 1152</code> <code>2048→4096 ns</code> eager ramp + smooth <code>MegaVM</code> knee</td>
+      </tr>
+      <tr>
+        <td>B300 10-Shape OOS (<code>n = 50</code>)</td>
+        <td class="num"><code>61.6 ns</code> / <code>2.68%</code></td>
+        <td class="num"><strong><code>51.8 ns</code> / <code>2.24%</code></strong></td>
+        <td>Strictly improves on held-out small/mid-grid set too</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>SM120 Fresh 20-Shape OOD (<code>n = 100</code>, GPU 5)</strong></td>
+        <td class="num"><code>93.2 ns</code> / <code>6.02%</code> (<code>+29.9%</code> max)</td>
+        <td class="num"><strong><code>38.2 ns</code> / <code>3.02%</code></strong> (<strong><code>2.4×↓</code></strong>)</td>
+        <td>Host-calibrated <code>eager_base_ns</code> + smooth <code>MegaVM</code> knee (<code>G=188..512</code>)</td>
+      </tr>
+      <tr>
+        <td>SM120 10-Shape OOS (<code>n = 50</code>, GPU 4)</td>
+        <td class="num"><code>43.7 ns</code> / <code>4.03%</code></td>
+        <td class="num"><strong><code>32.8 ns</code> / <code>3.15%</code></strong></td>
+        <td>Strictly improves cross-card generalization</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>New First-Class <code>Graph_PDL_LaunchOrd</code> (<code>Q1b+Q1c</code>)</strong></td>
+        <td class="num"><em>(omitted)</em></td>
+        <td class="num"><strong><code>21 ns / 3.6%</code> (B300) · <code>20 ns / 6.0%</code> (SM120)</strong></td>
+        <td>Never inverts at <code>G=2048</code>; #1 mode on B300 64-kernel decode!</td>
+      </tr>
+    </tbody>
+  </table>
+
+<pre><span class="cm"># Certified physopt Track G Dispatch Equations (t_launch_ms — 2.45% B300 / 3.02% SM120 Fresh OOD):</span>
+<span class="kw">B300  (sm_103a, 76+72 SMs, 2030 MHz, drv 580.126.09):</span>
+  eager          = max(2048.9 + 14.0*max(0, p_kb-16), grid_cap)   <span class="cm"># grid_cap: 2.00*G→4096 for G&gt;1152 (4096 if G≥1536 &amp; p_kb≥4)</span>
+  eager_ex       = max(2048.9, grid_cap)
+  graph          = <span class="hi">489.0</span> + 2.9*g1 + 0.4529*(G-1) + 41.2*p0 + 8.01*max(0, p_kb-8)
+  pdl_prog       = <span class="hi">348.2</span> + 0.9936*(G-1) + 109.1*p0 + 8.90*p_kb
+  pdl_launchord  = <span class="hi">352.0</span> + 0.483*(G-1)  + 14.0*p0  + 3.86*max(0, p_kb-4)
+  megavm (Local) = max(450.8 + 550.0*g1 + 0.25*(G-1), 1.936*max(0,G-280)+520)  <span class="cm"># Remote Die 0: 867.1 / 2.081 ns/CTA</span>
+  switch / zcopy = <span class="rd">12,240 ns</span> (SWITCH net)  |  <span class="hi">8,524 ns</span> (Host st.release.sys ZeroCopy net — beats SWITCH!)
+
+<span class="kw">SM120 (sm_120a, 188 SMs, ~2895 MHz, drv 610.43.02, eager_base ≈ 1407–1520 ns/core):</span>
+  eager / ex     = (eager_base+25) + 13.80*p_kb + 9.50*max(0,p_kb-8)  |  eager_base + 5.84*p_kb + 5.29*max(0,p_kb-8)
+  graph          = <span class="hi">368.7</span> + 0.3769*(G-1) + 21.1*p0 + 1.07*max(0, p_kb-16)
+  pdl_prog       = <span class="hi">253.5</span> + 0.7698*(G-1) + 73.6*p0 + 2.06*p_kb
+  pdl_launchord  = <span class="hi">207.5</span> + 0.387*(G-1)                               <span class="cm"># FLAT across 0..32,764 B on SM120!</span>
+  megavm         = max(345.6 + 141.8*g1 + 0.33*(G-1), 2.080*max(0,G-140)+290)  <span class="cm"># knee active G &gt; 384</span>
+  switch / zcopy = <span class="rd">8,210 ns</span> (SWITCH net)   |  <span class="hi">4,474 ns</span> (Host st.release.sys ZeroCopy net — beats SWITCH!)</pre>
+
+  <h2><span class="idx">07</span> Prior-Art Attribution &amp; Five Mandatory Blackwell Dispatch Guardrails</h2>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Prior Art</th>
+        <th>What Prior Work Established</th>
+        <th>What Note #030 Proves New on SM120 + Dual-Die B300</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Together AI / AgentsPulse</strong></td>
+        <td>Pioneered persistent megakernel VM decoding to eliminate per-operator host dispatch overhead on single-die GPUs.</td>
+        <td>Proves an <strong>architecture winner flip on dual-die B300</strong>: <code>PDL_LaunchOrd_0B</code> (<code>746.2 µs</code> GPU / <code>753.4 µs</code> E2E) beats <code>Persistent_MegaVM</code> (<code>749.7 / 759.2 µs</code>) by avoiding 64 cross-die NV-HBI atomic barriers, while quantifying B300's <code>1.92×</code> barrier home-die bimodality (<code>450.8 vs 867.1 ns</code>).</td>
+      </tr>
+      <tr>
+        <td><strong>Bojie Li (<code>ai-infra-book</code>)</strong></td>
+        <td>Documented GPU launch latency, CUDA Graph execution overhead, and serving-engine dispatch bottlenecks.</td>
+        <td>Maps exact dual-die B300 <code>76+72</code> placement (interleaving at <code>G=4</code>), host-staging-bound <code>32 KB</code> <code>c[0x0]</code> physics, B300's <code>G &gt; 1152</code> <code>2048→4096 ns</code> eager ramp, isolated-handle 4-tier <code>CUgraphExec</code> update cliffs + permanent <code>+78 ns/n</code> handle degradation, and <code>2.45% / 3.02%</code> fresh OOD equations.</td>
+      </tr>
+      <tr>
+        <td><strong>Dogacel</strong></td>
+        <td>Microbenchmarked Hopper/Blackwell Programmatic Dependent Launch (<code>griddepcontrol</code>) overlap and launch ordering.</td>
+        <td>Discovers the <strong>Blackwell L1/SMEM Carveout CTA-Piling Law</strong> (<code>−41%</code> B300 / <code>−13.8%</code> SM120 mismatch → <code>+56.0 pp</code> at <code>16%</code> B300 &amp; <code>+34.4 pp</code> at <code>33–50%</code> SM120), proves <code>High_128r_96KB</code> is SMEM-bin overflow (not RF-blocked), proves <code>PDL_LaunchOrd</code> never inverts at <code>G=2048</code>, and exposes the <code>+397/+502 ns/k</code> redundant <code>__threadfence()</code> <code>CCTL.IVALL</code> trap.</td>
+      </tr>
+      <tr>
+        <td><strong>NVIDIA CUDA 12.8 Blog</strong></td>
+        <td>Introduced Conditional Graph <code>SWITCH</code>/<code>WHILE</code> nodes and claimed <code>~2×</code> speedup over host-driven conditional graph selection.</td>
+        <td>Certifies the <code>O(1)</code> <code>7.8 µs</code> (SM120) / <code>12.1–14.2 µs</code> (B300) <code>SWITCH</code> front-end stall and <strong>refutes the <code>~2×</code> claim <code>6/6</code></strong> against optimal <code>st.release.sys</code> zero-copy host polling (<code>−3.4%..−15.6%</code> SM120; <code>−10.7%..−27.0%</code> B300), while showing <code>MegaVM_Indirect_K64</code> runs <code>6×–9×</code> faster.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <ul>
+    <li><strong>Guardrail #1 — Q4 PDL Carveout-Matching Gate (NEVER Violate):</strong> Before enabling <code>PDL_LaunchOrd</code> or <code>PDL_Early</code> on any full-chip boundary (<code>G ≥ SMs</code>), verify BOTH <code>RF_prod + RF_cons ≤ 100%</code> AND matched L1/SMEM hardware carveout bins with <code>SMEM_prod + SMEM_cons ≤ bin_capacity</code>. For <code>0 B</code>-SMEM producers feeding <code>≤ 16 KB</code> consumers, set <code>PreferredSharedMemoryCarveout</code> to <strong><code>33%–50%</code> (SM120)</strong> or <strong><code>16%</code> (B300)</strong> (or match both to <code>10%/10%</code> B300 / <code>0%–16%</code> SM120 for peak L1D); set <code>≥ 50%</code> (<code>132 KB</code> bin) on B300 whenever <code>SMEM_prod + SMEM_cons ∈ (100, 132] KB</code>.</li>
+    <li><strong>Guardrail #2 — Clean PDL Exit Rule:</strong> NEVER emit <code>__syncthreads(); __threadfence();</code> before <code>griddepcontrol.launch_dependents</code> (<code>PREEXIT; EXIT;</code>) — PTX ISA guarantees <code>ACQBULK</code> enforces primary CTA completion + global write visibility; the extra fence emits <code>CCTL.IVALL + MEMBAR.SC.GPU</code> and wastes <code>+400–500 ns/kernel</code>.</li>
+    <li><strong>Guardrail #3 — Pick Decode Dispatch by Die Topology:</strong> On single-die <strong>SM120</strong>, prefer <code>Persistent_MegaVM</code> (<code>493.7 µs</code>) or clean <code>PDL_Prog</code> (<code>499.1 µs</code>) — avoid 64-stage <code>PDL_LaunchOrd</code> (<code>544.1 µs</code> queue flood). On dual-die <strong>B300</strong>, prefer clean <strong><code>PDL_LaunchOrd_0B</code> (<code>746.2 µs</code> GPU / <code>753.4 µs</code> E2E)</strong> over <code>Persistent_MegaVM</code> (<code>749.7 / 759.2 µs</code>) to eliminate cross-die NV-HBI atomic barriers.</li>
+    <li><strong>Guardrail #4 — Dynamic Routing Rule:</strong> NEVER use Conditional <code>SWITCH</code> (<code>8.2 / 12.2 µs</code> stall) on hot per-layer MoE routing; use indirect pointer/table indexing inside a static Graph/MegaVM (<code>0.92 / 1.51 µs</code>), or — when host control is mandatory — <strong><code>st.release.sys</code> mapped zero-copy polling</strong> (<code>5.10 / 6.82 µs</code> standalone, beating <code>SWITCH</code> <code>6/6</code>).</li>
+    <li><strong>Guardrail #5 — Graph Update Hygiene:</strong> Strictly isolate parameter-only <code>CUgraphExec</code> handles from structural-update handles (preventing B300's permanent <code>+78 ns/n</code> handle degradation); use <strong>ping-ponged pre-built <code>cuGraphExecUpdate</code></strong> for <code>1Ptr</code> updates (<code>−33%..−35%</code> faster CPU, fastest E2E across <code>N = 1..512</code> on empty nodes), and switch to <code>Indirect_GPU</code> parameter buffers for <code>GridDim/Smem/FuncSwap</code> (<code>N ≥ 16</code>) or real compute/memory kernels (<code>N ≥ 2</code>).</li>
+  </ul>
+
+  <h2><span class="idx">08</span> Cross-GPU Verification, Methodology Pitfalls Eliminated &amp; Honest Scope Boundaries</h2>
+  <div class="callout amber">
+    <div class="callout-title">Independent Clean-Room Audit &amp; Honest Scope Boundaries</div>
+    <p>
+      <strong>1. Silicon Isolation &amp; Verification Hygiene:</strong> All 12 independent binaries ran cleanly on idle hardware (<code>SM120 GPU 5: 1 MiB / 0%</code>; <code>B300 GPU 0: 0 MiB / 0%</code>) with <code>0 LDL/STL</code> spills, <code>0 LDG.E.CONSTANT</code> violations, <code>0</code> numerical bit diffs, <code>≥ 4</code> interleaved AB/BA rounds, and <code>compute-sanitizer --tool memcheck = 0 errors</code> on B300 flagship Q4 &amp; Q5 binaries.<br>
+      <strong>2. Six Methodological Confounds Eliminated:</strong> (a) Multi-line <code>target + bid×32</code> <code>ATOMG</code> probes hash across both dies' L2 partitions — only single-address serialized <code>ATOMG</code> recovers true <code>76+72</code> and <code>G=4</code> interleaving; (b) unpinned B300 dual-die barrier/buffer allocations create up to <code>1.92×</code> <code>MegaVM</code> and <code>−150 ns/n</code> <code>Q3</code> shifts; (c) comparing Conditional <code>SWITCH</code> solely to <code>cudaMemcpyAsync + sync</code> hides optimal zero-copy mapped host polling; (d) reusing one shared <code>CUgraphExec</code> across structural and <code>1Ptr</code> updates permanently degrades the handle (<code>+35/+40 µs</code>) and corrupts per-tier GPU attribution; (e) placing redundant <code>__threadfence()</code> before <code>PREEXIT; EXIT;</code> adds <code>+397/+502 ns/k</code> and masks clean PDL wins; and (f) testing Track <code>G</code> only at <code>G ≤ 1024</code> misses B300's <code>G &gt; 1152</code> <code>2048→4096 ns</code> eager pacing ramp.<br>
+      <strong>3. Honest Scope Boundaries:</strong> Q3's <code>ExecUpdate_PreBuilt_1Ptr</code> dominance over <code>Indirect_GPU</code> holds specifically on <em>empty-node</em> dispatch graphs (<code>N = 1..512</code>) — real memory/compute decode kernels that hide the L2 pointer-chase load favor <code>Indirect_GPU</code> once <code>N ≥ 2</code> (and structural updates favor <code>Indirect_GPU</code> at <code>N ≥ 16</code>). On SM120, eager <code>cuLaunchKernel/Ex</code> intercepts shift <code>~125 ns</code> across host CPU cores/affinities (calibrated via <code>sm120_host_eager_ns</code>), and Q3 driver penalties reflect tested driver stacks (<code>610.43.02</code> on SM120 vs <code>580.126.09</code> on B300).
+    </p>
+  </div>
+
+  <div class="post-nav">
+    <a href="../index.html">← all notes</a>
+    <a href="blackwell-subinstruction-reuse-rf-pj-cache-cliffs-and-setd-switching.html">#028 sub-instruction reuse, rf pj &amp; set d →</a>
+  </div>
+</article>
+
+<footer class="footer">
+  <div class="footer-inner">
+    <div>blackwellsmatter.com · #030 · 2026-12-15</div>
+    <div class="footer-links">
+      <a href="../index.html">notes</a>
+      <a href="../card.html?card=28">x-card</a>
+      <a href="https://github.com/kacper-daftcode/cubit">cubit</a>
+      <a href="https://github.com/kacper-daftcode/blackwell-isa">blackwell-isa</a>
+      <a href="https://github.com/kacper-daftcode/vLLM-Moet">vLLM-Moet</a>
+      <a href="mailto:kacper@daftcode.com">kacper@daftcode.com</a>
+    </div>
+  </div>
+</footer>
+<!--/email_off-->
+</body>
+</html>

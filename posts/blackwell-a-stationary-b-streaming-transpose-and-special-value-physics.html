@@ -1,0 +1,718 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>#029 Blackwell A-Stationary / B-Streaming Physics, Bit-Exact Transpose Inversion, Undocumented Accumulator Windows &amp; MUFU.EX2 |x| ≥ 128 Cliff — blackwellsmatter.com</title>
+<meta name="description" content="Cross-GPU bare-metal Tensor Core microarchitecture, special-value numerics, and power physics on NVIDIA RTX PRO 6000 Blackwell (sm_120a, GPU 6, 400 W TDP) and SOLO HGX B300 SXM6 AC (sm_103a, 1,100 W TDP) across 364/364 independent Rule-#12/#14/#19/#20 NVML windows (memcheck = 0 errors): Universal Blackwell A-Stationary / B-Streaming law spanning B300 tcgen05 (29.1x K-maj, 32.1x MN-maj, 93.4x TMEM-A, 208.5x A-Collector) and SM120 warp-level MMA (2.55x HMMA, 2.95x OMMA.SF, 4.43x QMMA.SF; b_spatial +2,041.7 pJ vs b_temporal +181.9 pJ = 11.2x); bit-exact 0/16,384 B300 1,100 W TDP C^T = B^T A^T transpose curve exposing a sharp regime boundary — Structured Row Sparsity wins everywhere (+5.93% to +14.60% uncapped 993 W; -387 W / +11.01% @ 100%) while Unstructured Elementwise Sparsity &lt;= 50% INVERTS AND HURTS (-3.88% @ 25%, -2.60% @ 50% E4M3, -5.42% @ 50% BF16; ~60% crossover, +5.10% @ 75%); 2:4 sparse power collapse is 100% uniform-B spatial collapse (-49.3% / +486 MHz SM120, -61.1% NaN vs -63.9% +1.0 B300 — zero NaN gating on B300); genuine cross-chip E4M3 qNaN RTL divergence (SM120 clock-gates qNaN -33.0 W below zero; B300 adds +22.7 W via 0x7fffffff TMEM bit-weight); 2,116/2,116 cross-SKU bit-exact RTL identity &amp; undocumented accumulator windows (MXINT8 40b, MXFP4 K=96 unified 36b [-14.6% fJ/FLOP, +5.30% TDP], E0M3 34b, E3M4/FP8 26b, UE4M3 subnormal raw_exp=-6, pairwise-product zero-gating, QFMA4 0x27b .SATFINITE) crediting sf-tensor &amp; Microsoft MMA-Sim; 0.00-cycle special-value timing (&lt;= 0.0158c) &amp; B300 15/16 clock-stretcher; exact MUFU.EX2 |x| &gt;= 128.0f (biased_exp &gt;= 0x86) hardware LUT early-out cliff (-24..-41 W) &amp; true causal FlashAttention seq=1024/2048 4-insn non-FTZ wrapper tax vs causal dilution.">
+<link rel="stylesheet" href="../assets/style.css?v=3">
+<script src="../assets/site.js?v=3" defer></script>
+</head>
+<body>
+<!--email_off-->
+
+<header class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="../index.html">blackwellsmatter<span>.com</span></a>
+    <div class="nav-right">
+      <nav class="nav-links">
+        <a href="../index.html#posts" class="active">notes</a>
+        <a href="../index.html#tools">tools</a>
+        <a href="../card.html">cards</a>
+      </nav>
+      <div class="measured-pill"><span class="dot-live"></span>MEASURED</div>
+    </div>
+  </div>
+</header>
+
+<article class="article">
+  <div class="article-crumb"><a href="../index.html">← blackwellsmatter.com</a> / #029 · 2026-12-15</div>
+
+  <header class="article-head">
+    <div class="article-kicker">
+      <span>note #029 · a-stationary / b-streaming · b300 tdp transpose inversion · 40b/36b/34b accumulators · mufu.ex2 |x| ≥ 128 cliff</span>
+      <span>rtx pro 6000 sm_120a (gpu 6, 400 w) · solo hgx b300 sm_103a (1,100 w) · 364/364 certified nvml windows</span>
+    </div>
+    <h1 class="article-title">Blackwell <code>A</code>-Stationary / <code>B</code>-Streaming Physics, Bit-Exact Transpose Inversion, Undocumented Accumulator Windows &amp; <code>MUFU.EX2</code> <code>|x| ≥ 128</code> Cliff</h1>
+    <p class="article-sub">Cross-GPU bare-metal Tensor Core &amp; special-value physics on RTX PRO 6000 Blackwell (sm_120a GPU 6, 145 windows) &amp; SOLO HGX B300 (sm_103a, 219 windows; 364/364 ≥7.23 s NVML windows, |PollW−EngW| ≤ 1.38%, memcheck = 0) · Universal Blackwell A-Stationary / B-Streaming law: B300 tcgen05 29.1× K-maj / 32.1× MN-maj (114× spat/temp) / 93.4× TMEM-A / 208.5× A-Collector &amp; SM120 warp-level 2.55× HMMA / 2.95× OMMA.SF / 4.43× QMMA.SF (11.2× spat/temp) · Bit-exact (0/16,384) B300 1,100 W TDP C^T = B^T A^T transpose boundary: Structured Row Sparsity wins everywhere (+5.93%→+11.49%/+12.44%→+14.60% uncapped 993 W→−387 W/+11.01%) while Unstructured Elementwise Sparsity ≤50% INVERTS (−3.88% @ 25%, −2.60% @ 50% E4M3, −5.42% @ 50% BF16; ~60% crossover, +5.10% @ 75%) · 2:4 sparse drop is 100% uniform-B collapse (−49.3% / +486 MHz SM120; B300 +1.0 −63.9% beats NaN −61.1% by −30.7 W — ZERO NaN gating on B300!) · True cross-chip E4M3 qNaN RTL divergence (SM120 −33.0 W gated vs B300 +22.7 W 0x7fffffff TMEM) &amp; identical NVFP4 scale physics (−27.0/−17.5% vs −29.7/−15.5%) · 2,116/2,116 cross-SKU RTL identity &amp; undocumented accumulators (MXINT8 40b, MXFP4 K=96 unified 36b [−14.6% fJ/FLOP, +5.30% TDP], E0M3 34b, E3M4/FP8 26b, UE4M3 raw_exp=−6, pairwise zero-gate, QFMA4 0x27b) + 0.00c SV timing · Exact MUFU.EX2 |x| ≥ 128.0f (0x86) LUT bypass cliff (−24..−41 W) &amp; true causal FlashAttention 4-insn wrapper tax vs causal dilution</p>
+    <div class="telemetry-grid">
+      <div><div class="t-val em">208.5× · 4.43×</div><div class="t-lbl">A-STATIONARY / B-STREAMING</div><div class="t-sub">B300 tcgen05 (29.1×–208.5×) · SM120 HMMA/OMMA/QMMA (2.55×–4.43×)</div></div>
+      <div><div class="t-val">+14.6% · −5.4%</div><div class="t-lbl">B300 TDP TRANSPOSE LAW</div><div class="t-sub">Row-sparse +5.9..+14.6% (−387 W @ 100%) · Elem ≤50% INVERTS!</div></div>
+      <div><div class="t-val">40b · |x| ≥ 128</div><div class="t-lbl">ACCUMULATORS &amp; EX2 CLIFF</div><div class="t-sub">MXINT8 40b · K=96 36b · E0M3 34b · EX2 LUT cliff @ 0x86 (−24..−41 W)</div></div>
+      <div><div class="t-val">−33 W vs +23 W</div><div class="t-lbl">CROSS-CHIP qNaN &amp; 0.00c SV</div><div class="t-sub">SM120 gates qNaN · B300 0x7fffffff TMEM · 0.00c SV penalty (≤0.016c)</div></div>
+    </div>
+  </header>
+
+  <h2><span class="idx">01</span> Universal Blackwell <code>A</code>-Stationary / <code>B</code>-Streaming Power Law (<code>SM120</code> &amp; <code>B300</code>)</h2>
+  <p>
+    In <a href="b300-tcgen05-port-b-acollector-and-governor.html">Note #013</a> we showed that freezing Port-B on HGX B300 <code>tcgen05</code> slashes Tensor Core power, and in <a href="blackwell-subinstruction-reuse-rf-pj-cache-cliffs-and-setd-switching.html">Note #028</a> we proved that intra-<code>K</code> exponent diversity drives wide barrel-shifter alignment switching (<code>+11.2% / +18.4% / +25.1%</code>) at exact <code>ham = 0.5000</code>. That raised a fundamental microarchitectural question across both Blackwell dies: <strong>why is operand <code>B</code> dramatically hotter than operand <code>A</code> on Blackwell Tensor Cores, does the same physical law govern SM120 warp-level MMAs and B300 <code>tcgen05</code>, and when does algebraic transposition (<code>C<sup>T</sup> = B<sup>T</sup> A<sup>T</sup></code>) actually win under real TDP?</strong>
+  </p>
+  <p>
+    We conducted an independent, clean-room cross-GPU silicon audit across <strong><code>364 / 364</code> certified Rule-#12/#14/#19/#20 NVML steady-state windows</strong> (<code>100% ≥ 7.23 s</code>, <code>100% |PollW − EngW| ≤ 1.38%</code>) spanning <strong>RTX PRO 6000 Blackwell Workstation Edition (<code>sm_120a</code>, GPU 6, <code>188 SMs</code>, <code>400 W</code> TDP, <code>145</code> windows)</strong> and strictly solo <strong>HGX B300 SXM6 AC (<code>sm_103a</code>, <code>148 SMs</code>, <code>1,100 W</code> TDP, <code>219</code> windows)</strong>, using <code>22</code> fresh <code>0</code>-spill <code>cubit</code> cubins and <code>6</code> fresh <code>0</code>-spill CUDA binaries with <strong><code>compute-sanitizer --tool memcheck = 0 errors</code></strong>. Every single test enforces true per-lane/per-element random switching (<code>δ_XOR = 0.50</code>) — eliminating the lane-uniformity and constant-word traps that silently distort Tensor Core power telemetry.
+  </p>
+
+<pre class="ascii-diagram"><span class="kw">Universal Blackwell A-Stationary / B-Streaming Tensor Core Datapath Law (SM120 &amp; B300)</span>
+
+  SM120 Warp-Level MMA (sm_120a, m16n8k32 / m16n8k64)     B300 tcgen05 (sm_103a, UTCQMMA / UTCHMMA / UTCOMMA)
+  ───────────────────────────────────────────────────     ────────────────────────────────────────────────────
+  Naive static wire fan-out hypothesis FALSIFIED:         Survives EVERY SMEM/layout/swizzle/source confound:
+    A reads 4 regs/t × 8  = 32 units  ┐ predicts 1.0×       • SMEM K-major         : <span class="hi">29.1×</span>  (B / A spatial)
+    B reads 2 regs/t × 16 = 32 units  ┘ (or A &gt; B!)         • Swapped SMEM banks   : <span class="hi">27.4×</span>
+                                                            • 32B / 64B swizzle    : <span class="hi">25.0–25.3×</span>
+  Actual Spatial-vs-Temporal Silicon Proof (QMMA.SF):       • SMEM MN-major        : <span class="hi">32.1×</span>  (<span class="am">114×</span> spat / temp!)
+    • <span class="rd">b_spatial_only</span>  (0 inter-MMA toggle): <span class="rd">+2,041.7 pJ</span>     • TMEM-resident A      : <span class="hi">93.4×</span>
+    • <span class="hi">a_spatial_only</span>  (0 inter-MMA toggle): <span class="hi">+461.3 pJ</span>       • A-Collector active   : <span class="am">208.5×</span>!!
+    • <span class="em">b_temporal_only</span> (inter-MMA only)    : <span class="em">+181.9 pJ</span>
+      ⇒ <span class="hi">b_spatial = 4.43× a_spatial = 11.2× b_temporal!</span>     ⇒ B streams across the systolic/collector MAC array
+      ⇒ Universal across <span class="em">HMMA 2.55× · OMMA 2.95× · QMMA 4.43×</span> while A stays spatially stationary per tile!</pre>
+
+  <p>
+    <strong>Spatial-vs-temporal decomposition kills static fan-out and unifies Blackwell:</strong> On SM120 <code>m16n8k32</code>, operand <code>A</code> reads <code>4</code> registers/thread with <code>8×</code> fan-out (<code>32</code> target units) while operand <code>B</code> reads <code>2</code> registers/thread with <code>16×</code> fan-out (also <code>32</code> target units) — so static wire fan-out predicts <code>1.0×</code> (or <code>A &gt; B</code> from <code>2×</code> more RF bits), never <code>B &gt; A</code>. Isolating spatial entropy (varying values across elements within a single MMA tile with <strong>zero</strong> inter-MMA toggling) from temporal entropy (varying values between consecutive MMAs on spatially uniform tiles) reveals the true silicon mechanism: on SM120 <code>QMMA.SF.E4M3</code>, <strong><code>b_spatial_only</code> burns <code>+2,041.7 pJ</code></strong>, which is <strong><code>4.43×</code> <code>a_spatial_only</code> (<code>+461.3 pJ</code>)</strong> and <strong><code>11.2×</code> <code>b_temporal_only</code> (<code>+181.9 pJ</code>)</strong>! Identical controls across <code>HMMA.BF16</code> (<code>2.55×</code>) and <code>OMMA.SF.NVFP4</code> (<code>2.95×</code>) prove that SM120's warp-level Tensor Core is the direct microarchitectural ancestor of B300's <code>tcgen05</code> <code>A</code>-stationary / <code>B</code>-streaming array (where holding <code>A</code> stationary in TMEM or the A-Collector pushes the <code>B / A</code> spatial power ratio to <strong><code>93.4×</code></strong> and <strong><code>208.5×</code></strong>!).
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Architecture &amp; Tensor Core Class</th>
+        <th>Operand-A Source / Layout Control</th>
+        <th class="num"><strong>Certified <code>B / A</code> Spatial Ratio</strong></th>
+        <th class="num">Spatial / Temporal Ratio</th>
+        <th>Certified Silicon Mechanism &amp; TDP Impact</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>SM120 GPU 6 · <code>HMMA.BF16</code></td>
+        <td>Warp RF (<code>A</code> &amp; <code>B</code>)</td>
+        <td class="num"><strong><code>2.55×</code></strong></td>
+        <td class="num">—</td>
+        <td>Warp-level <code>A</code>-stationary / <code>B</code>-streaming (BF16)</td>
+      </tr>
+      <tr>
+        <td>SM120 GPU 6 · <code>OMMA.SF.NVFP4</code></td>
+        <td>Warp RF (block-scaled FP4)</td>
+        <td class="num"><strong><code>2.95×</code></strong></td>
+        <td class="num">—</td>
+        <td>Matches B300 NVFP4 <code>sf_00/sf_7F</code> gating split (§06)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>SM120 GPU 6 · <code>QMMA.SF.E4M3</code></strong></td>
+        <td>Warp RF (<code>+2,041.7</code> vs <code>+461.3 pJ</code>)</td>
+        <td class="num"><strong><code>4.43×</code></strong></td>
+        <td class="num"><strong><code>11.2×</code></strong> (<code>+181.9 pJ</code> temp)</td>
+        <td>Falsifies static fan-out; <strong><code>+295..+391 MHz</code></strong> TDP @ <code>100%</code>!</td>
+      </tr>
+      <tr>
+        <td>SOLO B300 · <code>tcgen05</code> <code>UTCQMMA</code></td>
+        <td>SMEM K-major (canonical)</td>
+        <td class="num"><strong><code>29.1×</code></strong></td>
+        <td class="num">—</td>
+        <td><code>24.3×–32.1×</code> across all SMEM controls</td>
+      </tr>
+      <tr>
+        <td>SOLO B300 · <code>tcgen05</code> <code>UTCQMMA</code></td>
+        <td>Swapped SMEM / 32B &amp; 64B swizzle</td>
+        <td class="num"><strong><code>27.4×</code> / <code>25.0–25.3×</code></strong></td>
+        <td class="num">—</td>
+        <td>Survives SMEM bank-swapping and swizzle confounds</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>SOLO B300 · <code>tcgen05</code> <code>UTCQMMA</code></strong></td>
+        <td>SMEM MN-major</td>
+        <td class="num"><strong><code>32.1×</code></strong></td>
+        <td class="num"><strong><code>114×</code></strong> (spat / temp)</td>
+        <td>Layout-invariant <code>B</code>-streaming dominance</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>SOLO B300 · <code>tcgen05</code> <code>UTCQMMA</code></strong></td>
+        <td><strong>TMEM-resident <code>A</code></strong></td>
+        <td class="num"><strong><code>93.4×</code></strong></td>
+        <td class="num">—</td>
+        <td>Eliminates SMEM <code>A</code> fetch energy completely</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>SOLO B300 · <code>tcgen05</code> <code>UTCQMMA</code></strong></td>
+        <td><strong><code>A</code>-Collector (<code>use_acollector</code>)</strong></td>
+        <td class="num"><strong><code>208.5×</code></strong></td>
+        <td class="num">—</td>
+        <td>Peak Blackwell <code>A</code>-stationary isolation (<code>&gt;200×</code>!)</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2><span class="idx">02</span> Bit-Exact B300 <code>1,100 W</code> TDP Transpose Law (<code>C<sup>T</sup> = B<sup>T</sup> A<sup>T</sup></code>): Structured Win vs Unstructured <code>≤ 50%</code> Inversion</h2>
+  <p>
+    Because Blackwell's Tensor Cores are universally <code>A</code>-stationary / <code>B</code>-streaming, routing sparse activations into the hot streaming <code>B</code> port via algebraic transposition (computing <code>C<sup>T</sup> = B<sup>T</sup> A<sup>T</sup></code> instead of <code>C = A B</code>) would naively appear to be an unconditional win whenever activations contain zeros. <strong>Silicon measurements under real <code>1,100 W</code> TDP prove otherwise — exposing a razor-sharp regime boundary between structured and unstructured sparsity!</strong>
+  </p>
+
+  <figure>
+    <img src="../assets/figs/fig1_ab_streaming_and_transpose.png" alt="Universal Blackwell A-Stationary / B-Streaming spatial power ratio across SM120 (2.55x-4.43x) and B300 tcgen05 (29.1x-208.5x), SM120 spatial vs temporal decomposition (+2,041.7 vs +181.9 pJ) & 2:4 sparse uniform-B collapse proof, and bit-exact B300 1,100 W TDP C^T = B^T A^T transpose curve showing Structured Row Sparsity wins (+5.93% to +14.60%) vs Unstructured Elementwise Sparsity <= 50% inversion (-3.88% to -5.42%)">
+    <figcaption><strong>Figure 1.</strong> <em>Top-Left (A1):</em> Universal Blackwell <code>A</code>-Stationary / <code>B</code>-Streaming spatial power ratio on a log scale across SM120 warp-level MMAs (<code>2.55× HMMA</code>, <code>2.95× OMMA.SF</code>, <code>4.43× QMMA.SF</code>) and B300 <code>tcgen05</code> (<code>29.1×</code> K-maj, <code>32.1×</code> MN-maj, <code>93.4×</code> TMEM-A, <strong><code>208.5×</code> A-Collector</strong>; surviving swapped SMEM <code>27.4×</code> and 32B/64B swizzle <code>25.0–25.3×</code>). <em>Bottom-Left (A2):</em> Left half: SM120 <code>QMMA.SF</code> spatial-vs-temporal decomposition proves <code>b_spatial_only</code> (<code>+2,041.7 pJ</code>, zero inter-MMA toggle) is <code>4.43×</code> <code>a_spatial_only</code> (<code>+461.3 pJ</code>) and <strong><code>11.2×</code></strong> <code>b_temporal_only</code> (<code>+181.9 pJ</code>), falsifying static broadcast fan-out. Right half: <code>2:4</code> sparse power drop is 100% uniform-<code>B</code> spatial collapse — SM120 <code>−49.3%</code> (<code>+486 MHz</code>), B300 <code>act_nan −61.1%</code> (<code>−414.5 W</code>), while non-NaN <strong><code>act_const1 (+1.0)</code> drops even lower to <code>−63.9%</code> (<code>−445.2 W</code>, <code>−30.7 W</code> below NaN!)</strong> and <code>±NaN</code> jumps <code>+285 W</code>. <em>Right (B):</em> Bit-exact (<code>0 / 16,384</code> diffs, 3-round AB/BA) B300 <code>g=148</code> <code>1,100 W</code> TDP <code>C<sup>T</sup> = B<sup>T</sup> A<sup>T</sup></code> curve: <strong>Structured Row Sparsity</strong> wins massively everywhere (<code>+5.93% → +11.49% / +12.44% → +14.60%</code> uncapped <code>993.0 W</code> → <code>+11.01% / −387 W</code>), whereas <strong>Unstructured Elementwise Sparsity <code>≤ 50%</code> INVERTS AND HURTS</strong> (<code>−3.88%</code> @ <code>25%</code>, <code>−2.60%</code> @ <code>50%</code> E4M3, <strong><code>−5.42%</code> @ <code>50%</code> BF16</strong>), crossing over only at <strong><code>~60%</code></strong> (<code>+5.10%</code> @ <code>75%</code>).</figcaption>
+  </figure>
+
+  <p>
+    We verified end-to-end <code>C<sup>T</sup> = B<sup>T</sup> A<sup>T</sup></code> vs canonical <code>C = A B</code> on solo HGX B300 (<code>g = 148</code>, <code>1,100 W</code> TDP, 3-round interleaved AB/BA, <strong><code>0 / 16,384</code> bit diffs</strong>) across both <strong>structured row-wise sparsity</strong> (MoE routed experts, padded sequences, dead channels) and <strong>unstructured elementwise sparsity</strong> (ReLU activations, magnitude pruning):
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Sparsity Regime &amp; Dtype (B300 <code>g=148</code>, <code>1,100 W</code> TDP, <code>0/16,384</code> Diffs)</th>
+        <th class="num">Activation Sparsity</th>
+        <th class="num"><strong>Transpose TDP TFLOPS Δ</strong></th>
+        <th class="num">Iso-Clock / Power Note</th>
+        <th><strong>Hardware Policy Decision</strong></th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl2">
+        <td><strong>Structured Row-Wise</strong> (E4M3, MoE / Padded Tokens)</td>
+        <td class="num"><code>25%</code></td>
+        <td class="num"><strong><code>+5.93%</code></strong></td>
+        <td class="num">Clean TDP relief</td>
+        <td><strong>TRANSPOSE WINS</strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>Structured Row-Wise</strong> (E4M3 Contiguous)</td>
+        <td class="num"><code>50%</code></td>
+        <td class="num"><strong><code>+11.49%</code></strong></td>
+        <td class="num">Dead rows zero entire <code>B</code>-streams</td>
+        <td><strong>TRANSPOSE WINS</strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>Structured Row-Wise</strong> (E4M3 Interleaved)</td>
+        <td class="num"><code>50%</code></td>
+        <td class="num"><strong><code>+12.44%</code></strong></td>
+        <td class="num">Survives interleaved row layouts</td>
+        <td><strong>TRANSPOSE WINS</strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>Structured Row-Wise</strong> (E4M3)</td>
+        <td class="num"><code>75%</code></td>
+        <td class="num"><strong><code>+14.60%</code></strong></td>
+        <td class="num"><strong>Uncapped <code>993.0 W</code>!</strong></td>
+        <td><strong>PEAK TDP WIN (Exits 1,100 W Cap!)</strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong>Unstructured Elementwise</strong> (E4M3, ReLU / Pruning)</td>
+        <td class="num"><code>25%</code></td>
+        <td class="num"><strong><code>−3.88%</code></strong></td>
+        <td class="num"><code>+41.1 W</code> iso-clock!</td>
+        <td><strong>DO NOT TRANSPOSE — HURTS!</strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong>Unstructured Elementwise</strong> (E4M3, ReLU / Pruning)</td>
+        <td class="num"><code>50%</code></td>
+        <td class="num"><strong><code>−2.60%</code></strong></td>
+        <td class="num"><code>+33.3 W</code> iso-clock!</td>
+        <td><strong>DO NOT TRANSPOSE — HURTS!</strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong>Unstructured Elementwise</strong> (BF16, ReLU / Pruning)</td>
+        <td class="num"><code>50%</code></td>
+        <td class="num"><strong><code>−5.42%</code></strong></td>
+        <td class="num"><code>+5.42% nJ</code>!</td>
+        <td><strong>DO NOT TRANSPOSE — WORST INVERSION!</strong></td>
+      </tr>
+      <tr>
+        <td>Unstructured Elementwise Crossover (E4M3)</td>
+        <td class="num"><code>~60%</code></td>
+        <td class="num"><code>~0.0%</code></td>
+        <td class="num">Break-even regime boundary</td>
+        <td>Gate threshold: <code>sparsity &gt; 60%</code></td>
+      </tr>
+      <tr class="hl2">
+        <td>Unstructured Elementwise (E4M3)</td>
+        <td class="num"><code>75%</code></td>
+        <td class="num"><strong><code>+5.10%</code></strong></td>
+        <td class="num">Zero-density beats shifter toggle</td>
+        <td><strong>TRANSPOSE WINS (&gt; 60%)</strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>100% Zero Activations</strong> (B300 / SM120)</td>
+        <td class="num"><code>100%</code></td>
+        <td class="num"><strong><code>+11.01%</code></strong></td>
+        <td class="num"><strong><code>−387 W</code> B300</strong> · <code>+295..+391 MHz</code> SM120</td>
+        <td>Upper bound (zeroed streaming <code>B</code>)</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="callout amber">
+    <div class="callout-title">Physical Root Cause of the Unstructured <code>≤ 50%</code> Transpose Inversion &amp; Compiler Gate</div>
+    <p>
+      Why does putting a <code>25–50%</code> ReLU-sparse matrix on B300's hot streaming <code>B</code> port burn <strong><code>+33.3 to +41.1 W</code> MORE power</strong> and lose <strong><code>−2.60% to −5.42%</code> TDP TFLOPS</strong>? Because random elementwise zeros interleave <code>0x00</code> (all-zero exponent) directly beside nonzero normal exponents (<code>exp ≈ 0x38..0x7F</code>) along the streaming <code>N</code> axis — maximizing <code>0 ↔ nonzero</code> exponent-MSB and barrel-shifter alignment switching inside the MAC tree (the exact wide-shifter mechanism isolated in <a href="blackwell-subinstruction-reuse-rf-pj-cache-cliffs-and-setd-switching.html">Note #028</a> §05). In contrast, <strong>structured row-wise sparsity</strong> zeroes entire streaming columns across <code>K</code> cleanly with zero <code>0 ↔ nonzero</code> edge transitions.<br>
+      <strong>Hardware-Verified Transpose Policy Gate:</strong> (1) For <strong>structured row-wise sparsity</strong> (MoE / padded tokens / dead rows, <code>≥ 25%</code>), <strong>ALWAYS transpose</strong> (<code>+5.9%..+14.6%</code> TDP TFLOPS); (2) for <strong>unstructured elementwise sparsity</strong> (ReLU / magnitude pruning), <strong>ONLY transpose when sparsity <code>&gt; 60%</code></strong> — transposing at <code>≤ 50%</code> actively degrades throughput!
+    </p>
+  </div>
+
+  <h2><span class="idx">03</span> <code>2:4</code> Sparse Uniform-<code>B</code> Collapse &amp; The ONE True Cross-Chip <code>qNaN</code> RTL Divergence</h2>
+  <p>
+    Understanding <code>A</code>-stationary / <code>B</code>-streaming immediately resolves two major mysteries in Blackwell Tensor Core special-value power: why <code>2:4</code> structured-sparse kernels collapse power by <code>49–64%</code> when activations turn uniform, and why dense <code>E4M3</code> <code>qNaN</code> behaves oppositely on SM120 versus B300.
+  </p>
+
+  <h3><code>2:4</code> Structured Sparsity: <code>100%</code> Uniform-<code>B</code> Collapse, ZERO NaN Gating on B300</h3>
+  <p>
+    When measured with true per-lane random switching (<code>δ_XOR = 0.50</code>) instead of lane-uniform constants, <code>2:4</code> structured-sparse <code>E4M3</code> MMAs exhibit massive, unified power drops on <em>both</em> Blackwell chips — and decisive non-NaN controls on B300 prove the cause has <strong>nothing to do with NaN clock-gating</strong>:
+  </p>
+  <ul>
+    <li><strong>SM120 <code>QMMA.SF.SP.E4M3</code> (true random <code>δ_XOR = 0.50</code>):</strong> Uniform <code>act_nan</code> slashes dynamic energy by <strong><code>−49.3%</code></strong> (<code>0.507×</code>, <code>3,991 → 2,025 pJ_T</code>, <code>−88.1 W</code> at <code>g = 64</code>) and boosts <code>400 W</code> TDP clocks by <strong><code>+486 MHz</code> (<code>+23.2%</code> TFLOPS)</strong> — completely unifying SM120 with B300.</li>
+    <li><strong>B300 <code>UTCQMMA.SP.E4M3</code> causal controls:</strong> Uniform <code>act_nan</code> drops <strong><code>−61.1%</code></strong> (<code>0.389×</code>, <code>−414.5 W</code> TDP) — <strong>yet non-NaN uniform <code>act_const1</code> (<code>+1.0</code>, ZERO NaN!) drops EVEN LOWER to <code>−63.9%</code> (<code>0.361×</code>, <code>404.6 W</code> at <code>g = 64</code> / <code>637.8 W</code> at <code>g = 148</code> = <code>−445.2 W</code> TDP, <code>−30.7 W</code> BELOW <code>act_nan</code>!)</strong>. Conversely, injecting sign-alternating <code>act_pm_nan</code> (<code>±NaN</code>, <code>0.660×</code>) surges power back up by <strong><code>+114 W</code> (<code>g = 64</code>) / <code>+285 W</code> (<code>g = 148</code>)</strong>! Thus B300 has <strong>zero NaN gating</strong>: the entire <code>−415..−445 W</code> drop is pure uniform-<code>B</code> spatial collapse, and NaN actually burns <code>+30.7 W</code> <em>more</em> than <code>+1.0</code>!</li>
+  </ul>
+
+  <h3>The True Cross-Chip <code>E4M3</code> <code>qNaN</code> RTL Divergence &amp; Live-<code>C</code> TMEM Bit-Weight Proof</h3>
+  <p>
+    While NVFP4 scale-factor gating is identical across both dies (§06), dense <code>E4M3</code> <code>qNaN</code> reveals a <strong>genuine cross-chip RTL divergence between SM120 and B300</strong> — whose B300 root cause we isolated cleanly using fixed live-<code>C</code> accumulator controls across all <code>128</code> TMEM columns (eliminating dead-code accumulator-clobbering artifacts):
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Dense <code>E4M3</code> <code>qNaN</code> vs Zero &amp; Live-<code>C</code> Control</th>
+        <th class="num">SM120 <code>QMMA.SF.E4M3</code></th>
+        <th class="num">SOLO B300 <code>UTCQMMA.E4M3</code></th>
+        <th>Certified RTL Root Cause</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>zero_sf00</code> (Data = 0, SF = <code>0x00</code>)</td>
+        <td class="num"><code>0.225×</code></td>
+        <td class="num"><code>0.221×</code></td>
+        <td>Matched zero-operand baseline</td>
+      </tr>
+      <tr>
+        <td><code>zero</code> (Data = 0, normal SF)</td>
+        <td class="num"><code>0.337×</code></td>
+        <td class="num"><code>0.245×</code></td>
+        <td>B300 <code>liveC_zero_c0 = 404.6 W</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>qnan</code> (<code>0x7F</code> / <code>0x7fffffff</code>)</strong></td>
+        <td class="num"><strong><code>0.242×</code> (<code>−33.0 W</code> &lt; Zero!)</strong></td>
+        <td class="num"><strong><code>0.280×</code> (<code>+22.7 W</code> &gt; Zero!)</strong></td>
+        <td><strong>TRUE CROSS-CHIP RTL DIVERGENCE!</strong> (SM120 <code>−365.8 pJ</code> @ 188 SMs)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>Fixed Live-<code>C</code> Control (<code>C=NaN</code> vs <code>C=0</code>)</strong></td>
+        <td class="num"><code>1,399</code> vs <code>1,415 pJ_T</code> (<code>≈</code>)</td>
+        <td class="num"><strong><code>436.0 W == 435.4 W</code> (<code>+31.4 W</code>!)</strong></td>
+        <td>SM120 has no <code>C</code>-side gating; <strong>B300 <code>liveC_zero_cNaN == qnan_all</code> proves 100% <code>0x7fffffff</code> (31 one-bits/word) TMEM bit-weight power!</strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2><span class="idx">04</span> Cross-SKU Bit-Exact RTL Identity (<code>2,116 / 2,116</code>), Undocumented Accumulator Windows, <code>0.00c</code> Special-Value Timing &amp; <code>MXFP4 K=96</code></h2>
+  <p>
+    Before cataloging newly discovered undocumented numerical rules, we explicitly credit prior public work: <a href="https://sf-tensor.com/engineering/bitwise-tcgen05"><strong>sf-tensor (<code>sf-tensor.com/engineering/bitwise-tcgen05</code> / <code>MODEL.md</code>)</strong></a> and <strong>Microsoft <code>MMA-Sim</code> (<a href="https://arxiv.org/abs/2511.10909"><code>arXiv:2511.10909v2</code></a>)</strong> established the foundational bit-exact documentation of <code>46</code> B200 formats and the documented B200 NVFP4 baseline (scale-anchored floor plus carry headroom). Building on top of that baseline, our independent cross-chip verification confirms <strong><code>2,116 / 2,116</code> bit-exact RTL identity between SM120 (<code>sm_120a</code>) and B300 (<code>sm_103a</code>)</strong> and certifies seven undocumented Blackwell silicon laws:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Format / Instruction (<code>2,116/2,116</code> SM120 == B300)</th>
+        <th class="num">Accumulator Window</th>
+        <th>Certified Undocumented Silicon Law &amp; Prior-Art Boundary</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl2">
+        <td><strong><code>QMMA.SF.MXINT8</code> (<code>0x47e</code>)</strong></td>
+        <td class="num"><strong><code>40 bits</code></strong></td>
+        <td>Fixed alignment floor <strong><code>2<sup>(e_sf − 39)</sup></code></strong> verified bit-exact across <code>2<sup>−12</sup>..2<sup>2</sup></code>.</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>UTCOMMA MXFP4 K=96</code></strong> <em>(B300)</em></td>
+        <td class="num"><strong><code>36 bits</code> (unified)</strong></td>
+        <td>Single unified <code>36b</code> accumulator across <code>K=96</code>: passes all <strong>6/6 cross-block split-killers</strong> (<code>max_S = 35</code>)! Cuts energy <strong><code>−14.6%</code> (<code>101.6</code> vs <code>118.9 fJ/FLOP</code>)</strong> iso-clock &amp; boosts TDP <strong><code>+5.30%</code> (<code>8,679.5</code> vs <code>8,242.9 TFLOPS</code>)</strong> vs <code>NVFP4 K=64</code>!</td>
+      </tr>
+      <tr>
+        <td><code>NVFP4 (E2M1)</code> <em>(Prior-Art Baseline)</em></td>
+        <td class="num"><code>36 bits</code></td>
+        <td>Documented B200 baseline — explicitly credited to <a href="https://sf-tensor.com/engineering/bitwise-tcgen05"><code>sf-tensor/MODEL.md</code></a> &amp; <a href="https://arxiv.org/abs/2511.10909">Microsoft <code>MMA-Sim</code></a>.</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>E0M3</code></strong></td>
+        <td class="num"><strong><code>34 bits</code></strong></td>
+        <td>Strictly <code>−2 bits</code> narrower than <code>E2M1</code> (<code>34b</code> vs <code>36b</code>).</td>
+      </tr>
+      <tr>
+        <td><strong><code>E3M4 / FP8</code></strong></td>
+        <td class="num"><strong><code>26 bits</code></strong></td>
+        <td><code>26b</code> internal window with <code>+4b</code> headroom.</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>UE4M3</code> Subnormal Scale Factor</strong></td>
+        <td class="num"><strong><code>raw_exp = −6</code></strong></td>
+        <td>Uses <code>raw_exp = −6</code> &amp; bit-7 mask; <strong>dual subnormal <code>UE4M3</code> clamps BOTH</strong> (<code>2<sup>−47</sup> / 2<sup>−45</sup></code>).</td>
+      </tr>
+      <tr>
+        <td><strong>Zero-Data Block Gating</strong></td>
+        <td class="num"><strong>Pairwise</strong></td>
+        <td>Hardware zero-data gating triggers strictly on <strong>pairwise products (<code>∀k: A[k]·B[k] == 0</code>)</strong>.</td>
+      </tr>
+      <tr>
+        <td><strong><code>QFMA4</code> (<code>0x27b</code>)</strong> <em>(B300)</em></td>
+        <td class="num"><code>.SATFINITE</code></td>
+        <td><code>.SATFINITE</code> also clamps input <code>±Inf</code> in <code>E5M2</code>.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <strong><code>0.00</code>-Cycle Special-Value Latency/Throughput Penalty &amp; B300 <code>15/16</code> Clock-Stretcher Law:</strong> Across every vector and Tensor Core datapath on both chips — including <code>sNaN</code>, denormal <code>F2FP</code>, <code>MUFU.RCP(0 / −0 / sub / sNaN)</code>, <code>MUFU.SQRT(−1)</code>, and live <code>C = subnormal</code> on every MMA — Blackwell incurs <strong><code>0.00</code> cycles of special-value timing penalty (<code>≤ 0.0158c</code> across <code>188</code> SM120 / <code>148</code> B300 SMs)</strong>! On B300, the per-GPC Tensor Core clock-stretcher stays strictly locked at <strong><code>0.9363–0.9375</code> (<code>15/16</code>)</strong> across all special values and FlashAttention above <code>1,800 MHz</code>, and disengages monotonically as <code>1,100 W</code> TDP pulls clocks down: <strong><code>1,768 MHz → 0.958</code></strong>, <strong><code>1,620 MHz → 0.985</code></strong>, <strong><code>1,490 MHz → 0.994</code></strong>.
+  </p>
+
+  <figure>
+    <img src="../assets/figs/fig2_accumulators_and_mufu_cliff.png" alt="Undocumented Blackwell accumulator windows (MXINT8 40b, UTCOMMA MXFP4 K=96 unified 36b, NVFP4 36b prior art, E0M3 34b, E3M4/FP8 26b) plus UE4M3 raw_exp=-6 and pairwise zero-gating, certified SM120 vs B300 TC special-value multipliers showing NVFP4 parity and true E4M3 qNaN RTL divergence, exact MUFU.EX2 |x| >= 128.0f (0x86) hardware LUT early-out power cliffs (-24/-29.2 W SM120, -27.5/-40.7 W B300), and true causal BF16 FlashAttention 4-insn wrapper tax vs diluted sentinel delta">
+    <figcaption><strong>Figure 2.</strong> <em>Top-Left (A1):</em> Undocumented Blackwell fixed-point accumulator windows (<code>2,116 / 2,116</code> cross-SKU bit-exact RTL identity): <code>MXINT8 (0x47e) 40b</code> fixed floor <code>2<sup>(e_sf−39)</sup></code>, <code>UTCOMMA MXFP4 K=96</code> unified <code>36b</code> (<code>6/6</code> split-killers, <code>max_S=35</code>), <code>NVFP4 (E2M1) 36b</code> (baseline credited to <code>sf-tensor/MODEL.md</code> &amp; <code>MMA-Sim</code>), <code>E0M3 34b</code>, and <code>E3M4/FP8 26b (+4b)</code>, plus <code>UE4M3 raw_exp=−6</code>, pairwise zero-gating, and <code>QFMA4 0x27b</code>. <em>Bottom-Left (A2):</em> Certified <code>δ_XOR = 0.50</code> Tensor Core multipliers prove <strong>identical NVFP4 scale &amp; subnormal physics</strong> on SM120 vs B300 (<code>sf_00 −27.0% vs −29.7%</code>, <code>sf_7F −17.5% vs −15.5%</code>, <code>±subnorm −31.6% vs −31.9%</code>) alongside the <strong>ONE genuine cross-chip RTL divergence</strong> on <code>E4M3 qNaN</code> (SM120 <code>0.242 &lt; 0.337</code> gated <code>−33.0 W</code> vs B300 <code>0.280 &gt; 0.245</code> <code>+22.7 W</code> <code>0x7fffffff</code> TMEM bit-weight). <em>Top-Right (B1a/B1b):</em> Exact universal <code>MUFU.EX2</code> hardware LUT early-out cliff at <strong><code>biased_exp ≥ 0x86</code> (<code>|x| ≥ 128.0f</code>, NOT <code>−126.0f</code>!)</strong>: SM120 drops <strong><code>−24.0 W</code></strong> (neg) / <strong><code>−29.2 W</code></strong> (pos) and B300 drops <strong><code>−27.5 W</code></strong> (neg) / <strong><code>−40.7 W</code></strong> (pos). <em>Bottom-Right (B2):</em> True causal BF16 FlashAttention (<code>seq = 1024 / 2048</code>, <code>0 LDL/STL</code>, <code>0</code> bit diffs vs FP64): the 4-insn non-FTZ wrapper (<code>ieee</code> vs <code>ftz</code>) genuinely costs <code>−1.38%</code> TF / <code>+1.7..+2.1%</code> J (SM120) and <code>−4.72..−5.33%</code> TF / <code>+4.96..+5.80%</code> J (B300), whereas the sentinel-specific <code>−130</code> vs <code>−Inf</code> delta dilutes away to <code>0.02%</code> TF (SM120) and <code>+0.17% J / 0.00% TF</code> (B300 <code>seq=2048</code>).</figcaption>
+  </figure>
+
+  <h2><span class="idx">05</span> Exact <code>MUFU.EX2</code> <code>|x| ≥ 128.0f</code> (<code>0x86</code>) LUT Early-Out Cliff &amp; True Causal FlashAttention Proof</h2>
+  <p>
+    Both SM120 and B300 implement an identical SFU LUT early-out bypass saving <strong><code>~225–252 pJ</code></strong> per warp-op on <code>MUFU.EX2</code> and <code>MUFU.RCP</code> — <strong>but the raw hardware comparator is NOT the IEEE FP32 underflow boundary <code>−126.0f</code>!</strong> Sweeping single-step exponent boundaries across both signs proves the universal Blackwell silicon comparator is strictly <strong><code>biased_exp ≥ 0x86</code> (<code>|x| ≥ 128.0f</code>)</strong> on BOTH SM120 and B300:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th><code>MUFU.EX2</code> Input Band Across <code>|x| = 128.0f</code></th>
+        <th class="num"><code>biased_exp</code></th>
+        <th class="num"><strong>SM120 GPU 6 (W / Mult)</strong></th>
+        <th class="num"><strong>SOLO B300 (W / Mult)</strong></th>
+        <th>Certified Hardware LUT State</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl2">
+        <td><strong>Negative Early-Out</strong> (<code>[−128.9, −128.0]</code> / <code>−128.5f</code>)</td>
+        <td class="num"><strong><code>≥ 0x86</code></strong></td>
+        <td class="num"><strong><code>184.49 W</code> (<code>0.314×</code>)</strong></td>
+        <td class="num"><strong><code>309.3 W</code> (<code>0.440×</code>)</strong></td>
+        <td><strong>LUT BYPASSED: <code>−24.0 W</code> (SM120) / <code>−27.5 W</code> (B300)!</strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong>Negative Full-LUT Zone</strong> (<code>[−127.9, −127.0]</code> / <code>−127.5f</code>)</td>
+        <td class="num"><code>0x85</code></td>
+        <td class="num"><strong><code>208.47 W</code> (<code>0.713×</code>)</strong></td>
+        <td class="num"><strong><code>336.8 W</code> (<code>0.723×</code>)</strong></td>
+        <td><strong>FULL LUT EXECUTES</strong> (even though <code>(−128, −126]</code> flushes to <code>0</code> via FTZ!)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>Positive Full-LUT Zone</strong> (<code>[+127.0, +127.9]</code> / <code>+127.5f</code>)</td>
+        <td class="num"><code>0x85</code></td>
+        <td class="num"><strong><code>212.39 W</code></strong></td>
+        <td class="num"><strong><code>351.7 W</code></strong></td>
+        <td><strong>FULL LUT EXECUTES</strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>Positive Early-Out</strong> (<code>[+128.0, +128.9]</code> / <code>+128.5f</code>)</td>
+        <td class="num"><strong><code>≥ 0x86</code></strong></td>
+        <td class="num"><strong><code>183.21 W</code></strong></td>
+        <td class="num"><strong><code>311.0 W</code></strong></td>
+        <td><strong>LUT BYPASSED: <code>−29.2 W</code> (SM120) / <code>−40.7 W</code> (B300)!</strong></td>
+      </tr>
+      <tr>
+        <td>Deep Subnormal / <code>−Inf</code> / <code>qNaN</code></td>
+        <td class="num"><code>≥ 0x86 / 0xFF</code></td>
+        <td class="num"><code>0.258 / 0.181 / 0.203×</code></td>
+        <td class="num"><code>0.401 / 0.296 / 0.366×</code></td>
+        <td><code>MUFU_RCP</code>: <code>0.197–0.380×</code> (SM120) / <code>0.264–0.335×</code> (B300)</td>
+      </tr>
+    </tbody>
+  </table>
+
+<pre><span class="cm">// Exact SASS emitted by non-FTZ ex2.approx.f32 / default exp2f() — 4 instructions (ONLY __expf emits 5: + FMUL * log2e):</span>
+FSETP.LT.AND P0, PT, R_x, <span class="am">-126.0</span>, PT;    <span class="cm">/* software guard triggers at x &lt; -126.0 (IEEE subnormal out) */</span>
+@!P0 FMUL    R_x, R_x, <span class="am">0.5</span>;              <span class="cm">/* halves x when x &lt; -126 → x/2 ∈ (-128, -63) if x ∈ (-256, -126)! */</span>
+MUFU.EX2     R_y, R_x;                    <span class="cm">/* HW early-out requires |R_x| ≥ 128 (0x86) → FULL LUT trap!     */</span>
+@!P0 FMUL    R_y, R_y, R_y;               <span class="cm">/* squares result; trap escapes only at x ≤ -256 (x/2 ≤ -128)!   */</span></pre>
+
+  <h3>True Causal BF16 FlashAttention (<code>seq = 1024 / 2048</code>): Separating the Real 4-Insn Wrapper Tax From Causal Sentinel Dilution</h3>
+  <p>
+    Because the non-FTZ <code>ex2</code> wrapper halves any input <code>x &lt; −126.0</code> before calling <code>MUFU.EX2</code>, it creates an exact <strong><code>(−256.0, −126.0)</code> hardware LUT trap interval</strong> (escaping at <code>x ≤ −256</code> where <code>x / 2 ≤ −128</code>; peak trap at <code>−127</code>). However, evaluating this honestly on <strong>true causal BF16 FlashAttention</strong> (<code>0 LDL/STL</code>, <code>0</code> bit diffs vs FP64) — rather than artificially masking <code>50%</code> of every KV tile — reveals two cleanly distinct effects:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>True Causal BF16 FlashAttention Contrast (<code>0 LDL/STL</code>, <code>0</code> Diffs vs FP64)</th>
+        <th class="num">Diag Tile Share</th>
+        <th class="num"><strong>Throughput Δ (TFLOPS)</strong></th>
+        <th class="num"><strong>Energy Δ (Joules)</strong></th>
+        <th>Certified Engineering Verdict</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl">
+        <td><strong>SM120 · 4-Insn Non-FTZ Wrapper (<code>ieee</code> vs <code>ftz</code>, <code>seq=1024</code>)</strong></td>
+        <td class="num"><code>12.5%</code></td>
+        <td class="num"><strong><code>−1.38%</code></strong></td>
+        <td class="num"><strong><code>+1.7%..+2.1%</code></strong></td>
+        <td><strong>GENUINE TAX</strong> (naive CUDA without <code>-ftz=true</code>)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>B300 · 4-Insn Non-FTZ Wrapper (<code>ieee</code> vs <code>ftz</code>, <code>seq=1024/2048</code>)</strong></td>
+        <td class="num"><code>11.1% / 5.9%</code></td>
+        <td class="num"><strong><code>−4.72%..−5.33%</code></strong></td>
+        <td class="num"><strong><code>+4.96%..+5.80%</code></strong></td>
+        <td><strong>GENUINE TAX</strong> (driven by <code>2× MUFU.EX2</code> path!)</td>
+      </tr>
+      <tr>
+        <td>SM120 · Sentinel Delta (<code>ieee_−130</code> vs <code>ieee_−Inf</code>, <code>seq=1024</code>)</td>
+        <td class="num"><code>12.5%</code></td>
+        <td class="num"><strong><code>0.02%</code></strong> (<code>143.29</code> vs <code>143.31</code>)</td>
+        <td class="num"><code>~0%</code></td>
+        <td>Diluted to noise by causal diagonal <code>1/(seq/Bc)</code>!</td>
+      </tr>
+      <tr>
+        <td>B300 · Sentinel Delta (<code>ieee_−130</code> vs <code>ieee_−Inf</code>, <code>seq=1024</code>)</td>
+        <td class="num"><code>11.1%</code></td>
+        <td class="num"><code>~0%</code></td>
+        <td class="num"><strong><code>+0.48%</code></strong></td>
+        <td>Diluted to <code>&lt; 0.5%</code> on true causal <code>seq=1024</code></td>
+      </tr>
+      <tr class="hl2">
+        <td>B300 · Sentinel Delta (<code>ieee_−130</code> vs <code>ieee_−Inf</code>, <code>seq=2048</code>)</td>
+        <td class="num"><code>5.88%</code></td>
+        <td class="num"><strong><code>0.00%</code></strong></td>
+        <td class="num"><strong><code>+0.17%</code></strong></td>
+        <td>Vanishes cleanly as context length grows!</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="callout">
+    <div class="callout-title">Honest Production-Compiler &amp; Pipeline Scope Boundary for FlashAttention</div>
+    <p>
+      Two caveats keep this result honest: (1) production FlashAttention kernels (<strong>FA2 / FA3 / FA4 / CuTe / PyTorch SDPA</strong>) compile with <code>-ftz=true</code> or <code>--use_fast_math</code> and therefore emit single-instruction <code>MUFU.EX2</code> automatically — the <code>−1.38%</code> (SM120) / <code>−4.72%..−5.33%</code> (B300) penalty strictly affects naive custom CUDA kernels calling default <code>exp2f()</code> / <code>__expf()</code> without FTZ; and (2) our B300 BF16 FlashAttention proof runs at <code>~500 W / 203.9 TFLOPS</code> (<code>&lt; 9%</code> of B300's <code>2,308 TFLOPS</code> peak), whereas fully warp-specialized <code>tcgen05</code> FA4 pipelines overlap softmax <code>EX2</code> latency against <code>QK<sup>T</sup> / PV</code> MMAs. Still, whenever writing custom softmax/mask kernels, ALWAYS compile with <code>-ftz=true</code> and use <code>−Inf</code> (or <code>≤ −256.0f</code>) as your mask sentinel!
+    </p>
+  </div>
+
+  <h2><span class="idx">06</span> Certified Special-Value Dynamic Energy Atlas (True <code>δ_XOR = 0.50</code>, Both SKUs)</h2>
+  <p>
+    Measuring Tensor Core special-value power requires strict per-lane and per-word random entropy control. Hardcoding a single lane-uniform constant (<code>unif_d50_sf38</code>) on SM120 <code>OMMA.SF.NVFP4</code> slashes energy by <strong><code>−57.7%</code> (<code>3,181.5 → 1,344.6 pJ_T</code>)</strong> even at normal unit scale <code>sf = 0x38</code>, and hardcoding constant SMEM words on B300 Tensor Cores collapses subnormal power artificially by <code>3×</code>! Similarly, at matched <code>sf = 0x00</code> on SM120 <code>OMMA.SF.NVFP4</code>, <code>rand_d50_sf00 − zero_sf00 = 1,532.0 pJ_T</code> — yet <strong><code>93.0%</code> (<code>1,424.1 pJ</code> = <code>360.5 pJ</code> <code>A</code>-only + <code>1,063.6 pJ</code> <code>B</code>-only) occurs when ALL <code>8,192</code> FP4 products are identically zero (<code>A*0 = 0</code>, <code>0*B = 0</code>)</strong>, leaving a residual joint <code>A×B</code> interaction of only <strong><code>107.8 pJ</code> (<code>13.2 fJ/mul</code>)</strong>!
+  </p>
+  <p>
+    Once true per-element random <code>δ_XOR = 0.50</code> and random-sign <code>±subnormal</code> operands are enforced on both chips, <strong>SM120 and B300 converge onto the exact same NVFP4 scale-gating &amp; subnormal physics</strong>: SM120 <code>OMMA.SF.NVFP4</code> gives <strong><code>sf_00 = −27.0%</code> (<code>−861 pJ</code>, <code>+153 MHz</code> TDP)</strong>, <strong><code>sf_7F = −17.5%</code> (<code>−557 pJ</code>, <code>+111 MHz</code> TDP)</strong>, and <strong><code>±subnorm = −31.6%</code> (<code>2,175.2 pJ_T</code>)</strong> — matching B300 <code>UTCOMMA.NVFP4</code> (<strong><code>sf_00 = −29.7%</code></strong>, <strong><code>sf_7F = −15.5%</code></strong>, <strong><code>±subnorm = −31.9%</code></strong>)! Likewise, SM120 <code>QMMA.SF.E4M3</code> true <code>norm50 = 3,884.4 pJ_T</code> (<code>2,179 MHz</code> TDP) yields <code>sf_00 = −17.4% (+129 MHz)</code>, <code>sf_FF = −13.8% (+109 MHz)</code>, and <code>subnorm = −12.0%</code>, while true random-sign <code>±subnorm</code> on B300 still hits <code>1,100 W</code> TDP across dense formats (<code>E4M3 −19.4% → 1,081.2 W / 1,692 MHz</code>; <code>NVFP4 −31.9% → 1,094.5 W</code>; <code>MX96 −32.6% → 945.8 W</code>; <code>BF16 −39.2% → 1,087.8 W</code>).
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Datapath / Opcode Class (<code>δ_XOR = 0.50</code>)</th>
+        <th class="num"><code>zero</code></th>
+        <th class="num"><code>±subnorm</code> (<code>+sub</code>)</th>
+        <th class="num"><code>inf</code></th>
+        <th class="num"><code>qnan</code></th>
+        <th class="num"><code>sf_00</code> / <code>sf_7F|FF</code></th>
+        <th>Notes / Certified Silicon Telemetry</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>SM120 · <code>FFMA</code></td>
+        <td class="num"><code>0.397</code></td>
+        <td class="num"><code>0.529</code> (<code>0.488</code> FTZ)</td>
+        <td class="num"><code>0.455</code></td>
+        <td class="num"><code>0.486</code></td>
+        <td class="num">—</td>
+        <td>Vector FP32 baseline</td>
+      </tr>
+      <tr>
+        <td>B300 · <code>FFMA</code> / <code>FFMA2</code></td>
+        <td class="num"><code>0.332 / 0.333</code></td>
+        <td class="num"><code>0.539 / 0.544</code></td>
+        <td class="num"><code>0.416 / 0.413</code></td>
+        <td class="num"><code>0.430 / 0.412</code></td>
+        <td class="num">—</td>
+        <td><code>FFMA</code> FTZ subnorm = <code>0.462</code></td>
+      </tr>
+      <tr>
+        <td>SM120 / B300 · <code>HFMA2_FP16</code></td>
+        <td class="num"><code>0.556 / 0.476</code></td>
+        <td class="num"><code>0.818 / 0.825</code></td>
+        <td class="num"><code>0.628 / 0.602</code></td>
+        <td class="num"><code>0.666 / 0.638</code></td>
+        <td class="num">—</td>
+        <td>FTZ subnorm = <code>0.711</code> (SM120) / <code>0.695</code> (B300)</td>
+      </tr>
+      <tr>
+        <td>SM120 / B300 · <code>HFMA2_BF16</code></td>
+        <td class="num"><code>0.609 / 0.550</code></td>
+        <td class="num"><code>0.843 / 0.851</code></td>
+        <td class="num">—</td>
+        <td class="num"><code>0.709 / 0.689</code></td>
+        <td class="num">—</td>
+        <td>Cross-chip vector parity</td>
+      </tr>
+      <tr>
+        <td>B300 · <code>QFMA4_E4M3</code> (<code>0x27b</code>)</td>
+        <td class="num"><code>0.370</code></td>
+        <td class="num"><code>0.561</code></td>
+        <td class="num">—</td>
+        <td class="num"><code>0.533</code></td>
+        <td class="num">—</td>
+        <td><code>.SATFINITE</code> clamps <code>±Inf</code> in <code>E5M2</code></td>
+      </tr>
+      <tr>
+        <td>SM120 / B300 · <code>MUFU_EX2</code></td>
+        <td class="num"><code>0.309 / 0.334</code></td>
+        <td class="num"><code>0.293 / 0.384</code> <em>(in)</em></td>
+        <td class="num"><code>0.181 / 0.296</code></td>
+        <td class="num"><code>0.203 / 0.366</code></td>
+        <td class="num"><code>0.713→0.314</code> / <code>0.723→0.440</code></td>
+        <td><code>−127→−128</code> cliff @ <code>0x86</code>!</td>
+      </tr>
+      <tr>
+        <td>SM120 / B300 · <code>MUFU_RCP</code></td>
+        <td class="num"><code>0.197 / 0.335</code></td>
+        <td class="num"><code>0.253 / 0.312</code> <em>(in)</em></td>
+        <td class="num"><code>0.283 / 0.264</code></td>
+        <td class="num"><code>0.380 / 0.330</code></td>
+        <td class="num">—</td>
+        <td><code>~225–252 pJ</code> LUT bypass</td>
+      </tr>
+      <tr>
+        <td>SM120 / B300 · <code>HMMA / UTCHMMA_BF16</code></td>
+        <td class="num"><code>0.321 / 0.225</code></td>
+        <td class="num"><code>0.460 / 0.608</code> (<code>0.467</code>)</td>
+        <td class="num"><code>0.321 / 0.243</code></td>
+        <td class="num"><code>0.368 / 0.278</code></td>
+        <td class="num">—</td>
+        <td>B300 <code>±subnorm</code> = <code>1,087.8 W</code> TDP</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>SM120 · <code>QMMA_SF_E4M3</code></strong></td>
+        <td class="num"><code>0.337</code> (<code>0.225</code> sf0)</td>
+        <td class="num"><strong><code>0.880</code></strong> (<code>−12.0%</code>)</td>
+        <td class="num">—</td>
+        <td class="num"><strong><code>0.242</code></strong> (<code>&lt;0!</code>)</td>
+        <td class="num"><strong><code>0.826 / 0.862</code></strong></td>
+        <td>True <code>norm50 = 3,884.4 pJ_T</code> (<code>2,179 MHz</code> TDP)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>B300 · <code>UTCQMMA_E4M3</code></strong></td>
+        <td class="num"><code>0.245</code> (<code>0.221</code> sf0)</td>
+        <td class="num"><strong><code>0.806</code></strong> (<code>0.499</code> +)</td>
+        <td class="num">—</td>
+        <td class="num"><strong><code>0.280</code></strong> (<code>&gt;0!</code>)</td>
+        <td class="num"><strong><code>0.758 / 0.840</code></strong></td>
+        <td><code>±subnorm = 779.4 W</code> g64 / <code>1,081.2 W</code> TDP</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>SM120 · <code>OMMA_SF_NVFP4</code></strong></td>
+        <td class="num"><code>0.271</code> (<code>0.248</code> sf0)</td>
+        <td class="num"><strong><code>0.684</code></strong> (<code>−31.6%</code>)</td>
+        <td class="num">—</td>
+        <td class="num"><code>0.486</code> <em>(0·sf7F)</em></td>
+        <td class="num"><strong><code>0.730 / 0.825</code></strong></td>
+        <td><code>−27.0% (+153 MHz) / −17.5% (+111 MHz)</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>B300 · <code>UTCOMMA_NVFP4</code></strong></td>
+        <td class="num"><code>0.261</code></td>
+        <td class="num"><strong><code>0.681</code></strong> (<code>−31.9%</code>)</td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td class="num"><strong><code>0.703 / 0.845</code></strong></td>
+        <td><strong>Identical split to SM120!</strong> (<code>1,094.5 W</code> TDP)</td>
+      </tr>
+      <tr>
+        <td>B300 · <code>UTCOMMA_MX96</code></td>
+        <td class="num"><code>0.257</code></td>
+        <td class="num"><strong><code>0.674</code></strong> (<code>−32.6%</code>)</td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td class="num"><strong><code>0.761 / 0.881</code></strong></td>
+        <td><code>945.8 W</code> TDP · <code>101.6 fJ/F</code> (<code>−14.6%</code>)</td>
+      </tr>
+      <tr>
+        <td>SM120 / B300 · <code>2:4 SP E4M3</code></td>
+        <td class="num"><code>0.337 / —</code></td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td class="num"><code>0.507 / 0.389</code></td>
+        <td class="num">B300 <code>+1.0=0.361</code></td>
+        <td><code>±NaN = 0.660</code> · 100% uniform-<code>B</code> collapse!</td>
+      </tr>
+    </tbody>
+  </table>
+
+<pre><span class="cm"># Authoritative Drop-In physopt/features.py Constants (364/364 Certified ≥7.23 s NVML Windows, true δ_XOR = 0.50)</span>
+<span class="kw">TC_BA_SPATIAL_RATIO</span> = {
+    <span class="hi">"sm120"</span>: {<span class="am">"HMMA_BF16"</span>: 2.55, <span class="am">"OMMA_SF_NVFP4"</span>: 2.95, <span class="am">"QMMA_SF_E4M3"</span>: 4.43},
+    <span class="hi">"b300"</span>:  {<span class="am">"UTCQMMA_SMEM_KMAJ"</span>: 29.1, <span class="am">"UTCQMMA_SMEM_MNMAJ"</span>: 32.1, <span class="am">"UTCQMMA_TMEM_A"</span>: 93.4, <span class="am">"UTCQMMA_ACOLLECTOR"</span>: 208.5},
+}
+<span class="cm"># Transpose (C^T = B^T A^T) Policy Gate:</span>
+<span class="cm">#   • Structured row-wise sparsity (MoE / padded tokens / dead channels): ALWAYS transpose (+5.9%..+14.6% TDP TFLOPS!)</span>
+<span class="cm">#   • Unstructured elementwise sparsity (ReLU / magnitude pruning):       ONLY if sparsity &gt; 60% (hurts −2.6%..−5.4% ≤50%!)</span>
+<span class="cm"># Universal MUFU.EX2 early-out (SM120 &amp; B300): biased_exp ≥ 0x86 (|x| ≥ 128.0f); non-FTZ trap = (−256.0, −126.0).</span></pre>
+
+  <h2><span class="idx">07</span> Prior-Art Attribution &amp; Actionable Engineering Rules for Blackwell</h2>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Domain</th>
+        <th>Prior Art (<a href="https://sf-tensor.com/engineering/bitwise-tcgen05"><code>sf-tensor</code></a> · <a href="https://arxiv.org/abs/2511.10909">Microsoft <code>MMA-Sim</code></a> · BWM <code>#013 / #027 / #028</code>)</th>
+        <th>What Note #029 Proves New on <code>SM120</code> &amp; <code>B300</code></th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Tensor Core Asymmetry &amp; Transpose</strong></td>
+        <td><a href="b300-tcgen05-port-b-acollector-and-governor.html"><strong>Note #013</strong></a> characterized Port-B freezing &amp; A-Collector power on B300; <a href="blackwell-subinstruction-reuse-rf-pj-cache-cliffs-and-setd-switching.html"><strong>Note #028</strong></a> proved intra-<code>K</code> barrel-shifter switching.</td>
+        <td><strong>Universal Blackwell <code>A</code>-Stationary / <code>B</code>-Streaming law</strong> (SM120 <code>2.55×–4.43×</code>, <code>11.2×</code> spat/temp; B300 <code>29.1×–208.5×</code>), <strong>end-to-end bit-exact B300 TDP Transpose Boundary</strong> (structured <code>+5.9..+14.6%</code> vs unstructured <code>≤50%</code> inversion <code>−2.6..−5.4%</code>), and <code>2:4</code> uniform-<code>B</code> proof (<code>+1.0</code> beats NaN!).</td>
+      </tr>
+      <tr>
+        <td><strong>Bit-Exact Numerics &amp; Accumulators</strong></td>
+        <td><a href="https://sf-tensor.com/engineering/bitwise-tcgen05"><strong><code>sf-tensor.com/engineering/bitwise-tcgen05</code></strong></a> (<code>MODEL.md</code>) &amp; <strong>Microsoft <code>MMA-Sim</code> (<a href="https://arxiv.org/abs/2511.10909"><code>arXiv:2511.10909v2</code></a>)</strong> documented 46 B200 formats and the B200 NVFP4 baseline.</td>
+        <td><strong><code>2,116/2,116</code> cross-SKU SM120==B300 RTL identity</strong> + undocumented silicon laws: <code>MXINT8 40b</code> fixed floor <code>2<sup>(e_sf−39)</sup></code>, <code>UTCOMMA MXFP4 K=96</code> unified <code>36b</code> (<code>−14.6% fJ/FLOP</code>, <code>+5.30%</code> TDP), <code>E0M3 34b</code>, <code>E3M4 26b/+4b</code>, <code>UE4M3 raw_exp=−6</code>, pairwise zero-gating, <code>QFMA4 0x27b</code>, &amp; <code>0.00c</code> SV penalty.</td>
+      </tr>
+      <tr>
+        <td><strong>Special-Value &amp; SFU Power Physics</strong></td>
+        <td><a href="blackwell-sass-pj-atlas-nvhbi-write-tax-and-tdp-inversions.html"><strong>Note #027</strong></a> &amp; <a href="blackwell-subinstruction-reuse-rf-pj-cache-cliffs-and-setd-switching.html"><strong>Note #028</strong></a> mapped finite-normal opcode <code>pJ</code> at <code>δ_XOR = 0.50</code> without special-value multipliers or SFU LUT boundaries.</td>
+        <td><strong>Exact <code>MUFU.EX2</code> <code>|x| ≥ 128.0f</code> (<code>0x86</code>) hardware LUT cliff</strong> on both chips (<code>−24..−41 W</code>), true causal FlashAttention wrapper-vs-dilution separation, <strong>cross-chip <code>E4M3 qNaN</code> RTL divergence</strong> (SM120 gated vs B300 <code>0x7fffffff</code> TMEM), &amp; full <code>δ_XOR = 0.50</code> <code>SPECIAL_VALUE_MULT_CERTIFIED</code> atlas.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <ul>
+    <li><strong>Enforce the Structured-vs-Unstructured Transpose Gate:</strong> Always route row-sparse activations (MoE experts, padded tokens, dead channels at <code>≥ 25%</code>) onto Blackwell's streaming <code>B</code> port via <code>C<sup>T</sup> = B<sup>T</sup> A<sup>T</sup></code> for <strong><code>+5.9%..+14.6%</code></strong> B300 TDP TFLOPS — but <strong>never transpose</strong> unstructured ReLU/magnitude-pruned matrices below <code>~60%</code> sparsity, or you will silently lose <code>−2.6%..−5.4%</code>!</li>
+    <li><strong>Prefer <code>UTCOMMA MXFP4 K=96</code> Over <code>NVFP4 K=64</code> on B300:</strong> Beyond maintaining a single unified <code>36b</code> accumulator across all 96 elements (passing <code>6/6</code> split-killers), <code>MXFP4 K=96</code> delivers <strong><code>−14.6% fJ/FLOP</code></strong> (<code>101.6</code> vs <code>118.9</code>) and <strong><code>+5.30%</code> sustained <code>1,100 W</code> TDP throughput</strong> (<code>8,679.5</code> vs <code>8,242.9 TFLOPS</code>).</li>
+    <li><strong>Compile Custom Softmax / Mask Kernels With <code>-ftz=true</code> &amp; <code>−Inf</code> (or <code>≤ −256.0f</code>) Sentinels:</strong> Omitting FTZ triggers the 4-instruction <code>ex2.approx</code> wrapper (<code>−1.38%</code> SM120 / <code>−4.72..−5.33%</code> B300 even on true causal <code>seq = 1024/2048</code>) and traps mask sentinels inside <code>(−256.0, −126.0)</code> above the raw <code>|x| ≥ 128.0f</code> (<code>0x86</code>) LUT early-out wall.</li>
+    <li><strong>Audit Tensor Core Power Strictly at Per-Lane Random <code>δ_XOR = 0.50</code>:</strong> Never evaluate Tensor Core special-value or scale-gating power with lane-uniform registers or constant SMEM words — uniform-<code>B</code> collapse alone fabricates <code>−57.7%</code> energy drops at normal unit scale and hides the true parity between SM120 and B300 NVFP4.</li>
+  </ul>
+
+  <h2><span class="idx">08</span> Cross-Chip Independent Audit Matrix &amp; Honest Scope Boundaries</h2>
+  <div class="callout amber">
+    <div class="callout-title">Independent Adversarial Audit Summary &amp; Honest Scope Boundaries</div>
+    <p>
+      <strong>1. Cross-Chip Metrology &amp; Sanitizer Hygiene:</strong> All measurements originate from <strong><code>364 / 364</code> independent fresh NVML windows</strong> (<code>145</code> local SM120 GPU 6 + <code>219</code> strictly solo remote B300 <code>cold-face</code>; <code>100% ≥ 7.23 s</code>, <code>100% |PollW − EngW| ≤ 1.38%</code>), <code>22</code> fresh <code>0</code>-spill <code>cubit</code> cubins, <code>6</code> fresh <code>0</code>-spill CUDA binaries, <strong><code>compute-sanitizer --tool memcheck = 0 errors</code></strong>, <code>0 / 16,384</code> end-to-end transpose bit diffs, <code>2,116 / 2,116</code> cross-SKU bit-exact numerical matches, and <code>0</code> FlashAttention bit diffs vs FP64.<br>
+      <strong>2. Honest Scope Boundaries:</strong> (a) <code>C<sup>T</sup> = B<sup>T</sup> A<sup>T</sup></code> transpose is NOT an unconditional sparse-GEMM win — unstructured elementwise sparsity <code>≤ 50%</code> actively degrades B300 TDP throughput by <code>−2.60%..−5.42%</code>; (b) on true causal FlashAttention at <code>seq ≥ 1024</code>, the sentinel-specific <code>−130</code> vs <code>−Inf</code> delta dilutes to <code>≤ 0.48% J / 0.00–0.02% TF</code>, production FA2/FA3/FA4 kernels emit 1-insn <code>MUFU.EX2</code> via <code>-ftz=true</code>, and our B300 BF16 FA proof runs at <code>~500 W / 203.9 TFLOPS</code> (<code>&lt; 9%</code> of B300's <code>2,308 TFLOPS</code> peak); (c) B300 has zero NaN clock-gating on either dense or <code>2:4</code> sparse Tensor Cores (SM120 <code>QMMA.SF.E4M3</code> is the sole chip gating <code>qNaN</code> below zero).
+    </p>
+  </div>
+
+  <div class="post-nav">
+    <a href="../index.html">← all notes</a>
+    <a href="blackwell-subinstruction-reuse-rf-pj-cache-cliffs-and-setd-switching.html">#028 sub-instruction .reuse, 26% rf share, ldgsts waw &amp; set d →</a>
+  </div>
+</article>
+
+<footer class="footer">
+  <div class="footer-inner">
+    <div>blackwellsmatter.com · #029 · 2026-12-15</div>
+    <div class="footer-links">
+      <a href="../index.html">notes</a>
+      <a href="../card.html?card=27">x-card</a>
+      <a href="https://github.com/kacper-daftcode/cubit">cubit</a>
+      <a href="https://github.com/kacper-daftcode/blackwell-isa">blackwell-isa</a>
+      <a href="https://github.com/kacper-daftcode/vLLM-Moet">vLLM-Moet</a>
+      <a href="mailto:kacper@daftcode.com">kacper@daftcode.com</a>
+    </div>
+  </div>
+</footer>
+<!--/email_off-->
+</body>
+</html>
