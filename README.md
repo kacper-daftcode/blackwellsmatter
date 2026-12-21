@@ -43,7 +43,11 @@ Live site: **https://blackwellsmatter.com**
 
 ## Open-Source Stack
 
-- [`blackwell-isa`](https://github.com/kacper-daftcode/blackwell-isa) · [`cubit`](https://github.com/kacper-daftcode/cubit) · [`kangaroo-sm120`](https://github.com/kacper-daftcode/kangaroo-sm120) · [`vLLM-Moet`](https://github.com/kacper-daftcode/vLLM-Moet) · [`rtx-p2p`](https://github.com/kacper-daftcode/rtx-p2p) · [`mercury`](https://github.com/kacper-daftcode/mercury)
+- **[`blackwell-isa`](https://github.com/kacper-daftcode/blackwell-isa)** — Canonical 128-bit Blackwell ISA databases (`166,117` variants across SM120 / SM103a / SM100a / SM121a) & HTML references
+- **[`cubit`](https://github.com/kacper-daftcode/cubit)** — Open-source Rust SASS assembler, disassembler, symbolic RA, and RD8/RD9-guarded scheduler
+- **[`sasskit`](https://github.com/kacper-daftcode/sasskit)** — Post-compilation Blackwell SASS auditor (38 RD1–RD9 rules), 14-pass rewriter, pure-stdlib `sasskit.physics` TDP/DVFS predictor, 4-gate certified tuner, and binary patcher
+- **[`vLLM-Moet`](https://github.com/kacper-daftcode/vLLM-Moet)** — Production Blackwell LLM inference stacks combining `cubit` SASS kernels and `sasskit`-certified binary patches
+- **[`kangaroo-sm120`](https://github.com/kacper-daftcode/kangaroo-sm120)** · **[`rtx-p2p`](https://github.com/kacper-daftcode/rtx-p2p)** · **[`mercury`](https://github.com/kacper-daftcode/mercury)** — 25.36 GH/s bare-metal SM120 ECDLP solver, zero-patch consumer PCIe P2P unlock, and 949-knob `ptxas` `LD_PRELOAD` hook
 
 ## Design
 
