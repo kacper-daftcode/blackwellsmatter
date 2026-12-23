@@ -34,10 +34,10 @@
     </div>
     <!-- "Latest" and "Notes" are refreshed from the list below by assets/site.js -->
     <dl class="tb-meta">
-      <div><dt>Latest</dt><dd><a data-latest href="posts/blackwell-dual-half-smem-atoms-popc-and-4gpu-pcie-asym3cycle.html">#040 · 2026-12-22</a></dd></div>
+      <div><dt>Latest</dt><dd><a data-latest href="posts/b300-tcgen05-relinquish-permit-barriers-usetmaxreg-and-s2r-atlas.html">#042 · 2026-12-23</a></dd></div>
       <div><dt>Silicon</dt><dd>GB202 · GB100 · B300</dd></div>
       <div><dt>Encoding</dt><dd>128-bit SASS · 0 OPEX</dd></div>
-      <div><dt>Notes</dt><dd data-count>40 published</dd></div>
+      <div><dt>Notes</dt><dd data-count>42 published</dd></div>
       <div><dt>Status</dt><dd class="live"><span class="dot-live"></span>MEASURED</dd></div>
     </dl>
   </section>
@@ -88,10 +88,44 @@
   <section id="posts">
     <div class="sec-label">
       <span>field notes</span>
-      <span>40 published · newest first</span>
+      <span>42 published · newest first</span>
     </div>
 
     <div class="post-list">
+
+      <a class="post-item" href="posts/b300-tcgen05-relinquish-permit-barriers-usetmaxreg-and-s2r-atlas.html">
+        <div class="post-meta">
+          <div class="post-meta-left">
+            <span class="post-num">#042</span>
+            <span>2026-12-23</span>
+            <span class="post-topic">solo hgx b300 vs sm120 · tcgen05 relinquish_alloc_permit · bit-17 epilogue &amp; 8 gib ltc64b · popc staircase · usetmaxreg spin-leak · s2r/cs2ur atlas</span>
+          </div>
+          <span class="post-metric">617/1,029 TF · +80.5% · +44 W Leak</span>
+        </div>
+        <h2 class="post-title">HGX B300 Real-Kernel Payoffs (tcgen05.relinquish_alloc_permit, bit-17 Epilogues &amp; LTC64B), Named Barriers, USETMAXREG Spin-Leak &amp; Complete S2R/CS2UR Atlas</h2>
+        <p class="post-excerpt">
+          Two blind adversarial verifications across SOLO <code>HGX B300 SXM6 AC</code> (<code>sm_103a</code>, <code>148</code> SMs, <code>1,100 W</code>, <code>138/138</code> certified <code>≥ 7.11 s</code> NVML windows, <code>memcheck = 0</code>, <code>0 LDL/STL</code>, <code>0.0e+00</code> FP64 err) and cross-card <code>RTX PRO 6000 Blackwell</code> (<code>sm_120a</code> GPU <code>7</code>, <code>400 W</code>, <code>0 LDL/STL</code>): turns RD10–RD12 laws into bit-exact B300 production wins — <strong><code>tcgen05.relinquish_alloc_permit</code></strong> unlocks <code>1 → 4 CTAs/SM</code> for <strong><code>+32.0%..+47.6%</code></strong> tightened speedups reaching <strong><code>617.4 TF</code> BF16</strong> &amp; <strong><code>1,028.5 TF</code> FP8 sustained (<code>1,057.4 TF</code> burst)</strong> at <strong><code>−25.71% pJ/FLOP</code></strong> (<code>1.001 pJ/F</code>); <strong><code>bit-17 / 128 KiB</code> + <code>2× STSM.x2</code> / <code>8 B 2× STS.64</code></strong> rescues <code>224 KiB</code> epilogues by <strong><code>+47.93%..+80.51%</code> (<code>−14.99%..−38.19% pJ/B</code></strong>; solo <code>2× STSM.x2</code> hits <code>127.79 B/cy/SM</code>; <code>16 B</code>-stride Trap 1 drops <code>−40.7%</code>); and <strong><code>LDG.E.LTC64B</code></strong> on <code>8.000 GiB</code> Cold-HBM3e boosts open-row PagedKV &amp; FP8 MoE <strong><code>+45.30%..+49.73%</code> (<code>−27.41%..−29.20% pJ/B</code>)</strong> while cutting cross-row random power <strong><code>−137.4..−142.6 W</code></strong> (<code>LTC128B</code> NULL); maps both chips' <code>0.50 arr/cy/SM</code> barrier fabric, correcting <code>BAR.RED.POPC</code> to a discrete <strong><code>ceil(W/4)</code> SMSP staircase</strong> (<code>4.86–5.33× pJ_dyn / −152..−158 W</code> vs optimal <code>VOTE+ATOMS</code> / <code>VOTE+STS+REDUX</code>; <code>BAR.SYNC</code> <code>3.61–5.75×</code> / <code>3.99× pJ_tot</code> vs <code>mbarrier</code>; SM120 <code>test_wait</code> <code>5,038c</code> livelock &amp; <code>NANOSLEEP.SYNCS</code> <code>+25.1 W</code> trap); certifies zero-frag <code>USETMAXREG</code> (<code>inc_net = 22 + ceil(Δ/32)</code> B300 with zero jump at <code>N=256</code> / <code>37 + ceil(Δ/32)</code> SM120; failed <code>TRY_ALLOC ≈ 12–14c</code>; B300 <code>3-WG 504</code> cap) and uncovers a <strong>P0 ungated <code>setmaxnreg.inc</code> spin-wait power leak (<code>+32.5–44.1 W</code> SM120, <code>+21.1–29.6 W</code> B300)</strong> cured by <code>bar.sync</code>; and <strong>KILLS</strong> B300 per-lane <code>S2R ≥ 2/SM</code> &amp; <code>28c &lt; 30c</code> (hard-caps at <code>0.500/SM</code> MIO/LSU serialized with <code>LDS</code> at <code>32c</code> vs uniform <code>25c</code> &amp; <code>S2UR 34–35c</code>), proving symmetric <strong><code>CS2R.64 lo=6/hi=6 cy</code></strong> on both chips (<code>2.000/SM</code> B300, <code>3.784/SM</code> SM120), <code>3.09×</code> <code>CS2UR</code> <code>pJ_dyn</code> win, and a <strong>NEW P0 SM120 <code>CS2UR</code> <code>S=4..5</code> stale-read cliff into <code>UMOV</code> &amp; <code>MOV R,UR</code></strong>.
+        </p>
+        <pre class="ascii-strip"><span class="dm">B300 Real:</span>     <span class="em">relinquish 617/1,029 TF (+32–48%, −25.7% J)</span> · <span class="hi">bit-17+STSM.x2 +48–81% (−38% J)</span> · <span class="hi">8 GiB LTC64B +45–50% / −143 W</span>
+<span class="dm">Bar/Reg/S2R:</span>   <span class="em">POPC ceil(W/4) (5.33× J, −158 W)</span> · <span class="rd">P0 setmaxnreg spin +33–44 W / +21–30 W</span> · <span class="rd">S2R ≥2/SM KILLED · CS2R.64 6/6c · CS2UR S=4..5</span></pre>
+      </a>
+
+      <a class="post-item" href="posts/blackwell-tma-gather4-scatter4-w128-im2col-and-7-swizzles.html">
+        <div class="post-meta">
+          <div class="post-meta-left">
+            <span class="post-num">#041</span>
+            <span>2026-12-23</span>
+            <span class="post-topic">sm120 vs hgx b300 · live sm120 scatter4/utmapf · b300 l2::64b shrink · 125.9 b/cy 4× g2s · live w128 &amp; 23.9 tb/s oob · 7 swizzle modes</span>
+          </div>
+          <span class="post-metric">−22.4% L2::64B · 125.9 B/cy · 23.9 TB/s</span>
+        </div>
+        <h2 class="post-title">Blackwell TMA Irregular &amp; Specialized Engines: Live SM120 SCATTER4/UTMAPF, B300 L2::64B Shrink, 125.9 B/cy G2S, Live W128, im2col OOB &amp; All 7 Swizzles</h2>
+        <p class="post-excerpt">
+          Two blind adversarial verifications across cross-card <code>RTX PRO 6000 Blackwell</code> (<code>sm_120a</code> GPU 4, <code>188 SMs</code>, <code>400 W</code>, CUDA <code>13.2</code>, <code>14/14</code> binaries <code>0 LDL/STL</code>, disjoint <code>2.0/4.0 GiB</code> Cold-GDDR7) and solo <code>HGX B300</code> (<code>sm_103a</code>, <code>148 SMs</code>, <code>1,100 W</code>, CUDA <code>13.3</code>, <code>8/8</code> binaries <code>0 LDL/STL</code>, <code>5/5</code> <code>compute-sanitizer memcheck = 0</code>, <code>249/249</code> certified Rule-#19 NVML rows): proves <strong><code>UTMASTG.2D.SCATTER4</code> (<code>bit 83=1</code>, <code>4,496.8 GB/s</code> 32B L2 <code>+42.9%</code>; disjoint Cold-GDDR7 within <code>0.67–0.93%</code> of <code>LDS+STG</code>)</strong> and <strong><code>UTMAPF.L2.2D.GATHER4</code> (<code>bit 84=1</code>, <code>851–916c → 331–399c</code>; B300 dual-die home-die <code>−312..−344c</code>)</strong> are 100% LIVE behind <code>ptxas 13.2</code> while <code>UTMALDG.3D.W128</code> traps <code>rc = 715</code> on SM120; certifies B300's <strong><code>GATHER4_L2_64B</code> shrink inversion</strong> (<strong><code>−178.9 W / −22.36% pJ/B</code></strong> at <code>32 B</code>; <strong>#1 engine on chip at <code>64 B</code>: <code>3,178.8 GB/s, 237.63 pJ/B</code></strong>; <code>L2::256B −24.1%</code> collapse) vs SM120's inverted <code>32 B</code> penalty (<strong><code>482.8 GB/s = 15.09 Greq/s</code></strong> ceiling, <strong><code>L2::64B</code> non-neutral <code>+5.77% pJ/B</code></strong>, <code>L2::128B +21.71% pJ/B</code>; <code>LDGSTS</code> wins <code>618.7 GB/s</code>) and upgraded B300 batched L2 <code>GATHER4</code> (<strong><code>15,503.3 GB/s, 45.57 pJ/B</code></strong>) &amp; <code>32 B</code> <code>SCATTER4</code> (<strong><code>5,308.1 GB/s, +79.6%</code></strong>); corrects TMA queue depth on BOTH chips (<strong><code>SYNCS.ARRIVE.TRANS64 = 0</code> TMA slots</strong>; SM120 <code>14+1</code> skid dropping 1 slot at <code>≥256 B</code> <code>GATHER4</code> &amp; <code>3D+</code>; B300 <code>TMA2D = 128</code> vs <code>GATHER4 = 120–122</code> = <code>480–488</code> rows/SM) and extends <code>bit 16 / bit 17</code> cross-half SMEM rescue (<code>+96.0% / +149.9%</code> STS, <code>+92.9% / +99.2%</code> LDSM); decodes LIVE B300 <strong><code>UTMALDG.3D.W128</code></strong> (<code>34/34</code> PASS, <code>4×32</code> interleaved right-halo, P0 sparse-stride, <code>18,940.6 GB/s</code> L2 / <code>7,224.9 GB/s</code> HBM3e), P0 <code>20</code>-bit <code>mbarrier.expect_tx</code> overflow (<code>rc = 719</code>), universal <code>1.000 cy/px</code> <code>im2col</code> wall, causal <code>64 B</code>-box proof, and true-cold <code>4.0 GiB</code> OOB short-circuit (<code>C=64 B</code> <code>75% = 15,877.5 GB/s</code>; <strong><code>C=128 B</code> <code>100% = 23,904.7 GB/s</code> at <code>24.44 pJ/B</code></strong>); corrects B300's 1-SM <code>G2S</code> port to <strong><code>125.9 B/cy/SM</code> (<code>4×</code> SM120, <code>4:1 G2S:S2G</code>)</strong>; and certifies all <code>7</code> swizzle modes (<code>0/622,592</code> SM120 &amp; <code>0/983,040</code> B300 byte errs, <code>0.0%</code> HW cost, P0 <code>0x080</code> phase-shift trap, and B300 <code>STSM.x2</code> curing <code>7/8 STSM.x4</code> <strong><code>+14.4%</code></strong> to <code>128.0 B/cy</code>).
+        </p>
+        <pre class="ascii-strip"><span class="dm">G4/SC4 &amp; Port:</span> <span class="em">B300 L2::64B −22.4% (−179 W) · 64B #1 3,179 GB/s</span> · <span class="hi">B300 G2S 125.9 B/cy (4×) · L2 G4 15.5 TB/s</span> · <span class="hi">SM120 SC4/PF LIVE</span>
+<span class="dm">W128 &amp; Swiz:</span>   <span class="em">C=128B 100% OOB 23.90 TB/s (24.4 pJ/B) · W128 18.9 TB/s</span> · <span class="hi">7 Swizzles 0.0% · STSM.x2 +14.4%</span> · <span class="rd">P0 0x080 · 2^20 mbar 719</span></pre>
+      </a>
 
       <a class="post-item" href="posts/blackwell-dual-half-smem-atoms-popc-and-4gpu-pcie-asym3cycle.html">
         <div class="post-meta">

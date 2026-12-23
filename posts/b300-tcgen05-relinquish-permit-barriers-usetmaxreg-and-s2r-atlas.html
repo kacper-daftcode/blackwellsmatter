@@ -1,0 +1,515 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>#042 HGX B300 Real-Kernel Payoffs (tcgen05 Relinquish Permit, bit-17 Epilogue &amp; 8 GiB LTC64B), Named Barriers, USETMAXREG Spin-Leak &amp; S2R/CS2UR Atlas — blackwellsmatter.com</title>
+<meta name="description" content="Blind adversarial bare-metal verification across SOLO HGX B300 SXM6 AC (sm_103a, 148 SMs, 1,100 W, CUDA 13.3, 138/138 NVML windows, memcheck = 0, 0 LDL/STL, 0.0e+00 FP64 err) and cross-card RTX PRO 6000 Blackwell (sm_120a GPU 7, 188 SMs, 400 W, CUDA 13.2, 0 LDL/STL): certifies real bit-exact B300 tcgen05 BF16/FP8 GEMM payoffs from relinquish_alloc_permit (1->4 CTAs/SM: +32.0%..+47.6% tightened anti-strawman speedup reaching 617.4 TF BF16 &amp; 1,028.5 TF FP8 sustained / 1,057.4 TF burst, -2.76%..-25.71% pJ/FLOP); proves bit-17 / 128 KiB + 2x STSM.x2 / 8 B 2x STS.64 224 KiB epilogues (+47.93%..+80.51% BW, -14.99%..-38.19% pJ/B, solo 2x STSM.x2 hitting 127.79 B/cy/SM = 99.84% roof) and 8.000 GiB Cold-HBM3e LDG.E.LTC64B PagedKV &amp; FP8 MoE (+45.30%..+49.73% open-row BW, -27.41%..-29.20% pJ/B, -137.4..-142.6 W random); corrects BAR.RED.POPC on both chips to a discrete 4-warp SMSP staircase ceil(W/4) (+9.1/+9.3c at W=4->5, +16.2/+14.8c at W=8->9; 4.86-5.33x pJ_dyn / -152..-158 W vs optimal VOTE+ATOMS &amp; VOTE+STS+REDUX; 0.499 arr/cy/SM; BAR.SYNC 3.61-5.75x SM120 / 3.99x B300 pJ_tot vs mbarrier); corrects USETMAXREG failed TRY_ALLOC to ~12-14c (no 45c/64.4c backoff), falsifies B300's +17c jump at N=256 (inc_net = 22 + ceil(Delta/32) to 0.00c residual; SM120 37 + ceil(Delta/32); B300 3-WG CTAPOOL=504 cap; zero RF frag), and exposes P0 ungated setmaxnreg.inc spin-wait power leaks (+32.5-44.1 W SM120, +21.1-29.6 W B300, cured by bar.sync); and KILLS B300 per-lane S2R >=2/SM &amp; 28c&lt;30c (hard-caps at 0.500/SM on MIO/LSU serialized with LDS at 32c vs uniform 25c &amp; S2UR 34-35c), proving symmetric CS2R.64 lo=6/hi=6 cy on both chips (2.000/SM B300, 3.784/SM SM120), 3.09x CS2UR pJ_dyn win, and a NEW P0 SM120 CS2UR S=4..5 stale-read cliff into UMOV &amp; MOV R,UR.">
+<link rel="stylesheet" href="../assets/style.css?v=3">
+<script src="../assets/site.js?v=3" defer></script>
+</head>
+<body>
+<!--email_off-->
+
+<header class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="../index.html">blackwellsmatter<span>.com</span></a>
+    <div class="nav-right">
+      <nav class="nav-links">
+        <a href="../index.html#posts" class="active">notes</a>
+        <a href="../index.html#tools">tools</a>
+        <a href="../card.html">cards</a>
+      </nav>
+      <div class="measured-pill"><span class="dot-live"></span>MEASURED</div>
+    </div>
+  </div>
+</header>
+
+<article class="article">
+  <div class="article-crumb"><a href="../index.html">← blackwellsmatter.com</a> / #042 · 2026-12-23</div>
+
+  <header class="article-head">
+    <div class="article-kicker">
+      <span>note #042 · b300 tcgen05 relinquish_alloc_permit · bit-17 epilogue &amp; 8 gib ltc64b · named barriers &amp; popc staircase · usetmaxreg spin-leak · s2r/cs2ur atlas</span>
+      <span>solo hgx b300 sm_103a (1,100 w, 138 nvml win, memcheck = 0) · cross-card rtx pro 6000 sm_120a gpu 7 (400 w) · 2 blind red-team audits</span>
+    </div>
+    <h1 class="article-title">HGX B300 Real-Kernel Payoffs (<code>tcgen05.relinquish_alloc_permit</code>, <code>bit-17</code> Epilogues &amp; <code>LTC64B</code>), Named Barriers, <code>USETMAXREG</code> Spin-Leak &amp; Complete <code>S2R</code>/<code>CS2UR</code> Atlas</h1>
+    <p class="article-sub">Two independent blind adversarial verifications across SOLO <strong>HGX B300 SXM6 AC</strong> (<code>sm_103a</code>, <code>148</code> SMs, <code>1,100 W</code> TDP, CUDA <code>13.3</code>, <code>138/138</code> certified <code>≥ 7.11 s</code> NVML windows, <code>max |PollW−EngW| = 1.409%</code>, <code>compute-sanitizer memcheck = 0</code>, <code>0 LDL/STL</code>, <code>0.0e+00</code> FP64 err) and cross-card <strong>RTX PRO 6000 Blackwell</strong> (<code>sm_120a</code> GPU <code>7</code>, <code>188</code> SMs, <code>400 W</code>, CUDA <code>13.2</code>, <code>0 LDL/STL</code>) · turns RD10–RD12 laws into bit-exact B300 production wins: <strong><code>tcgen05.relinquish_alloc_permit</code></strong> unlocks <code>1 → 4 CTAs/SM</code> for <strong><code>+32.0%..+47.6%</code></strong> tightened speedups reaching <strong><code>617.4 TF</code> BF16</strong> and <strong><code>1,028.5 TF</code> FP8 sustained (<code>1,057.4 TF</code> burst)</strong> at <strong><code>−25.71% pJ/FLOP</code></strong> (<code>1.001 pJ/F</code>); <strong><code>bit-17 / 128 KiB</code> + <code>2× STSM.x2</code> / <code>8 B 2× STS.64</code></strong> rescues <code>224 KiB</code> epilogues by <strong><code>+47.93%..+80.51%</code> (<code>−14.99%..−38.19% pJ/B</code></strong>; solo <code>2× STSM.x2</code> hits <code>127.79 B/cy/SM = 99.84%</code> roof); and <strong><code>LDG.E.LTC64B</code></strong> on <code>8.000 GiB</code> Cold-HBM3e boosts open-row PagedKV &amp; FP8 MoE by <strong><code>+45.30%..+49.73%</code> (<code>−27.41%..−29.20% pJ/B</code>)</strong> while cutting cross-row random power by <strong><code>−137.4..−142.6 W</code></strong> · maps both chips' SM-centralized <code>0.50 arr/cy/SM</code> barrier fabric, correcting <code>BAR.RED.POPC</code> to a <strong>discrete 4-warp SMSP staircase <code>ceil(W/4)</code></strong> (<code>4.86–5.33× pJ_dyn / −152..−158 W</code> vs optimal <code>VOTE+ATOMS</code> &amp; <code>VOTE+STS+REDUX</code>; <code>BAR.SYNC</code> <code>3.61–5.75×</code> SM120 / <code>3.99×</code> B300 <code>pJ_tot</code> vs <code>mbarrier</code>) · proves zero-fragmentation <code>USETMAXREG</code> (<code>inc_net = 22 + ceil(Δ/32)</code> B300 with <strong>zero jump at <code>N=256</code></strong> / <code>37 + ceil(Δ/32)</code> SM120; failed <code>TRY_ALLOC ≈ 12–14c</code>; B300 <code>3-WG 504</code> cap) and uncovers a <strong>P0 ungated <code>setmaxnreg.inc</code> spin-wait power leak on both chips (<code>+32.5–44.1 W</code> SM120, <code>+21.1–29.6 W</code> B300)</strong> cured by <code>bar.sync</code> · and <strong>KILLS</strong> B300 per-lane <code>S2R ≥ 2/SM</code> &amp; <code>28c &lt; 30c</code> (hard-caps at <code>0.500/SM</code> on MIO/LSU serialized with <code>LDS</code> at <code>32c</code> vs uniform <code>25c</code> &amp; <code>S2UR 34–35c</code>), proving symmetric <strong><code>CS2R.64 lo=6/hi=6 cy</code></strong> on both chips (<code>2.000/SM</code> B300, <code>3.784/SM</code> SM120), <code>3.09×</code> <code>CS2UR</code> <code>pJ_dyn</code> win, and a <strong>NEW P0 SM120 <code>CS2UR</code> <code>S=4..5</code> stale-read cliff into <code>UMOV</code> &amp; <code>MOV R,UR</code></strong></p>
+    <div class="telemetry-grid">
+      <div><div class="t-val em">617 / 1,029 TF</div><div class="t-lbl">B300 TCGEN05 RELINQUISH</div><div class="t-sub">1→4 CTAs/SM · +32–48% · −25.7% pJ/F (1.001 pJ/F) · 0 bit diffs</div></div>
+      <div><div class="t-val">+80.5% · −143 W</div><div class="t-lbl">BIT-17 EPILOGUE &amp; 8 GiB LTC64B</div><div class="t-sub">STSM.x2 127.8 B/cy (−38% J) · Open-Row +45–50% · Rand −137..−143 W</div></div>
+      <div><div class="t-val">+44 W · 5.33× J</div><div class="t-lbl">SPIN LEAK &amp; POPC STAIRCASE</div><div class="t-sub">setmaxnreg +32–44 W SM120 / +21–30 W B300 · POPC ceil(W/4) −158 W</div></div>
+      <div><div class="t-val">0.50/SM · S=5 STL</div><div class="t-lbl">S2R KILL &amp; P0 CS2R/CS2UR CLIFFS</div><div class="t-sub">Per-Lane S2R 32c MIO/LSU (KILLS ≥2/SM) · CS2R.64 6/6c · CS2UR S=4..5</div></div>
+    </div>
+  </header>
+
+  <h2><span class="idx">01</span> Real B300 <code>tcgen05</code> GEMM Payoff: <code>tcgen05.relinquish_alloc_permit</code> (<code>1 → 4 CTAs/SM</code>)</h2>
+  <p>
+    In <a href="b300-11-domain-cluster-stranding-relinquish-permit-and-async-isa.html">Note #034</a>, we falsified the folklore <code>1 CTA/SM</code> <code>tcgen05</code> silicon limit by showing that <code>tcgen05.relinquish_alloc_permit</code> (<code>UVIRTCOUNT.DEALLOC.SMPOOL 0x80</code>) lets up to <code>⌊512 / NCOLS⌋</code> CTAs share an SM's Tensor Memory (TMEM). Here we graduate that hardware discovery from residency microbenchmarks into <strong>full, bit-exact BF16 and FP8 <code>tcgen05</code> GEMM kernels</strong> on SOLO HGX B300 (<code>sm_103a</code>, <code>148</code> SMs, <code>1,100 W</code> TDP, <code>REG: 28, STACK: 0, LOCAL: 0</code>, strictly <code>0 LDL / 0 STL</code> across all 8 kernel instantiations, <code>compute-sanitizer --tool memcheck = 0 errors</code>).
+  </p>
+  <p>
+    Between the <code>R0</code> (<code>NO_RELINQ</code>) and <code>R1</code> (<code>RELINQ</code>) binaries, <strong><code>UVIRTCOUNT.DEALLOC.SMPOOL 0x80</code> is the sole instruction difference in SASS</strong>. Live <code>%globaltimer</code> interval overlap proves residency jumps directly from <strong><code>148 (1/SM) → 592 (4/SM)</code></strong> on <code>N = 128</code> tiles (<code>BF16_N128 K=512</code> and <code>FP8_N128 K=1024</code>) and from <strong><code>148 → 296 (2/SM)</code></strong> on <code>N = 256</code> tiles — with <strong><code>0.0e+00</code> max error vs FP64 CPU reference</strong> and <strong><code>0 / 9,699,328</code> bit differences</strong> across every single configuration. Zero-overhead single-wave control (<code>G = 148</code>) stays neutral (<code>0.97–1.04×</code>), and the over-provisioned <code>N = 256, G = 592</code> Cold-HBM3e control is an honest NULL (<code>0.98–0.99×</code>).
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Bit-Exact B300 <code>tcgen05</code> GEMM Contrast (<code>36/36</code> SOLO NVML, <code>≥ 7.18 s</code>)</th>
+        <th class="num">Wall (<code>µs</code>, <code>R0→R1</code>)</th>
+        <th class="num"><strong>TFLOPS (<code>R0 → R1</code>, Gain)</strong></th>
+        <th class="num"><code>EngW</code> (<code>W</code>)</th>
+        <th class="num"><strong><code>pJ/FLOP</code> (<code>R0 → R1</code>, <code>Δ%</code>)</strong></th>
+        <th>Exact <code>t(df=2)</code>, <code>p</code> (TF / <code>pJ/F</code>)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>BF16_N128_G200_B1</code> (<code>1→4/SM</code>, wave tail)</td>
+        <td class="num"><code>59.12 → 44.06</code></td>
+        <td class="num"><code>227.02 → 304.65</code> (<strong><code>+34.2%</code></strong>)</td>
+        <td class="num"><code>739.8 → 878.0</code></td>
+        <td class="num"><code>3.259 → 2.882</code> (<strong><code>−11.56%</code></strong>)</td>
+        <td><code>p = 1.24e-7</code> / <code>5.95e-4</code></td>
+      </tr>
+      <tr>
+        <td><code>BF16_N256_G160_B1</code> (<code>1→2/SM</code>, wave tail)</td>
+        <td class="num"><code>74.95 → 56.76</code></td>
+        <td class="num"><code>286.53 → 378.32</code> (<strong><code>+32.0%</code></strong>)</td>
+        <td class="num"><code>748.0 → 899.6</code></td>
+        <td class="num"><code>2.610 → 2.378</code> (<strong><code>−8.91%</code></strong>)</td>
+        <td><code>p = 4.63e-6</code> / <code>4.48e-3</code></td>
+      </tr>
+      <tr>
+        <td><code>BF16_N128_G592_B1</code> (<code>1→4/SM</code>, 4w Cold-HBM3e)</td>
+        <td class="num"><code>128.90 → 113.28</code></td>
+        <td class="num"><code>308.21 → 350.70</code> (<strong><code>+13.8%</code></strong>)</td>
+        <td class="num"><code>916.3 → 1013.9</code></td>
+        <td class="num"><code>2.973 → 2.891</code> (<strong><code>−2.76%</code></strong>)</td>
+        <td><code>p = 1.21e-6</code> / <code>5.89e-3</code></td>
+      </tr>
+      <tr>
+        <td><code>FP8_N128_G200_B1</code> (<code>1→4/SM</code>, wave tail)</td>
+        <td class="num"><code>59.18 → 44.19</code></td>
+        <td class="num"><code>453.59 → 607.49</code> (<strong><code>+33.9%</code></strong>)</td>
+        <td class="num"><code>833.4 → 1001.8</code></td>
+        <td class="num"><code>1.837 → 1.649</code> (<strong><code>−10.24%</code></strong>)</td>
+        <td><code>p = 2.83e-7</code> / <code>4.73e-4</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>BF16_N128_G592_S8</code></strong> (<code>1→4/SM</code>, <code>1,100 W</code> TDP)</td>
+        <td class="num"><code>189.94 → 128.70</code></td>
+        <td class="num"><strong><code>418.34 → 617.36</code> (<code>+47.6%</code>)</strong></td>
+        <td class="num"><code>924.4 → 1071.9</code> <em>(1870 MHz)</em></td>
+        <td class="num"><strong><code>2.210 → 1.736</code> (<code>−21.42%</code>)</strong></td>
+        <td><code>p = 5.56e-7</code> / <code>5.35e-4</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>FP8_N128_G592_S8</code></strong> (<code>1→4/SM</code>, <code>1,100 W</code> TDP)</td>
+        <td class="num"><code>106.96 → 77.25</code></td>
+        <td class="num"><strong><code>742.82 → 1,028.54</code> (<code>+38.5%</code>)</strong>*</td>
+        <td class="num"><code>1000.7 → 1029.4</code> <em>(1634 MHz)</em></td>
+        <td class="num"><strong><code>1.347 → 1.001</code> (<code>−25.71%</code>)</strong></td>
+        <td><code>p = 2.37e-6</code> / <code>1.75e-4</code></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <em>*Anti-Strawman Ratio Tightening &amp; Burst Peak:</em> Both our independent Red-Team implementation and initial prototypes converge on the exact same <code>RELINQ</code> TDP ceiling (<strong><code>617.4 TF</code> BF16</strong>; <strong><code>1,028.5 TF</code> FP8 sustained / <code>1,057.4 TF</code> burst</strong>). Because our blind verification used a leaner 3-stage <code>NO_SWIZZLE</code> <code>1 CTA/SM</code> baseline (<code>418</code> vs <code>332 TF</code> BF16 <code>S8</code>; <code>743</code> vs <code>605 TF</code> FP8 <code>S8</code>), we report strictly the tightened non-strawman ratios — <strong><code>+32.0%..+47.6%</code></strong> (<code>+13.8%</code> on Cold-HBM3e <code>G=592</code>) and <strong><code>−2.76%..−25.71% pJ/FLOP</code></strong> — with every contrast passing <code>p ≤ 4.6e-6</code> (throughput) and <code>p ≤ 5.9e-3</code> (<code>pJ/FLOP</code>).
+  </p>
+
+  <h2><span class="idx">02</span> B300 <code>bit-17</code> Cross-Half Epilogues (<code>+80.5%</code>) &amp; <code>8.000 GiB</code> Cold-HBM3e <code>LDG.E.LTC64B</code></h2>
+  <p>
+    We next verified two real-kernel memory-hierarchy laws on SOLO HGX B300 at locked <code>2,032 MHz</code> (<code>throttle_mask = 0x0</code>, <code>0 LDL/STL</code>, <code>memcheck = 0 errors</code>): (1) pairing <a href="blackwell-dual-half-smem-atoms-popc-and-4gpu-pcie-asym3cycle.html">Note #040</a>'s B300 physical <strong><code>bit 17 / 128 KiB</code> (<code>0x20000</code>)</strong> dual-half SMEM arbiter split with the <strong><code>2× STSM.x2</code> / <code>8 B</code>-strided <code>2× STS.64</code></strong> cure for B300's <code>7/8</code> store throttle on live <code>224 KiB</code> <code>tcgen05</code> epilogues; and (2) applying <a href="blackwell-l1d-l2-replacement-na-rescue-and-ltc64b-power.html">Note #021</a>'s <strong><code>LDG.E.LTC64B</code></strong> 64-byte L2 sector cap to <code>8.000 GiB</code> Cold-HBM3e PagedKV and FP8+<code>F2FP</code> MoE gathers.
+  </p>
+
+  <figure>
+    <img src="../assets/figs/fig1_b300_tcgen05_real_kernel_payoffs.png" alt="SOLO HGX B300 real-kernel payoffs across 96 certified NVML windows (0.0e+00 FP64 err, 0 bit diffs, 0 LDL/STL, memcheck = 0): Panel A1/A2 bit-exact tcgen05 BF16 &amp; FP8 GEMM relinquish_alloc_permit 1 to 4 CTAs/SM (+32.0%..+47.6%, 617 TF BF16 &amp; 1,029 TF FP8 sustained / 1,057 TF burst, -2.8%..-25.7% pJ/FLOP to 1.001 pJ/F); Panel B1 224 KiB SMEM bit-17 (128 KiB) + 2x STSM.x2 / 8 B 2x STS.64 epilogues (+47.9%..+80.5% BW, -15.0%..-38.2% pJ/B, solo FP32 2x STSM.x2 = 127.8 B/cy/SM, Trap 1 16 B-stride STS.64 = 63.1 B/cy); Panel B2a/B2b 8.000 GiB Cold-HBM3e LDG.E.LTC64B PagedKV &amp; FP8 MoE (+45.3%..+49.7% open-row BW, -27.4%..-29.2% pJ/B, -137.4..-142.6 W random, LTC128B NULL)">
+    <figcaption><strong>Figure 1.</strong> <em>Panels A1 &amp; A2 (Left):</em> Bit-exact B300 <code>tcgen05</code> GEMM throughput and <code>pJ/FLOP</code> under <code>tcgen05.relinquish_alloc_permit</code> (<code>UVIRTCOUNT.DEALLOC.SMPOOL 0x80</code>, <code>1 → 4 CTAs/SM</code>, <code>36/36</code> SOLO NVML windows, <code>0 / 9,699,328</code> bit diffs). Against our tightened 3-stage <code>NO_SWIZZLE</code> baseline, <code>RELINQ</code> delivers <code>+32.0%..+47.6%</code> (<code>+13.8%</code> Cold-HBM3e) and <code>−2.8%..−25.7% pJ/FLOP</code>, hitting <code>617.4 TF</code> BF16 and <code>1,028.5 TF</code> FP8 sustained (<code>1,057.4 TF</code> burst, <code>1.001 pJ/FLOP</code>). <em>Panel B1 (Top-Right):</em> Real <code>224 KiB</code> epilogues confirming <code>P0 = 0x10000 (64 KiB)</code> fails while crossing <code>bit 17 (P1 = 0x20000)</code> + <code>2× STSM.x2</code> / <code>8 B 2× STS.64</code> boosts BW <code>+47.9%..+80.5%</code> (<code>−15.0%..−38.2% pJ/B</code>), solo <code>2× STSM.x2</code> hits <code>127.8 B/cy/SM</code> (<code>99.84%</code> roof at <code>2</code> warps/SMSP), and Trap 1 (<code>16 B</code>-stride <code>STS.64</code>) collapses <code>−40.7%</code> to <code>63.1 B/cy</code>. <em>Panels B2a &amp; B2b (Bottom-Right):</em> <code>8.000 GiB</code> Cold-HBM3e <code>LDG.E.LTC64B</code> lifts open-row PagedKV &amp; FP8 MoE by <code>+49.7% / +45.3%</code> (<code>−29.2% / −27.4% pJ/B</code>) and cuts cross-row random power by <code>−137.4 W / −142.6 W</code> (<code>−14.2% / −13.7% pJ/B</code>), while <code>LTC128B</code> stays strictly NULL (<code>0.996–1.002×</code>).</figcaption>
+  </figure>
+
+  <h3>Real <code>224 KiB</code> B300 Epilogues: Live Physical <code>0x20000</code> Split, Occupancy Rule &amp; Compiler Trap 1</h3>
+  <p>
+    Live physical SMEM addresses verified in SASS and device logs (<code>dyn_base = 0x480</code>, <code>s_ab = 0x480 ⊂ P0</code>, <code>P0_64K = 0x10000</code> vs <code>P1_128K = 0x20000</code>, <code>0</code> bit diffs across <code>128×256</code> BF16/FP32 tiles) prove three production rules for B300 epilogues: (1) <strong><code>2× STSM.x2</code> requires <code>2</code> warps/SMSP (<code>8</code> consumer warps)</strong> to reach B300's <strong><code>127.79 B/cy/SM</code> (<code>99.84%</code> of <code>128 B/cy</code>)</strong> peak — <code>1</code> warp/SMSP caps at <code>103.4 B/cy/SM</code>; (2) solo BF16 <code>LDTM.16x256b.x8</code> <code>STSM.x4</code> vs <code>2× STSM.x2</code> is an honest NULL (<code>32,069 → 32,525 GB/s</code>, <code>+1.4%</code>) because TMEM reads pace the loop; and (3) <strong>Trap 1 is lethal if overlooked:</strong> non-volatile <code>2× st.shared.v2.u32 [p], [p+8]</code> is silently coalesced by <code>ptxas 13.3</code> right back into <code>STS.128 [R0], R8 ;</code> (<code>0 STS.64</code>), whereas switching to <code>16 B</code>-strided <code>st.volatile.shared.v2.u32</code> triggers bank conflicts that collapse throughput <strong><code>−40.7%</code> down to <code>18,971 GB/s</code> (<code>63.08 B/cy/SM</code>)</strong>! Only <code>8 B</code>-strided <code>st.volatile.shared.v2.u32</code> avoids both coalescing and bank conflicts.
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>B300 Real-Kernel Workload (<code>148</code> SMs, <code>2,032 MHz</code> locked, <code>thr=0x0</code>)</th>
+        <th class="num">Baseline (<code>GB/s</code> / <code>B/cy</code>)</th>
+        <th class="num"><strong>Optimized (<code>GB/s</code> / <code>B/cy</code>)</strong></th>
+        <th class="num"><strong>Speedup / <code>ΔW</code></strong></th>
+        <th class="num"><strong><code>pJ/B</code> (<code>Δ%</code>, exact <code>p</code>)</strong></th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl2">
+        <td><strong>M2 · <code>BF16_STSM_WW_P0_P1</code></strong> (<code>W+W</code> pure <code>bit 17</code>, <code>0x10000→0x20000</code>)</td>
+        <td class="num"><code>21,196.9</code> (<code>70.5</code>)</td>
+        <td class="num"><strong><code>31,357.5</code> (<code>104.3</code>)</strong></td>
+        <td class="num"><strong><code>+47.93%</code></strong></td>
+        <td class="num"><code>28.23 → 24.00</code> (<strong><code>−14.99%</code></strong>, <code>2.34e-4</code>)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>M2 · <code>BF16_STSM_WW_COMBO</code></strong> (<code>W+W</code> <code>bit 17 + 2× STSM.x2</code>)</td>
+        <td class="num"><code>21,196.4</code> (<code>70.5</code>)</td>
+        <td class="num"><strong><code>35,005.7</code> (<code>116.4</code>)</strong></td>
+        <td class="num"><strong><code>+65.15%</code></strong></td>
+        <td class="num"><code>28.42 → 22.45</code> (<strong><code>−21.00%</code></strong>, <code>4.36e-4</code>)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>M2 · <code>RR_LDSM_S2G_P0_P1</code></strong> (<code>R+R</code> <code>LDSM.x4 + TMA S2G</code>)</td>
+        <td class="num"><code>23,302.8</code> (<code>77.5</code>)</td>
+        <td class="num"><strong><code>36,422.0</code> (<code>121.1</code>)</strong></td>
+        <td class="num"><strong><code>+56.30%</code></strong></td>
+        <td class="num"><code>24.42 → 17.52</code> (<strong><code>−28.26%</code></strong>, <code>5.04e-5</code>)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>M2 · <code>BF16_LDTM32_COMBO</code></strong> (<code>W+W</code> <code>bit 17 + 8 B 2× STS.64</code>)</td>
+        <td class="num"><code>19,691.9</code> (<code>65.5</code>)</td>
+        <td class="num"><strong><code>35,545.9</code> (<code>118.2</code>)</strong></td>
+        <td class="num"><strong><code>+80.51%</code></strong></td>
+        <td class="num"><code>28.71 → 17.75</code> (<strong><code>−38.19%</code></strong>, <code>1.02e-4</code>)</td>
+      </tr>
+      <tr>
+        <td>M2 · <code>FP32_STSM4_vs_STSM2</code> (solo <code>2× STSM.x2</code>, <code>2</code>w/SMSP)</td>
+        <td class="num"><code>32,628.2</code> (<code>108.5</code>)</td>
+        <td class="num"><strong><code>38,431.4</code> (<code>127.8</code>)</strong></td>
+        <td class="num"><strong><code>+17.79%</code></strong></td>
+        <td class="num"><code>12.93 → 11.97</code> (<strong><code>−7.43%</code></strong>, <code>2.13e-3</code>)</td>
+      </tr>
+      <tr>
+        <td>M2 · <code>BF16_LDTM32_STS128_64</code> (solo <code>8 B</code>-strided <code>2× STS.64</code>)</td>
+        <td class="num"><code>32,613.1</code> (<code>108.4</code>)</td>
+        <td class="num"><strong><code>35,766.6</code> (<code>118.9</code>)</strong></td>
+        <td class="num"><strong><code>+9.67%</code></strong></td>
+        <td class="num"><code>16.06 → 15.40</code> (<strong><code>−4.11%</code></strong>, <code>7.27e-3</code>)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>M3 · <code>K3A_PAGEDKV_OR</code></strong> (<code>8 GiB</code> Cold-HBM3e, <code>64 B</code> BF16 open-row)</td>
+        <td class="num"><code>2,918.4</code> <em>(CG_128B)</em></td>
+        <td class="num"><strong><code>4,369.6</code></strong> <em>(CG_LTC64B)</em></td>
+        <td class="num"><strong><code>+49.73%</code></strong> (<code>+56.8 W</code>)</td>
+        <td class="num"><code>324.00 → 229.40</code> (<strong><code>−29.20%</code></strong>, <code>2.93e-4</code>)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>M3 · <code>K3C_MOE_OPENROW</code></strong> (<code>8 GiB</code> Cold-HBM3e, <code>64 B</code> FP8+<code>F2FP</code>)</td>
+        <td class="num"><code>2,908.0</code> <em>(CG_128B)</em></td>
+        <td class="num"><strong><code>4,225.2</code></strong> <em>(CG_LTC64B)</em></td>
+        <td class="num"><strong><code>+45.30%</code></strong> (<code>+55.5 W</code>)</td>
+        <td class="num"><code>348.77 → 253.17</code> (<strong><code>−27.41%</code></strong>, <code>2.64e-4</code>)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>M3 · <code>K3B_SPARSE_KV_R</code></strong> (<code>8 GiB</code> Cold-HBM3e, <code>64 B</code> BF16 rand)</td>
+        <td class="num"><code>2,357.7</code> <em>(974.9 W)</em></td>
+        <td class="num"><code>2,361.2</code> <em>(837.5 W)</em></td>
+        <td class="num"><code>+0.15%</code> / <strong><code>−137.4 W</code></strong></td>
+        <td class="num"><code>413.50 → 354.71</code> (<strong><code>−14.22%</code></strong>, <code>1.95e-4</code>)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>M3 · <code>K3D_MOE_RAND</code></strong> (<code>8 GiB</code> Cold-HBM3e, <code>64 B</code> FP8 rand)</td>
+        <td class="num"><code>2,335.5</code> <em>(1025.6 W)</em></td>
+        <td class="num"><code>2,331.1</code> <em>(883.1 W)</em></td>
+        <td class="num"><code>−0.19%</code> / <strong><code>−142.6 W</code></strong></td>
+        <td class="num"><code>439.15 → 378.81</code> (<strong><code>−13.74%</code></strong>, <code>3.30e-4</code>)</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <em>5-Mode Cache Verification (<code>0.00e+00</code> FP64 err, <code>0</code> bit diffs):</em> Across all five SASS modes (<code>CA, CG, LTC64B, CG_LTC64B, LTC128B</code>), explicit <code>LDG.E.LTC128B.U16</code> matches default <code>CA/CG</code> identically (<code>0.996–1.002×</code> NULL: e.g., <code>K3A = 2,888 / 2,885 / 4,332 / 4,321 / 2,874 GB/s</code>), confirming B300's hardwired <code>128 B</code> default promotion — and confirming why explicit <code>L2::64B</code> (<code>LDG.E.LTC64B</code>) doubles effective useful HBM3e open-row efficiency (<code>+45.3–49.7%</code>) and shaves <strong><code>137.4–142.6 W</code></strong> off cross-row random workloads pinned against HBM3e's <code>ACT+PRE</code> wall!
+  </p>
+
+  <h2><span class="idx">03</span> Named Hardware Barrier Fabric: <code>0.50 arr/cy/SM</code>, Discrete <code>BAR.RED.POPC</code> Staircase &amp; <code>mbarrier</code> Traps</h2>
+  <p>
+    Across both <strong>SM120 (<code>sm_120a</code> GPU 7)</strong> and <strong>HGX B300 (<code>sm_103a</code>)</strong>, hardware warp-to-subpartition assignment obeys <code>SMSP(w) = w &amp; 3</code> (SM120 probe: <code>k ∈ {1,2,3,5,6,7} = 42,121–42,122 cy</code> vs <code>k ∈ {4,8} = 68,324–68,325 cy</code>), and all <code>16</code> named barrier IDs (<code>0..15</code>) execute with <strong><code>0.000 cy</code> spread</strong> (SM120 <code>28.642 cy</code>; B300 <code>32.68–32.75 cy</code>) through a <strong>single SM-centralized barrier controller capped strictly at <code>0.50</code> warp arrivals/cy/SM</strong>:
+  </p>
+  <ul>
+    <li><strong>Exact <code>BAR.SYNC</code> linear law &amp; <code>−12.00 cy</code> immediate-count win:</strong> Immediate-count <code>BAR.SYNC(W)</code> obeys <strong><code>12.16 + 2.00·W</code></strong> on SM120 (<code>14.16..76.21 cy</code> across 16 warp counts) and <strong><code>12.66 + 2.00·W</code></strong> on B300 (<code>14.66..76.69 cy</code>), whereas register-count <code>BAR.SYNC</code> on B300 adds an exact <code>+12.00 cy</code> constant (<code>24.7 + 2.00·W</code> → <code>26.75..88.77 cy</code>). Appending <code>MEMBAR.SC.CTA</code> adds <code>+6.00 cy</code> in either order; count mismatch (including partial-count <code>BAR 0</code> on B300) traps deterministically with <strong><code>rc = 715</code> (<code>cudaErrorIllegalInstruction</code>)</strong>.</li>
+    <li><strong><code>0.50</code> arr/cy/SM saturation across intra-CTA &amp; multi-CTA:</strong> On SM120, intra-CTA <code>2W</code> cross-SMSP hits <strong><code>0.4963 arr/cy/SM</code></strong> (<code>K = 8</code>) and multi-CTA across all <code>188</code> SMs hits <strong><code>0.4980</code></strong> (<code>W=2, C=8</code>) and <strong><code>0.4990</code></strong> (<code>W=4, C=4</code>), with a sharp <strong><code>+24.5%</code> same-SMSP contention cliff</strong> strictly at <code>K = 4</code> (<code>20.20</code> vs <code>16.22 cy</code>; <code>0.0%</code> at <code>K=1,2</code>; <code>1W BAR.SYNC = 0.331–0.332/cy</code>, <code>1W BAR.ARRIVE = 0.260–0.264/cy</code>). On B300, immediate-ID concurrent barriers scale <strong><code>17.4×</code></strong> (<code>K = 1..16</code>, <strong><code>0.4989 arr/cy/SM</code></strong>) and <code>BAR.RED.POPC</code> scales <strong><code>13.6×</code></strong>.</li>
+  </ul>
+
+  <div class="callout amber">
+    <div class="callout-title">Two Red-Team Corrections on Barrier Scaling &amp; Two New SM120 <code>mbarrier</code> Traps</div>
+    <p>
+      <strong>1. <code>BAR.RED.POPC</code> Is a Discrete 4-Warp SMSP-Occupancy Staircase <code>ceil(W/4)</code> on BOTH Chips (<code>JJ-6</code> &amp; <code>II-10</code> Corrected):</strong> Power-of-two sweeps (<code>W = 1,2,4,8,16,32</code>) previously misdiagnosed <code>BAR.RED.POPC</code> as a smooth <code>+4·W</code> slope knee starting at <code>W ≥ 8</code>. Fine-grained odd-<code>W</code> sweeps (<code>W = 1..10, 12, 13, 16, 17, 20, 24, 25, 28, 32</code>) refute a smooth knee on both architectures: <code>BAR.RED.POPC</code> (<code>B2R.RESULT R</code>) stays flat at <code>+2.00 cy/W</code> inside every 4-warp tier and <strong>jumps discretely every time per-SMSP occupancy <code>ceil(W/4)</code> increments</strong> — jumping <strong><code>+9.13 cy</code> (SM120) / <code>+9.31 cy</code> (B300) at <code>W = 4→5</code></strong> (<code>46.73→55.86c</code> / <code>45.60→54.91c</code>), <strong><code>+16.22 cy</code> / <code>+14.81 cy</code> at <code>W = 8→9</code></strong> (<code>62.27→78.49c</code> / <code>60.73→75.54c</code>), and <strong><code>+10.98..+12.30 cy</code></strong> at <code>12→13</code>, <code>16→17</code>, and <code>24→25</code> on B300 (predicate-entropy-invariant across <code>0% / 50% / 100%</code>). By contrast, <code>BAR.RED.AND/OR</code> (<code>B2R.RESULT RZ, P</code>) exhibits <strong>zero jump at <code>W = 5</code></strong> (<code>46.89→48.98c</code> SM120; <code>45.91→49.97c</code> B300). On B300, immediate-count <strong><code>BAR.ARRIVE</code></strong> also jumps <code>+4.75c</code> at <code>W = 4→5</code> (<code>15.07→19.82c</code>) and <code>+5.11c</code> at <code>W = 8→9</code> (<code>24.93c</code>), scaling as <code>~4.5 + 2·W</code> (<code>68.58c @ W=32</code>) rather than <code>max(14.0, 2.0·W)</code>.<br>
+      <strong>2. SM120 <code>mbarrier.test_wait</code> Livelock &amp; <code>NANOSLEEP.SYNCS</code> <code>+25.1 W</code> Power Trap:</strong> On SM120 at <code>W = 32</code>, tight <code>mbarrier.test_wait.parity</code> spin (<code>SYNCS.PHASECHK + BRA</code>) <strong>livelocks catastrophically at <code>4,973–5,038 cy/op</code></strong> (whereas B300 does not livelock, though <code>MBAR_1PERWARP</code> still runs <code>2.0–3.0×</code> slower at <code>614.2</code> vs <code>205.9 cy</code>). Switching SM120 to timeout-free <code>try_wait.parity</code> avoids livelock (<code>458–501 cy</code>), while adding a suspend timeout hint (<code>NANOSLEEP.SYNCS</code>, <code>411.5 cy</code>) <strong>worsens GPU power by <code>+25.1 W</code> (<code>252.4</code> vs <code>227.3 W</code>), burning <code>7.66× pJ_tot</code> / <code>18.11× pJ_dyn</code> more energy than <code>BAR.SYNC</code></strong>!
+    </p>
+  </div>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Barrier / Reduction Energy Contrast (<code>AB/BA = 3</code>, <code>≥ 7.11 s</code> NVML, exact <code>t(df=2)</code>)</th>
+        <th class="num"><code>ΔW</code> (<code>W</code>)</th>
+        <th class="num"><strong><code>pJ_tot</code> Ratio</strong></th>
+        <th class="num"><strong><code>pJ_dyn</code> Ratio</strong></th>
+        <th>Exact <code>p</code> &amp; Anti-Strawman Note</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl2">
+        <td><strong>SM120 · <code>BAR.SYNC</code> vs <code>mbarrier</code></strong> (<code>W = 2 / 8 / 32</code>)</td>
+        <td class="num"><code>−10.3 .. −50.6</code></td>
+        <td class="num"><strong><code>3.61–5.75×</code></strong></td>
+        <td class="num"><strong><code>4.97–11.57×</code></strong></td>
+        <td><code>p ≤ 0.0003</code> (<code>BAR_SYNC_W32 = 177.6 W</code>, <strong><code>−24.6 W</code> below active <code>NOP</code></strong>!)</td>
+      </tr>
+      <tr>
+        <td>SM120 · <code>BAR.SYNC</code> vs <code>MBAR_HINT</code> (<code>NANOSLEEP.SYNCS</code>, <code>W = 32</code>)</td>
+        <td class="num"><strong><code>−74.82</code></strong></td>
+        <td class="num"><strong><code>7.66×</code></strong></td>
+        <td class="num"><strong><code>18.11×</code></strong></td>
+        <td><code>p = 0.0001</code> (<code>192,179</code> vs <code>25,086 pJ_tot</code>; hint hurts <code>+25.1 W</code>!)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>SM120 · <code>BAR.RED.POPC</code> vs Tightened <code>VOTE+ATOMS</code></strong> (<code>W = 8 / 32</code>)</td>
+        <td class="num"><strong><code>−53.3 / −151.9</code></strong></td>
+        <td class="num"><strong><code>2.90× / 2.49×</code></strong></td>
+        <td class="num"><strong><code>5.09× / 5.33×</code></strong></td>
+        <td><code>p ≤ 0.0001</code> (triple-buffered <code>230.6c</code> non-strawman baseline)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>SM120 · <code>BAR.RED.POPC</code> vs 0-BC <code>VOTE+STS+REDUX</code></strong> (<code>W = 32</code>)</td>
+        <td class="num"><strong><code>−157.48</code></strong></td>
+        <td class="num"><strong><code>2.24×</code></strong></td>
+        <td class="num"><strong><code>4.86×</code></strong></td>
+        <td><code>p = 0.0001</code> (fastest <code>206.0c</code> SW baseline; <code>REDUX+ATOMS = 5.28× pJ_dyn</code>)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>B300 · Imm <code>BAR.SYNC</code> vs <code>mbarrier</code></strong> (<code>24/24</code> SOLO NVML)</td>
+        <td class="num"><code>−10.95</code></td>
+        <td class="num"><strong><code>3.99×</code></strong></td>
+        <td class="num">—</td>
+        <td><code>p = 5.31e-7</code> (<code>7,088</code> vs <code>28,312 pJ_tot/bar</code>; <strong><code>−25.92 W</code> below <code>NANOSLEEP(0)</code></strong>)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>B300 · <code>BAR.RED.POPC</code> vs <code>mbarrier</code> / <code>VOTE+STS</code></strong></td>
+        <td class="num"><code>— /</code> <strong><code>−107.6</code></strong></td>
+        <td class="num"><strong><code>−23.4% / −13.4%</code></strong></td>
+        <td class="num">—</td>
+        <td><code>p = 4.05e-4</code> / <code>2.06e-5</code> (<code>13.6×</code> concurrent scaling across 16 IDs)</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2><span class="idx">04</span> <code>USETMAXREG</code> Dynamic Register-Pool Allocator, Zero Fragmentation &amp; P0 Spin-Wait Power Leak</h2>
+  <p>
+    On both <code>sm_120a</code> and <code>sm_103a</code>, <code>ptxas</code> lowers <code>setmaxnreg.dec/inc.sync.aligned.u32</code> directly to <code>WARPSYNC.ALL + USETMAXREG.{DEALLOC,TRY_ALLOC}.CTAPOOL</code> plus a tight <strong><code>BRA.U !UP0</code> spin loop with zero <code>NANOSLEEP</code></strong>. Probing special registers <code>SR_REGALLOC (0x3d)</code> and <code>SR_CTARegPoolSz (0x8b)</code> live on both chips certifies four hardware invariants:
+  </p>
+  <ul>
+    <li><strong>Exact <code>8</code>-register physical granule on BOTH <code>DEALLOC</code> and <code>TRY_ALLOC</code>:</strong> Non-multiple-of-8 <code>DEALLOC</code> (<code>127, 121, 120, 100, 28</code>) frees exactly <code>entry − 8·ceil(N/8)</code> while latching exact <code>N</code> into <code>SR_REGALLOC</code>; adversarial non-multiple-of-8 <code>TRY_ALLOC</code> (<code>129..136</code> vs <code>137</code> from <code>entry=128</code>) symmetrically consumes exactly <code>8·ceil(N/8) − entry</code> (<code>8</code> vs <code>16</code> regs). Pools are strictly isolated per SMSP (only same-SMSP Warp 4 succeeds; Warps 5–7 fail <code>256/256</code>) and per CTA (<code>0/512</code> cross-CTA leak).</li>
+    <li><strong>Zero external RF fragmentation + P0 B300 <code>3-WG CTAPOOL = 504</code> cap:</strong> Live-GPR torture tests with <code>0</code> spills verify bit-exact zero fragmentation across 3-WG Sandwich (SM120 <code>64.0 == 64.0 cy</code>, <code>0 / 18,432</code> GPRs; B300 <code>48 cy</code>), 4-WG 100%-RF Checkerboard (SM120 <code>0 / 24,576</code> GPRs; B300 <code>49 cy</code>, <code>512/512</code> odd-8 sums FIT), and SM120 8-WG 4-Hole (<code>WG1 24→184</code> bridging 4 disjoint 40-reg holes, <code>0 / 20,480</code> GPRs). However, on B300, a <strong><code>3-WG</code> CTA hard-caps its total register pool at <code>504</code> regs</strong>: <code>(168,168,168)</code> and <code>(232,24,248)</code> FIT cleanly (<code>46–52 cy</code>), whereas <code>(160,176,176) = 512</code> deadlocks/blocks (<code>60,237 cy</code>)!</li>
+    <li><strong>Exact 32-reg tile-table latency law — B300's "<code>+17c</code> jump at <code>256</code> regs" FALSIFIED (<code>II-7</code>):</strong> Across all <code>28</code> SM120 steps (<code>Δ = 0, 8, ..., 216</code>) and all <code>30</code> B300 steps (<code>N = 24, 32, ..., 256</code> in 1-WG &amp; 2-WG), Blackwell updates 4 register tiles (<code>32</code> regs) per cycle per SMSP with <strong><code>0.00 cy</code> residual</strong>:
+      <br>• <strong>SM120:</strong> <code>T_DEALLOC_net = 60.0–60.5 cy</code> (<code>61.0–61.5</code> raw) flat; <strong><code>T_TRY_ALLOC_net(Δ) = 37 + ceil(Δ/32) cy</code></strong> (<code>37..44 cy</code>).
+      <br>• <strong>B300:</strong> <code>T_DEALLOC_net = 53.0 cy</code> (<code>63c</code> raw) flat; <strong><code>T_TRY_ALLOC_net(Δ) = 22 + ceil(Δ/32) cy</code></strong> (<code>32..40c</code> raw, <code>pair_ss = 98.20..106.30c</code>) <strong>all the way through <code>N = 256</code> (<code>248→256 = 39→40c</code>)</strong>! Earlier reports of a <code>+17c</code> jump at <code>N = 256</code> were a multi-WG / mixed <code>S2UR–CS2R</code> timer artifact (<code>3-WG</code> jumps both <code>232 [54c]</code> and <code>256 [57c]</code> above <code>REG:168</code>).</li>
+    <li><strong>Failed <code>TRY_ALLOC</code> resolves <code>UP0</code> in <code>~12–14 cy</code> — NO <code>45c</code> / <code>64.4c</code> hardware backoff (<code>JJ-11</code> &amp; <code>II-8</code>):</strong> Binary-patching <code>BRA.U !UP0 → NOP</code> proves an isolated failed <code>USETMAXREG.TRY_ALLOC.CTAPOOL</code> resolves <code>UP0</code> in just <strong><code>~12–13 cy</code> on B300</strong> (<code>21c</code> delta w/ <code>NOP[S=8]+WAIT</code>, <code>11c</code> no <code>WAIT</code>; 1-cycle phase sweep across <code>128</code> offsets shows <code>min = 93c, med = 108–114c, bulk = [99..123c]</code>) and <strong><code>~13.5–14 cy</code> on SM120</strong> (<code>27c</code> for 2 consecutive fails; real <code>setmaxnreg.inc</code> spins every <code>~31–35 cy</code>, slowing co-resident <code>WG0</code> FFMA by <code>+1.77%</code> [4-chain] to <code>+3.74%</code> [1-chain]; prior <code>64.4c</code> figures were compiler loop stalls + <code>S2R</code>).</li>
+  </ul>
+
+  <h3>P0 Ungated <code>setmaxnreg.inc</code> Spin-Wait Power Leak on BOTH Chips (100% Cured by <code>bar.sync</code>!)</h3>
+  <p>
+    Because <code>ptxas</code> emits a bare <code>BRA.U !UP0</code> retry loop with zero <code>NANOSLEEP</code> and hardware retries every <code>~12–14 cy</code> (loop period <code>~31–35 cy</code>), leaving consumer warpgroups spinning on <code>setmaxnreg.inc</code> before producers call <code>setmaxnreg.dec</code> continuously hammers the allocator and issue stage — leaking severe, statistically indisputable power on <strong>both</strong> SM120 (<code>21</code> NVML windows, <code>max |Poll−Eng| = 1.20%</code>) and B300 (<code>18</code> SOLO NVML windows, <code>max |Poll−Eng| = 0.82%</code>), even when sibling warpgroups are executing active <code>FFMA</code> compute:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Ungated <code>setmaxnreg.inc</code> Spin vs <code>bar.sync</code> Cure (<code>AB/BA = 3</code>, <code>thr=0x0</code>)</th>
+        <th class="num"><code>bar.sync</code> Cure (<code>W</code>)</th>
+        <th class="num"><strong>Ungated Spin (<code>W</code>)</strong></th>
+        <th class="num"><strong>Power Leak (<code>ΔW</code>)</strong></th>
+        <th class="num"><strong>Energy Waste / Speed</strong></th>
+        <th>Exact <code>t(df=2)</code>, <code>p</code></th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl">
+        <td><strong>SM120 · <code>M2_SPIN_W8</code></strong> (<code>188</code> CTAs, <code>2 µs</code> sleep)</td>
+        <td class="num"><code>140.53</code></td>
+        <td class="num"><strong><code>184.60</code></strong></td>
+        <td class="num"><strong><code>+44.07 ± 0.48 W</code></strong> (<code>234 mW/WG</code>)</td>
+        <td class="num"><strong><code>1.314×</code> total J</strong></td>
+        <td><code>t = 159.5, p = 4.0e-5</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong>SM120 · <code>M2_SPIN_FFMA_W8</code></strong> (active <code>WG0</code> <code>FFMA</code> compute)</td>
+        <td class="num"><code>294.80</code></td>
+        <td class="num"><strong><code>327.29</code></strong></td>
+        <td class="num"><strong><code>+32.48 ± 1.01 W</code></strong> (<code>173 mW/WG</code>)</td>
+        <td class="num"><strong><code>1.144×</code> J</strong> (<code>+3.02%</code> slower!)</td>
+        <td><code>t = 55.5, p = 3.2e-4</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>B300 · <code>SLEEP_1CTA</code></strong> (<code>148</code> CTAs, 1 spinning WG/SM)</td>
+        <td class="num"><code>244.16</code></td>
+        <td class="num"><strong><code>265.29</code></strong></td>
+        <td class="num"><strong><code>+21.12 ± 0.65 W</code></strong> (<code>143 mW/WG</code>)</td>
+        <td class="num"><strong><code>+8.65%</code> total J</strong></td>
+        <td><code>t = 56.6, p = 3.1e-4</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>B300 · <code>SLEEP_2CTA</code></strong> (<code>296</code> CTAs, 2 spinning WGs/SM)</td>
+        <td class="num"><code>245.92</code></td>
+        <td class="num"><strong><code>275.56</code></strong></td>
+        <td class="num"><strong><code>+29.63 ± 0.69 W</code></strong> (<code>100 mW/WG</code>)</td>
+        <td class="num"><strong><code>+12.05%</code> total J</strong></td>
+        <td><code>t = 73.9, p = 1.8e-4</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>B300 · <code>FFMA_1CTA</code></strong> (active <code>FFMA</code> compute + ungated spin)</td>
+        <td class="num"><code>302.45</code></td>
+        <td class="num"><strong><code>316.21</code></strong></td>
+        <td class="num"><strong><code>+13.76 ± 1.99 W</code></strong> (<code>93 mW/WG</code>)</td>
+        <td class="num"><strong><code>+3.68%</code> net J</strong></td>
+        <td><code>t = 12.0, p = 6.9e-3</code></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2><span class="idx">05</span> Complete SM120 vs B300 <code>S2R</code> / <code>S2UR</code> / <code>CS2R</code> / <code>CS2UR</code> Hardware Atlas (<code>II-12</code> Killed &amp; P0 Cliffs)</h2>
+  <p>
+    Exhaustive zero-hoist, zero-spill special-register cubin probes across both architectures (<code>162/162</code> zero-trap probes on SM120; <code>rt_m4c_pure.cubin</code> on B300) settle every latency, throughput, pipe-routing, energy, and writeback hazard question — and force one high-impact <strong>KILL</strong> plus two critical <strong>P0 stale-read hazard updates</strong>:
+  </p>
+
+  <div class="callout amber">
+    <div class="callout-title">KILLED Claim (<code>II-12</code>) &amp; Expanded P0 Writeback Stale-Read Cliffs (<code>JJ-14</code> / <code>II-13</code>)</div>
+    <p>
+      <strong>1. KILLED — B300 Per-Lane <code>S2R</code> Is NOT Per-SMSP (<code>≥ 2.0/SM</code>) &amp; NOT Faster (<code>28c &lt; 30c</code>):</strong> Pure 64× zero-hoist probes prove B300 per-lane <code>S2R</code> (<code>SR_LANEID</code>, <code>SR_TID.*</code>, <code>SR_*MASK</code>, <code>SR_VIRTID</code>) hard-caps at exact <strong><code>0.500 wops/cy/SM</code></strong> (<code>W1: 2.02c .. W16: 32.02c</code>, <code>2,049.3 cy/64 ops</code>) on B300's <strong>SM-wide MIO/LSU pipe — 100% serialized with <code>LDS</code> (<code>MIX = 1,536.7 cy = 1,024 + 512</code> exact!)</strong> while 100% parallel with Uniform <code>S2R</code>/<code>S2UR</code> (<code>1,024.6 cy</code>, proving earlier <code>16.07c</code> measurements were a 50/50 dual-pipe mix artifact!). Worse, exact matched-<code>CS2R.32</code> scoreboard latency <strong>inverts the sign</strong>: B300 Per-Lane <code>S2R</code> takes <strong><code>32.0 cy</code> (<code>+7.0 cy</code> SLOWER than Uniform <code>S2R = 25.0 cy</code>, NOT <code>−2c</code> faster!)</strong>, and <code>S2UR</code> regresses <code>+9..+10 cy</code> to <strong><code>34.0 cy (UIADD3) / 35.0 cy (IADD3_R)</code></strong> (matching SM120's <code>+10.0 cy</code> <code>S2UR</code> regression!).<br>
+      <strong>2. CORRECTED — <code>CS2R.64</code> Is 100% Symmetric <code>lo = 6, hi = 6 cy</code> on BOTH Chips (Zero 2-Reg Throughput Tax on B300):</strong> Isolated single-operand <code>WAIT = 0, S = 1..8</code> sweeps across clean register pairs (<code>R2/R3, R10/R11, R14/R15</code>) and consumers (<code>MOV</code>, <code>IADD3 A/B/C</code>, <code>LOP3</code>, <code>Y=0/1</code>) falsify prior <code>hi = 5c</code> asymmetry (a 2-consumer <code>S+1</code> artifact): <strong>BOTH <code>R_lo</code> AND <code>R_hi</code> read STALE at <code>S = 5</code> and require <code>S ≥ 6</code> on BOTH SM120 and B300</strong> (<code>CS2R.32 = 4 cy</code>). On B300, pure 64× zero-XOR proves <strong><code>CS2R.32 == CS2R.64 == 2.000 wops/cy/SM</code></strong> (shared <code>2.0/SM</code> INT32 ALU pipe with <code>IADD3</code>, <code>MIX = 512.7c</code> — ZERO 2-register writeback throughput penalty!).<br>
+      <strong>3. NEW P0 HAZARD — SM120 <code>CS2UR.32/64</code> Reads STALE at <code>S = 4, 5</code> into <code>UMOV</code> &amp; <code>MOV R, UR</code>:</strong> <code>CS2UR</code> (<code>0x8cb</code>, absent from <code>sm_103a</code> ISA) is 100% symmetric (<code>UR_lo == UR_hi</code>, falsifying <code>hi ≤ 2 cy</code>) AND consumer-pipe-dependent: ready at <strong><code>4 cy</code></strong> into UDP ALU <strong><code>UIADD3</code></strong> (bypass), but <strong>STALE at BOTH <code>S = 4</code> AND <code>S = 5</code> → requires <code>S ≥ 6 cy</code></strong> into non-bypass <strong><code>UMOV UR, UR</code></strong> and cross-domain <strong><code>MOV R, UR</code></strong>!
+    </p>
+  </div>
+
+  <figure>
+    <img src="../assets/figs/fig2_barriers_usetmaxreg_spin_leak_and_s2r_atlas.png" alt="Blackwell barriers, USETMAXREG spin-wait power leak, and complete S2R/S2UR/CS2R/CS2UR atlas across SM120 GPU 7 and SOLO HGX B300: Panel A1 BAR.RED.POPC discrete 4-warp SMSP staircase ceil(W/4) (+9.1/+9.3c at W=4->5, +16.2/+14.8c at W=8->9), 0.499 arr/cy/SM cap, and 4.86-5.33x pJ_dyn / -152..-158 W savings; Panel A2a P0 ungated setmaxnreg.inc spin-wait power leak (+44.1 W / +32.5 W SM120, +21.1 W / +29.6 W / +13.8 W B300) cured by bar.sync; Panel A2b exact zero-frag T_inc(Delta) page-table step law (SM120 37+ceil(Delta/32), B300 22+ceil(Delta/32) with zero jump at N=256); Panel B1a/B1b complete SM120 vs B300 latency and throughput atlas showing II-12 KILLED (B300 per-lane S2R hard-caps at 0.500/SM MIO/LSU at 32c); Panel B2a SM120 SR dynamic energy (3.09x CS2UR win, 2.64-4.36x per-lane tax); Panel B2b P0 WAIT=0 stale-read cliff matrix (CS2R.64 symmetric 6c/6c on both chips, NEW P0 SM120 CS2UR S=4..5 STL into UMOV/MOV)">
+    <figcaption><strong>Figure 2.</strong> <em>Panel A1 (Top-Left):</em> SM120 and B300 barrier round-trip latencies exposing the discrete 4-warp SMSP occupancy staircase <code>ceil(W/4)</code> on <code>BAR.RED.POPC</code> (<code>+9.1/+9.3c</code> at <code>W=4→5</code>, <code>+16.2/+14.8c</code> at <code>W=8→9</code>; absent on <code>BAR.RED.AND/OR</code> at <code>W=5</code>) and B300's immediate <code>BAR.ARRIVE</code> steps, alongside the <code>0.499 arr/cy/SM</code> ceiling and <code>4.86–5.33× pJ_dyn</code> / <code>−152..−158 W</code> energy wins. <em>Panels A2a &amp; A2b (Bottom-Left):</em> P0 ungated <code>setmaxnreg.inc</code> spin-wait power leaks on both chips (<code>+32.5–44.1 W</code> SM120, <code>+13.8–29.6 W</code> B300, cured by <code>bar.sync</code>) and the exact <code>0.00c</code>-error <code>T_inc(Δ)</code> page-table step law proving zero <code>+17c</code> jump at <code>N = 256</code> on B300. <em>Panels B1a &amp; B1b (Top-Right):</em> Complete SM120 vs B300 latency and throughput atlas enforcing <code>II-12</code>'s kill (B300 per-lane <code>S2R</code> = <code>0.500/SM</code> MIO/LSU at <code>32c</code>, <code>+7c</code> slower than uniform <code>25c</code>; <code>CS2R.32 == CS2R.64 == 2.000/SM</code>). <em>Panels B2a &amp; B2b (Bottom-Right):</em> SM120 <code>pJ_dyn</code> hierarchy (<code>CS2UR.64</code> saves <code>3.09× pJ_dyn / −142 W</code>; per-lane <code>S2R</code> pays <code>2.64–4.36×</code>) and the exact <code>WAIT=0</code> P0 stale-read cliff heatmap (<code>CS2R.64</code> symmetric <code>S=5 STL</code> on both chips; new SM120 <code>CS2UR</code> <code>S=4..5 STL</code> into <code>UMOV</code>/<code>MOV R,UR</code>).</figcaption>
+  </figure>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Opcode / SR Class (<code>0</code> Traps, Silent-<code>0</code> Legality)</th>
+        <th class="num">SM120 Lat / Stall</th>
+        <th class="num">B300 Lat / Stall</th>
+        <th class="num">SM120 / B300 Peak (<code>/SM</code>)</th>
+        <th>Disjoint Pipe-Routing &amp; SM120 <code>pJ_dyn</code> (<code>33</code> NVML win)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl2">
+        <td><strong><code>CS2UR.32 / .64</code></strong> (<code>0x8cb</code>, timers <code>0x50..0x53</code>)</td>
+        <td class="num"><strong><code>4c</code></strong> (<code>UIADD3</code>) / <strong><code>6c</code></strong> (<code>UMOV</code>/<code>MOV</code>)</td>
+        <td class="num"><em>Absent (<code>sm_103a</code>)</em></td>
+        <td class="num"><strong><code>3.784</code></strong> / —</td>
+        <td><strong><code>31.4 / 33.6 pJ_dyn</code></strong> (<strong><code>3.07× / 3.09×↓</code>, <code>−131 / −142 W</code></strong> vs <code>CS2R</code>; <code>+IADD3</code> overlaps <code>0.86</code>, <code>+UIADD3 = 1.00</code> UDP issue cap)</td>
+      </tr>
+      <tr>
+        <td><strong><code>CS2R.32</code></strong> (timers <code>0x50..0x53</code>; <code>0x0</code> else)</td>
+        <td class="num"><code>4c</code> / <code>4c</code></td>
+        <td class="num"><code>4c</code> / <code>4c</code></td>
+        <td class="num"><code>3.784</code> / <strong><code>2.000</code></strong></td>
+        <td>INT32 ALU pipe (serializes w/ <code>IADD3</code>: SM120 <code>0.96</code>, B300 <code>MIX = 512.7c</code>); SM120 <code>96.2 pJ_dyn</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>CS2R.64</code></strong> (<code>0x50/0x52</code>, odd <code>sr &amp; ~1</code>)</td>
+        <td class="num"><strong><code>6c</code> (<code>lo=6, hi=6</code>)</strong></td>
+        <td class="num"><strong><code>6c</code> (<code>lo=6, hi=6</code>)</strong></td>
+        <td class="num"><code>3.784</code> / <strong><code>2.000</code></strong></td>
+        <td><strong>Symmetric <code>S=5 STL</code> on BOTH halves (both chips!)</strong>; B300 ZERO 2-reg throughput tax; SM120 <code>103.8 pJ_dyn</code></td>
+      </tr>
+      <tr>
+        <td><strong>Uniform <code>S2R</code></strong> (<code>CTAID.*</code>, <code>VSMID</code>, <code>REGALLOC</code>, <code>CLOCK*</code>)</td>
+        <td class="num"><code>25.0c</code> / <code>23c</code></td>
+        <td class="num"><code>25.0c</code>* / <code>22c</code></td>
+        <td class="num"><code>0.500</code> / <code>0.500</code></td>
+        <td><strong>SM Uniform Sysreg pipe:</strong> 100% serialized w/ <code>S2UR</code>, <strong>100% parallel w/ <code>LDS</code> &amp; Per-Lane <code>S2R</code></strong>; <code>112.5 pJ_dyn</code> (<code>CTAID.X</code>) / <code>124.0</code> (<code>CLOCKLO</code>)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>Per-Lane <code>S2R</code></strong> (<code>LANEID</code>, <code>TID.*</code>, <code>*MASK</code>, <code>VIRTID</code>)</td>
+        <td class="num"><code>27.0c</code> / <code>26c</code></td>
+        <td class="num"><strong><code>32.0c</code></strong> (<code>+7c</code>!) / <code>23c</code></td>
+        <td class="num"><code>0.500</code> / <strong><code>0.500</code></strong></td>
+        <td><strong>SM MIO/LSU pipe: 100% serialized w/ <code>LDS</code></strong> (SM120 <code>2048c</code>, B300 <code>1536.7c = 1024+512</code>) — <strong>KILLS <code>≥ 2/SM</code>!</strong> SM120 <strong><code>297.4 / 336.3 pJ_dyn</code></strong> (<strong><code>2.64–2.99×</code></strong> uni, <strong><code>4.36×</code></strong> <code>S2UR</code>!)</td>
+      </tr>
+      <tr>
+        <td><strong><code>S2UR</code></strong> (Uniform SRs; <code>0x0</code> on per-lane, incl. <code>TID.Y/Z</code>)</td>
+        <td class="num"><strong><code>35.0c</code></strong> / <code>27–30c</code>†</td>
+        <td class="num"><strong><code>34.0–35.0c</code></strong> / <code>25–27c</code></td>
+        <td class="num"><code>0.500</code> / <code>0.500</code></td>
+        <td><strong><code>+9..+10c</code> (+40%) regression</strong> vs Uniform <code>S2R</code>; shares Sysreg pipe w/ Uniform <code>S2R</code>; SM120 <code>77.2 pJ_dyn</code> (<code>−9.49 W, 1.46×↓</code> vs <code>S2R_CTAID</code>, <strong><code>p = 0.0138</code></strong>)</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <em>*Notes:</em> B300 <code>SR_CTARegPoolSz (0x8b)</code> takes <code>28.0 cy</code> via Uniform <code>S2R</code>. †SM120 <code>S2UR</code> stall-first-fresh is <code>27 cy</code> into <code>UIADD3</code>, <code>29 cy</code> into <code>MOV R,UR</code>, and <code>30 cy</code> into <code>UMOV</code> (correcting earlier <code>38 cy</code> sweeps), and its <code>−9.49 W</code> (<code>1.46× pJ_dyn</code>, <code>1.05× pJ_tot</code>) advantage over Uniform <code>S2R_CTAID.X</code> is statistically significant (<code>t = 8.44, p = 0.0138</code>) once thermally stabilized.
+  </p>
+
+  <h2><span class="idx">06</span> Certified Blackwell Production Spec: <code>tcgen05</code>, Barriers, <code>setmaxnreg</code> &amp; Special Registers</h2>
+
+<pre><span class="cm">// Certified RD13 Production Rules (SOLO HGX B300 sm_103a &amp; RTX PRO 6000 sm_120a):</span>
+<span class="kw">1. B300 Real-Kernel Payoffs (tcgen05, Epilogues &amp; Cold-HBM3e):</span>
+   • Emit <span class="hi">tcgen05.relinquish_alloc_permit</span> (UVIRTCOUNT.DEALLOC.SMPOOL 0x80) when TMEM cols &lt;= 256 -&gt; 1-&gt;4 CTAs/SM
+     (+32.0%..+47.6% tightened speedup, 617.4 TF BF16 / 1,028.5 TF FP8 sustained, -25.7% pJ/FLOP to 1.001 pJ/F).
+   • Split B300 TMA vs warp epilogue buffers across physical <span class="hi">bit 17 (0x20000 / 128 KiB)</span> (<span class="rd">0x10000 FAILS!</span>) and replace
+     STSM.x4 / STS.128 with <span class="hi">2x STSM.x2</span> (needs 2 warps/SMSP -&gt; 127.8 B/cy) or <span class="hi">8 B-strided st.volatile.shared.v2.u32</span>
+     (+47.9%..+80.5% BW, -15.0%..-38.2% pJ/B). <span class="rd">TRAP: non-volatile coalesces to STS.128; 16 B-stride drops -40.7% (63.1 B/cy)!</span>
+   • Annotate 64 B Cold-HBM3e gathers (PagedKV, FP8 MoE) with <span class="hi">LDG.E.LTC64B</span>: +45.3%..+49.7% open-row BW (-27.4%..-29.2% pJ/B)
+     and -137.4..-142.6 W (-13.7%..-14.2% pJ/B) on cross-row random gathers (LTC128B is a 1.00x no-op on B300).
+
+<span class="kw">2. Named Hardware Barriers &amp; BAR.RED.POPC (SM120 &amp; B300):</span>
+   • Prefer immediate-count <span class="hi">BAR.SYNC</span> over mbarrier for intra-CTA warp-group sync: 3.61-5.75x (SM120) / 3.99x (B300)
+     lower pJ_tot, clock-gates -24.6..-25.9 W below active NOP/NANOSLEEP(0), and saves -12.0c vs register count on B300.
+   • <span class="rd">NEVER use mbarrier.test_wait at W=32 on SM120 (5,038c livelock!)</span> or timeout-hint NANOSLEEP.SYNCS (+25.1 W, 18.1x pJ_dyn!).
+   • Use <span class="hi">BAR.RED.POPC</span> for warp-group ballot counts (4.86-5.33x lower pJ_dyn, -152..-158 W SM120 / -108 W B300 vs optimal
+     VOTE+ATOMS &amp; VOTE+STS+REDUX); budget its discrete <span class="hi">ceil(W/4) SMSP staircase</span> (+9.1/+9.3c @ W=5, +16.2/+14.8c @ W=9)
+     and cap aggregate SM barrier arrivals at <span class="hi">&lt;= 0.50 arr/cy/SM</span>. <span class="rd">NEVER pass partial count to BAR 0 -&gt; Trap 715!</span>
+
+<span class="kw">3. USETMAXREG Dynamic Register-Pool Allocation (SM120 &amp; B300):</span>
+   • <span class="rd">P0 POWER LEAK: ALWAYS gate consumer setmaxnreg.inc behind bar.arrive / bar.sync</span> after producer setmaxnreg.dec!
+     Ungated spin-wait polls every ~12-14c (~31-35c loop) and leaks <span class="rd">+32.5-44.1 W (SM120) / +21.1-29.6 W (B300)</span>.
+   • Budget exact page-table latency: <span class="hi">inc_net = 22 + ceil(Delta/32) cy</span> (B300, 0 jump at N=256!) / <span class="hi">37 + ceil(Delta/32) cy</span>
+     (SM120), 8-reg granule, zero external RF fragmentation; on B300 <span class="rd">enforce 3-WG CTAPOOL &lt;= 504 regs</span> (512 deadlocks!).
+
+<span class="kw">4. Special-Register Scheduling &amp; P0 Stale-Read Guards (cubit / sasskit):</span>
+   • Timers: on SM120 use <span class="hi">CS2UR.32/64</span> (3.784/SM, 3.07-3.09x lower pJ_dyn, -131..-142 W vs CS2R); on B300 use <span class="hi">CS2R.32/64</span>
+     (both hit 2.000/SM with 0 writeback tax). <span class="rd">P0 STALL FLOORS (WAIT=0):</span>
+     - <span class="hi">CS2R.64</span>: enforce <span class="rd">S &gt;= 6 on BOTH R_lo AND R_hi</span> (symmetric 6c/6c on SM120 &amp; B300 — S=5 corrupts both!).
+     - <span class="hi">CS2UR.32/64</span> (SM120): <span class="hi">S &gt;= 4</span> into UIADD3, but <span class="rd">S &gt;= 6 into UMOV UR,UR &amp; MOV R,UR</span> (S=4,5 stale!).
+   • Hoist Per-Lane <span class="hi">S2R</span> (LANEID/TID.X) out of hot LDS loops: it hard-caps at <span class="hi">0.500/SM on MIO/LSU</span> serialized 100% with LDS,
+     runs <span class="hi">32c on B300 (+7c slower than uniform 25c)</span>, and burns <span class="hi">2.64-4.36x pJ_dyn</span> on SM120; use uniform S2R when latency-critical
+     (avoiding S2UR's +9..+10c regression) and S2UR when saving uniform energy (-9.5 W, 1.46x pJ_dyn) or freeing GPRs.</pre>
+
+  <h2><span class="idx">07</span> Blind Adversarial Verification Hygiene, Zero-Killed-Claim Audit &amp; Prior-Art Continuity</h2>
+  <div class="callout">
+    <div class="callout-title">2-Verifier Cross-Silicon Audit &amp; Fix-or-Kill Enforcement (30 Claims: 22 Confirmed, 7 Corrected, 1 Killed)</div>
+    <p>
+      <strong>1. Hardware Isolation &amp; Metrology Certification:</strong> Every number in this note comes exclusively from two fresh-context blind adversarial verifications written from scratch: <strong>SOLO HGX B300 SXM6 AC</strong> (<code>cold-face</code>, <code>sm_103a</code>, <code>148</code> SMs, <code>1,100 W</code> TDP, driver <code>580.126.09</code>, CUDA <code>13.3.73</code>, <code>138/138</code> certified <code>≥ 7.114 s</code> NVML windows, <code>max |PollW−EngW| = 1.409%</code>, <code>8/8</code> binaries strictly <code>0 LDL/STL</code>, <strong><code>6/6</code> flagship binaries <code>compute-sanitizer --tool memcheck = 0 errors</code></strong>, <code>0.0e+00</code> FP64 error &amp; <code>0</code> bit diffs across Missions 1–3) and cross-card <strong>RTX PRO 6000 Blackwell</strong> (<code>GPU 7</code>, <code>0000:F1:00.0</code>, <code>sm_120a</code>, <code>188</code> SMs, <code>400 W</code> TDP, driver <code>610.43.02</code>, CUDA <code>13.2.86</code>, <code>8/8</code> binaries strictly <code>0 LDL/STL</code>, Rule-#19 <code>≥ 7.3 s</code> <code>AB/BA = 3</code> NVML with <code>throttle_mask = 0x0</code> and <code>max |PollW−EngW| ≤ 1.31%</code>, exact analytical two-sided Student's <code>t(df = 2)</code>).<br>
+      <strong>2. Strict Fix-or-Kill Enforcement (Zero Killed Claims Published):</strong> Across all <code>30</code> audited claims (<code>13</code> Front II B300 + <code>17</code> Front JJ SM120), <code>22</code> confirmed, <code>7</code> corrected, and <code>1</code> killed are enforced verbatim: <code>II-12</code> (B300 per-lane <code>S2R ≥ 2/SM</code> &amp; <code>28c &lt; 30c</code>) is explicitly killed and replaced with its true <code>0.500/SM</code> MIO/LSU + <code>32c</code> law; <code>CS2R.64</code> is corrected to symmetric <code>6c/6c</code> on both chips with zero B300 2-reg throughput tax (<code>2.000/SM</code>), alongside the newly discovered P0 SM120 <code>CS2UR S=4..5</code> cliff into <code>UMOV</code>/<code>MOV R,UR</code>; <code>BAR.RED.POPC</code> is corrected to a discrete <code>ceil(W/4)</code> SMSP staircase on both chips (plus B300 <code>BAR.ARRIVE</code> steps); failed <code>USETMAXREG.TRY_ALLOC</code> is corrected to <code>~12–14c</code> (falsifying <code>45c/64.4c</code> backoffs) and B300's <code>+17c</code> jump at <code>N = 256</code> is falsified (<code>22 + ceil(Δ/32)</code>, <code>0.00c</code> error); and both Mission 1 (<code>+32.0%..+47.6%</code>) and SM120 <code>BAR.RED.POPC</code> (<code>4.86–5.33× pJ_dyn</code>) quote exclusively tightened non-strawman baselines.<br>
+      <strong>3. Prior-Art Continuity:</strong> Graduates <a href="b300-11-domain-cluster-stranding-relinquish-permit-and-async-isa.html">Note #034</a>'s <code>tcgen05.relinquish_alloc_permit</code> residency breakthrough into real BF16/FP8 GEMM kernels, validates <a href="blackwell-dual-half-smem-atoms-popc-and-4gpu-pcie-asym3cycle.html">Note #040</a>'s B300 <code>bit 17 / 128 KiB</code> + <code>STSM.x2</code> cure inside live <code>224 KiB</code> epilogues, applies <a href="blackwell-l1d-l2-replacement-na-rescue-and-ltc64b-power.html">Note #021</a>'s <code>LDG.E.LTC64B</code> to <code>8.000 GiB</code> PagedKV/MoE workloads, and complements <a href="gb202-vs-gb300-l2-ts-mode-setmaxnreg-and-tma-p2p.html">Note #014</a>'s concurrent <code>setmaxnreg</code> throughput audit with exact page-table latencies and the P0 spin-wait power leak.
+    </p>
+  </div>
+
+  <div class="post-nav">
+    <a href="../index.html">← all notes</a>
+    <a href="blackwell-dual-half-smem-atoms-popc-and-4gpu-pcie-asym3cycle.html">#040 dual-half smem (bit 16 vs bit 17), atoms.popc &amp; 4-gpu pcie asym3cycle →</a>
+  </div>
+</article>
+
+<footer class="footer">
+  <div class="footer-inner">
+    <div>blackwellsmatter.com · #042 · 2026-12-23</div>
+    <div class="footer-links">
+      <a href="../index.html">notes</a>
+      <a href="../card.html?card=40">x-card</a>
+      <a href="https://github.com/kacper-daftcode/cubit">cubit</a>
+      <a href="https://github.com/kacper-daftcode/blackwell-isa">blackwell-isa</a>
+      <a href="https://github.com/kacper-daftcode/vLLM-Moet">vLLM-Moet</a>
+      <a href="mailto:kacper@daftcode.com">kacper@daftcode.com</a>
+    </div>
+  </div>
+</footer>
+<!--/email_off-->
+</body>
+</html>

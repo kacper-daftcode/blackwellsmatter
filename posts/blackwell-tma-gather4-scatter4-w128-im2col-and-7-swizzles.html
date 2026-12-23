@@ -1,0 +1,479 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>#041 Blackwell TMA Irregular &amp; Specialized Engines: Live SM120 SCATTER4/UTMAPF, B300 L2::64B Shrink Inversion, 125.9 B/cy G2S, Live W128, im2col OOB &amp; All 7 Swizzles — blackwellsmatter.com</title>
+<meta name="description" content="Blind adversarial bare-metal verification across cross-card RTX PRO 6000 Blackwell (sm_120a GPU 4, 188 SMs, 400 W, CUDA 13.2, 14/14 binaries 0 LDL/STL) and SOLO HGX B300 SXM6 AC (sm_103a, 148 SMs, 1,100 W, CUDA 13.3, 8/8 binaries 0 LDL/STL, 5/5 compute-sanitizer memcheck = 0, 249/249 certified NVML rows): proves SM120 UTMASTG.2D.SCATTER4 (bit 83=1, 4,496.8 GB/s 32B L2 +42.9%, disjoint GDDR7 within 0.67-0.93% of LDS+STG) and UTMAPF.L2.2D.GATHER4 (bit 84=1, 851-916c -> 331-399c, B300 dual-die home-die -312..-344c) are 100% LIVE behind ptxas 13.2 while UTMALDG.3D.W128 traps rc=715 on SM120; certifies B300's GATHER4_L2_64B shrink inversion (-178.9 W / -22.36% pJ/B at 32B; #1 engine on chip at 64B 3,178.8 GB/s / 237.63 pJ/B; L2::256B -24.1% collapse) vs SM120's inverted 32B penalty (482.8 GB/s = 15.09 Greq/s ceiling, L2::64B NON-neutral +5.77% pJ/B, L2::128B +21.71% pJ/B) and upgraded B300 batched L2 GATHER4 (15,503.3 GB/s, 45.57 pJ/B) &amp; 32B SCATTER4 (5,308.1 GB/s, +79.6%); corrects TMA queue anatomy on BOTH chips (SYNCS.ARRIVE.TRANS64 = 0 TMA slots; SM120 14+1 skid dropping 1 slot at >=256B GATHER4 &amp; 3D+; B300 TMA2D = 128 vs GATHER4 = 120-122 slots = 480-488 rows/SM) and extends the bit-16/bit-17 cross-half SMEM rescue (+96.0%/+149.9% STS, +92.9%/+99.2% LDSM); decodes LIVE B300 UTMALDG.3D.W128 (34/34 PASS, 4x32 interleaved right-halo, P0 sparse-stride, 18,940.6 GB/s L2 / 7,224.9 GB/s HBM3e), P0 20-bit mbarrier.expect_tx overflow (rc=719), universal 1.000 cy/px im2col wall, causal 64B-box proof, and true-cold 4 GiB OOB short-circuit (C=64B 75% 15,877.5 GB/s; C=128B 100% OOB 23,904.7 GB/s at 24.44 pJ/B); corrects B300's 1-SM G2S port to 125.9 B/cy/SM (4x SM120, 4:1 G2S:S2G, 1 row/cy x min(box_w, 128B)); and certifies all 7 swizzle involutions (0/622,592 SM120 &amp; 0/983,040 B300 errs, 0.0% HW cost, P0 0x080 phase-shift trap, and B300 STSM.x2 curing 7/8 STSM.x4 +14.4% to 128.0 B/cy).">
+<link rel="stylesheet" href="../assets/style.css?v=3">
+<script src="../assets/site.js?v=3" defer></script>
+</head>
+<body>
+<!--email_off-->
+
+<header class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="../index.html">blackwellsmatter<span>.com</span></a>
+    <div class="nav-right">
+      <nav class="nav-links">
+        <a href="../index.html#posts" class="active">notes</a>
+        <a href="../index.html#tools">tools</a>
+        <a href="../card.html">cards</a>
+      </nav>
+      <div class="measured-pill"><span class="dot-live"></span>MEASURED</div>
+    </div>
+  </div>
+</header>
+
+<article class="article">
+  <div class="article-crumb"><a href="../index.html">← blackwellsmatter.com</a> / #041 · 2026-12-23</div>
+
+  <header class="article-head">
+    <div class="article-kicker">
+      <span>note #041 · live sm120 scatter4/utmapf · b300 l2::64b shrink inversion · 125.9 b/cy 4× g2s · live w128 &amp; 23.9 tb/s oob · 7 swizzle modes</span>
+      <span>rtx pro 6000 sm_120a (gpu 4, 400 w, 14/14 0 spills) · solo hgx b300 sm_103a (1,100 w, 249 nvml rows, memcheck = 0) · 2 blind red-team audits</span>
+    </div>
+    <h1 class="article-title">Blackwell TMA Irregular &amp; Specialized Engines: Live SM120 <code>SCATTER4</code>/<code>UTMAPF</code>, B300 <code>L2::64B</code> Shrink, <code>125.9 B/cy</code> <code>G2S</code>, Live <code>W128</code>, <code>im2col</code> OOB &amp; All <code>7</code> Swizzles</h1>
+    <p class="article-sub">Two blind, fresh-context adversarial verifications across cross-card SM120 GPU 4 (<code>0000:81:00.0</code>, <code>188 SMs</code>, <code>400 W</code>, CUDA <code>13.2</code>, <code>14/14</code> binaries <code>0 LDL/STL</code>, strictly disjoint <code>2.0/4.0 GiB</code> Cold-GDDR7) and SOLO HGX B300 (<code>sm_103a</code>, <code>148 SMs</code>, <code>1,100 W</code>, CUDA <code>13.3</code>, <code>8/8</code> binaries <code>0 LDL/STL</code>, <code>5/5</code> <code>compute-sanitizer memcheck = 0</code>, <code>249/249</code> certified Rule-#19 NVML rows, <code>4.625 GiB</code> golden-stride <code>10917</code> Cold-HBM3e) · proves <strong><code>UTMASTG.2D.SCATTER4</code> (<code>bit 83=1</code>, <code>4,496.8 GB/s</code> 32B L2, <code>+42.9%</code>; disjoint Cold-GDDR7 within <code>0.67–0.93%</code> of <code>LDS+STG</code>)</strong> and <strong><code>UTMAPF.L2.2D.GATHER4</code> (<code>bit 84=1</code>, <code>851–916c → 331–399c</code>; B300 home-die <code>−312..−344c</code>)</strong> are 100% LIVE in SM120 silicon behind <code>ptxas 13.2</code>'s block while <code>UTMALDG.3D.W128</code> traps <code>rc = 715</code> · certifies B300's <strong><code>GATHER4_L2_64B</code> shrink inversion</strong> (<code>−178.9 W / −22.36% pJ/B</code> at <code>32 B</code>; <strong>#1 engine on chip at <code>64 B</code>: <code>3,178.8 GB/s, 237.63 pJ/B</code></strong>; <code>L2::256B −24.1%</code> collapse) vs SM120's inverted <code>32 B</code> default (<strong><code>482.8 GB/s = 15.09 Greq/s</code></strong> ceiling, <strong><code>L2::64B</code> non-neutral <code>+5.77% pJ/B</code></strong>, <code>L2::128B +21.71% pJ/B</code>) plus upgraded B300 batched L2 <code>GATHER4</code> (<strong><code>15,503.3 GB/s, 45.57 pJ/B</code></strong>) &amp; <code>32 B</code> <code>SCATTER4</code> (<strong><code>5,308.1 GB/s, +79.6%</code></strong>) · corrects TMA queue depth on BOTH chips (<strong><code>SYNCS.ARRIVE.TRANS64 = 0</code> TMA slots</strong>; SM120 <code>14+1</code> skid dropping 1 slot at <code>≥256 B</code> <code>GATHER4</code> &amp; <code>3D+</code>; B300 <code>TMA2D = 128</code> vs <code>GATHER4 = 120–122</code> = <code>480–488</code> rows/SM) and extends <code>bit 16 / bit 17</code> cross-half SMEM rescue (<code>+96.0% / +149.9%</code> STS, <code>+92.9% / +99.2%</code> LDSM) · decodes LIVE B300 <strong><code>UTMALDG.3D.W128</code></strong> (<code>34/34</code> PASS, <code>4×32</code> interleaved right-halo, P0 sparse-stride, <code>18,940.6 GB/s</code> L2 / <code>7,224.9 GB/s</code> HBM3e), P0 <code>20</code>-bit <code>mbarrier.expect_tx</code> overflow (<code>rc = 719</code>), exact <code>1.000 cy/px</code> <code>im2col</code> wall, causal <code>64 B</code>-box proof, and true-cold <code>4.0 GiB</code> OOB short-circuit (<code>C=64 B</code> <code>75% = 15,877.5 GB/s</code>; <strong><code>C=128 B</code> <code>100% = 23,904.7 GB/s</code> at <code>24.44 pJ/B</code></strong>) · corrects B300's 1-SM <code>G2S</code> port to <strong><code>125.9 B/cy/SM</code> (<code>4×</code> SM120, <code>4:1 G2S:S2G</code>)</strong> · and certifies all <code>7</code> swizzle modes (<code>0/622,592</code> SM120 &amp; <code>0/983,040</code> B300 byte errs, <code>0.0%</code> HW cost, P0 <code>0x080</code> phase-shift trap, and B300 <code>STSM.x2</code> curing <code>7/8 STSM.x4</code> <strong><code>+14.4%</code></strong> to <code>128.0 B/cy</code>)</p>
+    <div class="telemetry-grid">
+      <div><div class="t-val em">−22.4% · 3,179</div><div class="t-lbl">B300 GATHER4_L2_64B SHRINK</div><div class="t-sub">32B −179 W (454 pJ/B) · 64B #1 on chip · SM120 inverted (+5.8%/+21.7%)</div></div>
+      <div><div class="t-val">125.9 · 15.5 TB/s</div><div class="t-lbl">B300 4× G2S &amp; LIVE SM120</div><div class="t-sub">4:1 G2S:S2G (not 60.9) · L2 G4 15.5 / SC4 5.31 TB/s · SM120 SC4/PF LIVE</div></div>
+      <div><div class="t-val">23.9 · 18.9 TB/s</div><div class="t-lbl">C=128B OOB &amp; LIVE B300 W128</div><div class="t-sub">100% OOB 24.4 pJ/B · Cold 75% 15.9 TB/s · W128 4×32 halo (SM120 715)</div></div>
+      <div><div class="t-val">0.0% · +14.4%</div><div class="t-lbl">7 SWIZZLE MODES &amp; STSM.x2</div><div class="t-sub">0/1.6M errs · P0 0x080 trap · SYNCS=0 slots (120–122 vs 13–14) · STSM.x2</div></div>
+    </div>
+  </header>
+
+  <h2><span class="idx">01</span> Live Undocumented SM120 <code>SCATTER4</code> &amp; <code>UTMAPF.GATHER4</code> vs Native Legal B300 (and <code>W128</code> Trap <code>715</code>)</h2>
+  <p>
+    Blackwell's Tensor Memory Accelerator (TMA) ships with four specialized irregular and convolution engines beyond standard <code>TILED</code> 1D–5D copies: 4-row irregular gather (<code>UTMALDG.2D.GATHER4</code>), 4-row irregular scatter (<code>UTMASTG.2D.SCATTER4</code>), 4-row L2 irregular prefetch (<code>UTMAPF.L2.2D.GATHER4</code>), and wide 128-pixel 3D convolution load (<code>UTMALDG.3D.W128</code>). While <code>ptxas 13.3</code> exposes all four natively on datacenter <strong>HGX B300 (<code>sm_103a</code>)</strong>, <code>ptxas 13.2</code> rejects <code>SCATTER4</code>, <code>UTMAPF.GATHER4</code>, and <code>W128</code> on workstation <strong>SM120 (<code>sm_120a</code>)</strong> at compile time.
+  </p>
+  <p>
+    Independent SASS bit-extraction and clean-room binary patching on cross-card <strong>SM120 GPU 4 (<code>0000:81:00.0</code>, <code>0 LDL/STL</code>)</strong> proved that <strong>two of the three blocked engines are 100% physically live in SM120 silicon</strong> — only <code>W128</code> is physically excised:
+  </p>
+  <ul>
+    <li><strong><code>UTMASTG.2D.SCATTER4</code> IS LIVE ON SM120 (<code>0x3b5</code>):</strong> Patching legal <code>UTMASTG.5D</code> (<code>hi = 0x...08020000</code>) by setting <code>dims[81:79]: 4 → 1</code> and <code>bit 83: 0 → 1</code> (<code>hi = 0x...08088000</code>) decodes cleanly in <code>nvdisasm</code> as native SM120 <code>UTMASTG.2D.SCATTER4</code>. It passes <strong><code>10/10</code> bit-exact (<code>0</code> errors)</strong> across <code>{32, 64, 128, 256, 512} B × {contig, rand}</code>, handles duplicate rows deterministically (<code>(42, 17, 42, 99) → rc = 0</code>, slot 2 wins), blasts fire-and-forget <code>32 B</code> L2 at <strong><code>4,496.8 GB/s</code> (<code>140.5 Grow/s</code>, <code>+42.9%</code> vs <code>4× UTMASTG.2D</code> <code>3,146.9 GB/s</code>, <code>3.33×</code> <code>GATHER4</code>)</strong>, and hits <strong><code>1,949.4–1,953.9 GB/s</code></strong> on contiguous <code>2 GiB</code> Cold-GDDR7 (<code>+1.9–2.3%</code> above <code>LDS+STG</code> at <code>8×</code> fewer warps).</li>
+    <li><strong><code>UTMAPF.L2.2D.GATHER4</code> IS LIVE ON SM120 (<code>0x5b8</code>):</strong> Patching legal <code>UTMAPF.L2.5D</code> (<code>hi = 0x...08020000</code>) by setting <code>dims[81:79]: 4 → 1</code> and <code>bit 84: 0 → 1</code> (<code>hi = 0x...08108000</code>) decodes cleanly as native SM120 <code>UTMAPF.L2.2D.GATHER4</code>. Strictly serialized Cold-GDDR7 <code>LDG.CG</code> probes after a <code>512 MiB</code> L2 flush drop all 4 random <code>512 B</code> rows from <strong><code>851–916c → 331–399c</code></strong> across head (<code>+0 B</code>: <code>381/387/379/398c</code>), mid (<code>+256 B</code>: <code>390/373/371/387c</code>), tail (<code>+496 B</code>: <code>399/381/382/350c</code>), and far rows (<code>371/372/331/379c</code>), while un-prefetched controls — including the immediately adjacent row <code>r0 + 1</code> (<code>817c</code>) — remain Cold-GDDR7 misses (<code>815–920c</code>). Out-of-bounds <code>r &lt; 0</code> and <code>r ≥ NROWS</code> safely return <code>rc = 0</code>.</li>
+    <li><strong><code>UTMALDG.3D.W128</code> IS PHYSICALLY ABSENT ON SM120 (<code>0x3b4</code>):</strong> Clearing <code>bit 82: 1 → 0</code> on legal <code>UTMALDG.3D.W</code> (<code>hi = 0x...080d0004 → 0x...08090004</code>) decodes as <code>UTMALDG.3D.INVALID2</code> and deterministically traps <strong><code>rc = 715</code></strong> under both <code>CU_TENSOR_MAP_IM2COL_WIDE_MODE_W</code> and <code>MODE_W128</code> (while legal <code>UTMALDG.3D.W</code> passes <code>1024/1024</code> u32 bit-exact, <code>rc = 0</code>).</li>
+    <li><strong>B300 Dual-Die Home-Die <code>UTMAPF.GATHER4</code> &amp; Native Legal <code>SCATTER4</code>:</strong> Using predicated-clock serialized <code>ATOMG.E.ADD.STRONG.GPU</code> (<code>SM = 142</code>, <code>267c</code> local vs <code>777c</code> remote, <code>68L / 60R</code>), B300's native <code>UTMAPF.L2.2D.GATHER4</code> warms <code>LOCAL_4</code> (<strong><code>584–652 → 267–337c</code></strong>), <code>REMOTE_4</code> (<strong><code>972–1,046 → 660–708c</code></strong>), and <code>MIXED_2L_2R</code> (<strong><code>652/583/1,044/971 → 318/266/711/655c</code></strong>, <code>−312..−344c</code>) strictly into each row's home-die L2 (extending <a href="blackwell-tma-oob-bypass-home-die-utmapf-and-swizzle-traps.html">Note #022</a> to 4-row gathers), while adjacent <code>r0 + 1</code> stays a Cold-HBM3e miss (<code>643/674c</code> &amp; <code>1,032/1,004c</code>). Native B300 <code>SCATTER4</code> passes <code>20/20</code> bit-exact (<code>0</code> non-target leaks), saves <strong><code>−69.1 W</code> (<code>−6.94% pJ/B</code>)</strong> at <code>512 B</code> and <strong><code>−51.5 W</code> (<code>−5.39% pJ/B</code>)</strong> at <code>128 B</code> on disjoint Cold-HBM3e vs <code>LDS+STG_WB/CS</code> at <code>4×</code> fewer warps, and saves <strong><code>−72.7 W</code> (<code>−10.32% pJ/B</code>)</strong> at <code>128 B</code> L2.</li>
+  </ul>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Specialized TMA Engine &amp; Workload (<code>0 LDL/STL</code>, Strictly Disjoint DRAM)</th>
+        <th>SM120 GPU 4 (<code>sm_120a</code>, <code>400 W</code>)</th>
+        <th>SOLO HGX B300 (<code>sm_103a</code>, <code>1,100 W</code>, <code>memcheck = 0</code>)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl2">
+        <td><strong><code>UTMASTG.2D.SCATTER4</code> · L2 <code>32 B</code> / <code>128 B</code> (<code>MemU = 0%</code>)</strong></td>
+        <td><strong>LIVE (<code>bit 83=1</code>):</strong> <code>32 B</code> <strong><code>4,496.8 GB/s</code></strong> (<code>140.5 Grow/s</code>, <strong><code>+42.9%</code></strong> vs <code>4×STG2D</code> <code>3,146.9</code>, <code>3.33×</code> <code>G4</code>); <code>10/10</code> PASS</td>
+        <td><strong>Native Legal (<code>20/20</code> PASS):</strong> <code>32 B</code> <strong><code>5,308.1 GB/s</code></strong> (<code>165.9 Grow/s, 120.5 pJ/B</code>, <strong><code>+79.6%</code></strong> vs <code>4×STG2D</code> <code>2,956.1</code>); <code>128 B</code> <strong><code>8,287.8 GB/s</code></strong> (<code>82.1 pJ/B</code>, <strong><code>−10.3% pJ/B / −72.7 W</code></strong> vs <code>LDS+STG</code>)</td>
+      </tr>
+      <tr>
+        <td><strong><code>UTMASTG.2D.SCATTER4</code> · Disjoint Random Cold-DRAM</strong></td>
+        <td><strong>CORRECTED (<code>2.0 GiB</code> w/o-repl):</strong> <code>128 B</code> <strong><code>1,578.1 GB/s</code></strong> (<code>253.6 pJ/B</code>) &amp; <code>512 B</code> <strong><code>1,808.8 GB/s</code></strong> (<code>221.9 pJ/B</code>) — ties <code>4×STG2D</code> (<code>p ≥ 0.76</code>) &amp; tracks within <strong><code>0.67% / 0.93%</code></strong> of <code>LDS+STG</code> (<code>1,588.7 / 1,825.7</code>)</td>
+        <td><strong><code>4.625 GiB</code> w/o-repl:</strong> <code>128 B</code> <strong><code>5,579.8 GB/s</code></strong> (<code>876.5 W, 157.1 pJ/B</code>, <strong><code>−51.5 W / −5.39% pJ/B</code></strong>); <code>512 B</code> <strong><code>6,281.6 GB/s</code></strong> (<code>909.0 W, 144.7 pJ/B</code>, <strong><code>−69.1 W / −6.94% pJ/B</code></strong> vs <code>LDS+STG</code> @ <code>4×</code> fewer warps)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>UTMAPF.L2.2D.GATHER4</code> · Serialized Cold-DRAM Prefetch</strong></td>
+        <td><strong>LIVE (<code>bit 84=1</code>):</strong> All 4 random rows <strong><code>851–916c → 331–399c</code></strong> (head/mid/tail/far); adj <code>r0+1 = 817c</code> MISS; OOB <code>rc = 0</code></td>
+        <td><strong>Native Dual-Die Home-Die L2:</strong> <code>LOCAL_4</code> <code>584–652→267–337c</code>, <code>REMOTE_4</code> <code>972–1,046→660–708c</code> (<strong><code>−312..−344c</code></strong>); adj <code>r0+1</code> stays MISS</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>UTMALDG.3D.W128</code> · Wide 128-px 3D Convolution</strong></td>
+        <td><strong>ABSENT (<code>bit 82=0</code>):</strong> <code>UTMALDG.3D.INVALID2</code> → traps <strong><code>rc = 715</code></strong> under <code>MODE_W</code> &amp; <code>MODE_W128</code> (legal <code>MODE_W</code> PASS)</td>
+        <td><strong>LIVE B300-Exclusive (<code>34/34</code> PASS):</strong> L2 <strong><code>18,940.6 GB/s</code></strong> (<code>39.74 pJ/B, −9.8% / −116 W</code>); Cold-HBM3e <strong><code>7,224.9 GB/s</code></strong> (<code>148.30 pJ/B, +3.10%</code> vs <code>SW_LDGSTS</code>)</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2><span class="idx">02</span> B300 <code>GATHER4_L2_64B</code> Shrink Inversion vs SM120 <code>L2::64B/128B</code> Penalty &amp; Batched L2 <code>15.50 TB/s</code></h2>
+  <p>
+    Building directly on <a href="blackwell-l1d-l2-replacement-na-rescue-and-ltc64b-power.html">Note #021</a> and <a href="blackwell-l2-promotion-inversion-54-sb-yield-rfc-flush-and-bra-s04.html">Note #037</a> — where B300 defaults bare loads to <code>128 B</code> L2 fetches while SM120 defaults to <code>32 B</code> — irregular <code>GATHER4</code> workloads undergo a complete <strong>cross-SKU L2-promotion sign inversion</strong>:
+  </p>
+  <ul>
+    <li><strong>B300 <code>GATHER4_L2_64B</code> Shrink Inversion (<code>4.625 GiB</code> Golden-Stride <code>10917</code> Cold-HBM3e):</strong> On <code>32 B</code> random gathers, bare <code>G4_NONE</code> over-fetches <code>128 B</code> lines (<code>900.1 W, 584.44 pJ/B, MemU = 98.8%</code>). Adding <code>L2::64B</code> halves DRAM wire traffic (<code>MemU: 98.8% → 52.0%</code>), lifting throughput <code>+3.20%</code> to <strong><code>1,589.4 GB/s</code> (<code>49.67 Greq/s</code>)</strong> while slashing power by <strong><code>−178.9 W</code> (<code>900.1 → 721.2 W</code>) and energy by <code>−22.36% pJ/B</code> (<code>453.77 pJ/B</code>, <code>p = 7.9e-4</code>)</strong> — even edging out <code>LDG_LTC64B</code> (<code>1,586.3 GB/s</code>) at <code>4×</code> fewer warps! (Bonus: <code>TMA2D_L64</code> also saves <strong><code>−142.3 W / −22.00% pJ/B</code></strong>.) At <code>64 B</code>, <strong><code>G4_L64</code> is the #1 irregular gather engine on B300</strong> at <strong><code>3,178.8 GB/s</code> (<code>755.4 W, 237.63 pJ/B, −21.92% pJ/B</code>)</strong>, beating <code>LDG_LTC64B</code> (<code>3,148.6 GB/s, 242.95 pJ/B</code>), <code>LDG_CG</code> (<code>3,062.9 GB/s, 310.15 pJ/B</code>), and <code>LDGSTS</code> (<code>3,016.9 GB/s</code>). Conversely, <code>G4_L128 == G4_NONE</code> (<code>p = 0.468 / 0.873</code> NULL), <code>G4_L64</code> is NULL at <code>128 B</code> (<code>6,236.1 vs 6,236.0 GB/s, p = 0.469</code>), and <strong><code>G4_L256</code> collapses <code>−24.07%</code> BW (<code>+26.24%..+30.89% pJ/B</code>) at BOTH <code>32 B</code> (<code>1,183.5 GB/s</code>) and <code>128 B</code> (<code>4,734.7 GB/s</code>)</strong>. At <code>512 B</code>, unthrottled <code>G4_NONE</code> (<code>7,080.9 GB/s, 148.58 pJ/B, thr = 0x0</code>) beats TDP-throttled (<code>0x4</code>) <code>LDG_CG</code> (<code>151.44 pJ/B</code>) and <code>LDGSTS</code> (<code>153.46 pJ/B</code>) on energy.</li>
+    <li><strong>Upgraded B300 Batched L2 <code>GATHER4</code> (<code>15,503.3 GB/s</code>):</strong> Removing scalar/mbarrier issue starvation via branchless <code>4</code>-op/mbar batching nearly <strong>doubles</strong> B300's <code>128 B</code> L2 <code>GATHER4</code> ceiling (<code>MemU = 0.0%</code>) to <strong><code>15,503.3 ± 8.0 GB/s</code> (<code>121.12 Grow/s, 706.5 W, 45.57 pJ/B</code>)</strong> — widening its lead over <code>4× TMA_2D</code> (<code>9,514.3 GB/s, 58.47 pJ/B</code>) to <strong><code>+62.95%</code> BW / <code>−22.05% pJ/B</code></strong> (<code>p = 9.1e-6</code>), beating <code>LDG_CG</code> by <strong><code>−8.44% pJ/B</code></strong> (<code>45.57 vs 49.77 pJ/B, p = 1.9e-3</code>), and tying <code>LDGSTS</code> (<code>45.50 pJ/B, p = 0.546</code> NULL)!</li>
+    <li><strong>SM120 Inverted <code>32 B</code> Penalty &amp; Corrected Ceiling (<code>482.8 GB/s</code>, <code>L2::64B</code> NON-Neutral):</strong> On strictly <code>128 B</code>-line-disjoint <code>4.0 GiB</code> Cold-GDDR7 (eliminating an L2 "Peloton" drafting convoy where shared-ring <code>752 = 16 × 47</code> CTAs self-organized after <code>~524K</code> iters and dropped <code>MemU</code> from <code>41% → 10.5%</code>!), batched <code>S = 2, B = 4</code> <code>GATHER4_32B_NONE</code> (4w/SM) reaches <strong><code>482.77 ± 0.29 GB/s</code> (<code>15.09 Greq/s, 647.58 pJ/B, MemU = 48.2%</code>)</strong> (<code>445.8 GB/s = 13.93 Greq/s</code> under global 4 GiB TLB spread) — <code>+49.7%</code> higher than under-pipelined <code>322.5 GB/s</code>, yet <strong>still losing <code>−21.9%</code> BW / <code>+25.2% pJ/B</code> to <code>LDGSTS</code> (<code>618.68 GB/s = 19.33 Greq/s, 517.36 pJ/B</code>)</strong>. At full rate, <strong><code>L2::64B</code> is NOT neutral on SM120</strong>: it doubles <code>MemU</code> (<code>48.2% → 95.9%</code>) and inflates energy <strong><code>+5.77% pJ/B</code> (<code>684.96 pJ/B, p = 1.20e-2</code>)</strong>, while <code>L2::128B</code> degrades <strong><code>−7.74%</code> BW / <code>+21.71% pJ/B</code> (<code>788.19 pJ/B, MemU = 99.6%</code>)</strong>. At <code>≥ 128 B</code>, SM120 <code>GATHER4</code> dominates: <strong><code>5,668.4 GB/s</code> (<code>3.45×</code> vs <code>4× TMA_2D</code>, <code>−52.5% pJ/B</code>)</strong> in L2, <strong><code>1,775.5 GB/s</code> (<code>2.55×</code>, <code>−49.9% pJ/B</code>)</strong> at <code>128 B</code> Cold-GDDR7, and <strong><code>1,960.5 GB/s</code> (<code>99.7%</code> wire, <code>179.95 pJ/B</code>)</strong> at <code>512 B</code> — beating <code>LDG_CG/LDGSTS</code> by <code>−3.6% / −2.6% pJ/B</code> at <code>8×</code> fewer warps!</li>
+  </ul>
+
+  <figure>
+    <img src="../assets/figs/fig1_tma_gather4_scatter4_l2_64b_and_crosshalf.png" alt="Blackwell TMA GATHER4 and SCATTER4 across SM120 GPU 4 and SOLO HGX B300: Panel A1 B300 GATHER4_L2_64B shrink inversion (-22.4% pJ/B, -179 W at 32 B; #1 on chip at 64 B 3,179 GB/s; L2::256B -24.1% collapse) vs SM120 32 B penalty (482.8 GB/s ceiling, L2::64B +5.77% pJ/B, L2::128B +21.7% pJ/B); Panel A2a B300 4x 1-SM G2S port (125.9 B/cy/SM, 4:1 G2S:S2G) vs SM120 1:1 (31.9 B/cy); Panel A2b Live SM120 SCATTER4 (4.50 TB/s) &amp; UTMAPF.GATHER4 plus B300 batched L2 GATHER4 (15.50 TB/s) &amp; SCATTER4 (5.31 TB/s); Panel B1 TMA 1-slot queue depth (SYNCS=0 slots; B300 TMA2D 128 vs GATHER4 120-122; SM120 14+1 skid dropping 1 slot at >=256B &amp; 3D+); Panel B2 Cross-half SMEM rescue (SM120 bit 16 +96.0%/+92.9% vs B300 bit 17 +149.9%/+99.2%)">
+    <figcaption><strong>Figure 1.</strong> <em>Panel A1 (Top-Left):</em> Certified Cold-DRAM energy (<code>pJ/B</code>) and bandwidth across B300 (<code>4.625 GiB</code> golden-stride <code>10917</code>) and SM120 (<code>4.0 GiB</code> <code>128 B</code>-disjoint). B300's <code>GATHER4_L2_64B</code> cuts <code>−22.4% pJ/B / −179 W</code> at <code>32 B</code> and ranks #1 on chip at <code>64 B</code> (<code>3,179 GB/s</code>), whereas SM120 inverts completely (<code>L2::64B +5.77% pJ/B</code>, <code>L2::128B +21.7% pJ/B</code>, <code>LDGSTS</code> wins <code>619 GB/s</code>). <em>Panel A2a/b (Bottom-Left):</em> B300's true 1-SM <code>G2S</code> port hits <code>125.9 B/cy/SM</code> (<code>4×</code> SM120, <code>4:1 G2S:S2G</code>, unifying all modes into <code>1 row/cy × min(box_w, 128 B)</code>); live patched SM120 <code>SCATTER4</code> (<code>4.50 TB/s</code>) &amp; <code>UTMAPF.GATHER4</code> (<code>851–916→331–399c</code>) alongside upgraded B300 batched L2 <code>GATHER4</code> (<code>15.50 TB/s</code>) &amp; <code>32 B</code> <code>SCATTER4</code> (<code>5.31 TB/s</code>). <em>Panel B1 (Top-Right):</em> Corrected TMA queue depth proving <code>SYNCS.ARRIVE.TRANS64 = 0</code> slots on both chips, SM120's <code>14+1</code> skid (dropping 1 slot at <code>≥ 256 B</code> <code>GATHER4</code> &amp; <code>3D–5D</code>), and B300's <code>120–122</code> <code>GATHER4</code> vs <code>128</code> <code>TMA2D</code> slots. <em>Panel B2 (Bottom-Right):</em> Cross-half SMEM arbiter rescue for <code>GATHER4</code>/<code>SCATTER4</code> across <code>bit 16 / 64 KiB</code> (SM120: <code>+96.0% / +92.9%</code> Warp) vs <code>bit 17 / 128 KiB</code> (B300: <code>+149.9% / +99.2%</code> Warp; <code>0x10000</code> &amp; <code>0x18000</code> both fail flat).</figcaption>
+  </figure>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Suite &amp; Engine (<code>AB/BA = 3</code>, <code>dt ≥ 7.39 s</code>, <code>0 LDL/STL</code>)</th>
+        <th class="num">BW (<code>GB/s</code>)</th>
+        <th class="num">Rate (<code>Greq/s</code>)</th>
+        <th class="num"><code>EngW</code></th>
+        <th class="num"><strong><code>pJ / B</code></strong></th>
+        <th class="num"><code>Δ pJ/B</code> (<code>p_t</code>)</th>
+        <th class="num"><code>MemU</code></th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>B300 Cold-HBM3e <code>32 B</code> · <code>G4_NONE</code> (<code>G4_L128</code> NULL <code>p=.87</code>)</td>
+        <td class="num"><code>1,540.2</code></td>
+        <td class="num"><code>48.13</code></td>
+        <td class="num"><code>900.1 W</code></td>
+        <td class="num"><code>584.44</code></td>
+        <td class="num">Base</td>
+        <td class="num"><code>98.8%</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>B300 Cold-HBM3e <code>32 B</code> · <code>G4_L64</code> (Shrink Win!)</strong></td>
+        <td class="num"><strong><code>1,589.4</code></strong></td>
+        <td class="num"><strong><code>49.67</code></strong></td>
+        <td class="num"><strong><code>721.2 W</code></strong></td>
+        <td class="num"><strong><code>453.77</code></strong></td>
+        <td class="num"><strong><code>−22.36%</code></strong> (<code>7.9e-4</code>)</td>
+        <td class="num"><strong><code>52.0%</code></strong></td>
+      </tr>
+      <tr class="hl">
+        <td>B300 Cold-HBM3e <code>32 B</code> · <code>G4_L256</code> <em>(stride <code>10917</code> trap)</em></td>
+        <td class="num"><strong><code>1,183.5</code></strong></td>
+        <td class="num"><code>36.99</code></td>
+        <td class="num"><code>893.6 W</code></td>
+        <td class="num"><strong><code>755.02</code></strong></td>
+        <td class="num"><strong><code>+30.89%</code></strong></td>
+        <td class="num"><code>98.9%</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>B300 Cold-HBM3e <code>64 B</code> · <code>G4_L64</code> (#1 on Chip!)</strong></td>
+        <td class="num"><strong><code>3,178.8</code></strong></td>
+        <td class="num"><strong><code>49.67</code></strong></td>
+        <td class="num"><strong><code>755.4 W</code></strong></td>
+        <td class="num"><strong><code>237.63</code></strong></td>
+        <td class="num"><strong><code>−21.92%</code></strong> vs <code>NONE</code></td>
+        <td class="num"><strong><code>51.9%</code></strong></td>
+      </tr>
+      <tr>
+        <td>B300 Cold-HBM3e <code>64 B</code> · <code>LDG_LTC64B</code> / <code>LDG_CG</code></td>
+        <td class="num"><code>3,148.6 / 3,062.9</code></td>
+        <td class="num"><code>49.20 / 47.86</code></td>
+        <td class="num"><code>764.9 / 950.0 W</code></td>
+        <td class="num"><code>242.95 / 310.15</code></td>
+        <td class="num"><code>−20.2% / +1.9%</code></td>
+        <td class="num"><code>50.9 / 97.5%</code></td>
+      </tr>
+      <tr>
+        <td>B300 Cold-HBM3e <code>128 B</code> · <code>G4_NONE</code> / <code>G4_L256</code> (trap)</td>
+        <td class="num"><strong><code>6,236.0</code></strong> / <code>4,734.7</code></td>
+        <td class="num"><code>48.72 / 36.99</code></td>
+        <td class="num"><code>1,014 / 972 W</code></td>
+        <td class="num"><strong><code>162.67</code></strong> / <code>205.36</code></td>
+        <td class="num"><code>+26.24%</code> (<code>1.0e-4</code>)</td>
+        <td class="num"><code>98.2 / 98.3%</code></td>
+      </tr>
+      <tr>
+        <td>B300 Cold-HBM3e <code>512 B</code> · <code>G4_NONE</code> (<code>0x0</code>) vs <code>LDG_CG</code> (<code>0x4</code>)</td>
+        <td class="num"><code>7,080.9 / 7,149.6</code></td>
+        <td class="num"><code>13.83 / 13.96</code></td>
+        <td class="num"><code>1,052 / 1,083 W</code></td>
+        <td class="num"><strong><code>148.58</code></strong> / <code>151.44</code></td>
+        <td class="num"><code>+1.93%</code> (<code>9.2e-3</code>)</td>
+        <td class="num"><code>98.3 / 98.7%</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>B300 L2 <code>128 B</code> · Batched <code>G4_NONE</code> vs <code>4× TMA2D</code></strong></td>
+        <td class="num"><strong><code>15,503.3</code></strong> / <code>9,514.3</code></td>
+        <td class="num"><strong><code>121.1</code></strong> / <code>74.3</code></td>
+        <td class="num"><code>706.5 / 556.3 W</code></td>
+        <td class="num"><strong><code>45.57</code></strong> / <code>58.47</code></td>
+        <td class="num"><strong><code>−22.05%</code></strong> (<code>9.1e-6</code>)</td>
+        <td class="num"><strong><code>0.0%</code></strong></td>
+      </tr>
+      <tr>
+        <td>SM120 Disjoint <code>32 B</code> · <code>G4_NONE</code> (<code>S=2, B=4</code>, 4w/SM)</td>
+        <td class="num"><strong><code>482.77</code></strong></td>
+        <td class="num"><strong><code>15.09</code></strong></td>
+        <td class="num"><code>312.6 W</code></td>
+        <td class="num"><code>647.58</code></td>
+        <td class="num">Base</td>
+        <td class="num"><code>48.2%</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong>SM120 Disjoint <code>32 B</code> · <code>G4_L64</code> / <code>G4_L128</code> (Inverted!)</strong></td>
+        <td class="num"><code>481.4 / 445.4</code></td>
+        <td class="num"><code>15.04 / 13.92</code></td>
+        <td class="num"><code>329.7 / 351.1 W</code></td>
+        <td class="num"><strong><code>684.96 / 788.19</code></strong></td>
+        <td class="num"><strong><code>+5.77% / +21.71%</code></strong></td>
+        <td class="num"><strong><code>95.9 / 99.6%</code></strong></td>
+      </tr>
+      <tr>
+        <td>SM120 Disjoint <code>32 B</code> · <code>LDGSTS_32B</code> (32w/SM winner)</td>
+        <td class="num"><strong><code>618.68</code></strong></td>
+        <td class="num"><strong><code>19.33</code></strong></td>
+        <td class="num"><code>320.1 W</code></td>
+        <td class="num"><strong><code>517.36</code></strong></td>
+        <td class="num"><strong><code>−20.11%</code></strong> (<code>2.0e-3</code>)</td>
+        <td class="num"><code>62.0%</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>SM120 L2 <code>128 B</code> &amp; GDDR7 <code>128/512 B</code> · <code>G4_NONE</code></strong></td>
+        <td class="num"><strong><code>5,668</code></strong> · <code>1,776 / 1,961</code></td>
+        <td class="num"><code>44.3 · 13.9 / 3.8</code></td>
+        <td class="num"><code>385.6 / 352.8 W</code></td>
+        <td class="num"><strong><code>68.03</code></strong> · <code>— / 179.95</code></td>
+        <td class="num"><strong><code>−52.5%</code></strong> L2 · <code>−3.6%</code> 512B</td>
+        <td class="num"><code>0% / 99.7%</code></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2><span class="idx">03</span> TMA <code>1</code>-Slot Queue Anatomy (<code>SYNCS = 0</code> Slots), Cross-Half SMEM Rescue &amp; P0 Traps</h2>
+  <p>
+    Both Blackwell architectures account for <code>GATHER4</code> as <strong>strictly <code>1</code> TMA queue slot per instruction</strong> (fetching <code>4</code> independent rows per slot, NOT <code>4</code> slots!). On SM120, <code>N = 1..8</code> complete in a single Cold-GDDR7 RTT (<code>1,149–1,543c</code>), <code>N = 9</code> triggers RTT 2 (<code>1,955–2,358c</code>), and <code>N = 17</code> triggers RTT 3 (<code>2,750–3,475c</code>) across <code>32..512 B</code> — proving <code>8</code> active slots = <code>32</code> concurrent irregular rows/SM. On B300, a single SM sustains <strong><code>480–488</code> concurrent irregular rows</strong> in flight (<code>~15×</code> SM120). However, our blind queue-detective probes uncovered two fundamental corrections to the hardware queue model on both chips.
+  </p>
+
+  <div class="callout amber">
+    <div class="callout-title">All 7 Front HH Adversarial Corrections Enforced (Zero Killed Claims Across 33 Audited Rows)</div>
+    <p>
+      <strong>1. <code>SYNCS.ARRIVE.TRANS64</code> Consumes <code>0</code> TMA Queue Slots on BOTH Chips &amp; Early <code>GATHER4</code> Drop:</strong> Sweeping <code>0, 1, 2, 3, 4</code> and per-op <code>SYNCS.ARRIVE.TRANS64</code> yields identical cliffs on SM120 (<code>N=15</code> pass, <code>N=16</code> cliff unrolled) AND B300 (<code>N=129</code> per-op <code>TMA2D</code> passes in <code>821c</code>, <code>N=123</code> per-op <code>GATHER4</code> in <code>901c</code>). True SM120 hardware holds <strong><code>14</code> queue entries (<code>8</code> active + <code>6</code> FIFO) + <code>1</code> front-end issue skid latch</strong> (unrolled distinct-<code>UR</code> passes <code>15</code>; runtime loop stalls on <code>R0/B0</code> <code>UR</code> overwrite at <code>15</code>), and <strong><code>GATHER4</code> drops 1 slot starting at <code>256 B</code> (<code>1,024 B/op</code>), NOT <code>512 B</code></strong> — matching <code>TILED/IM2COL 3D–5D</code> (even degenerate <code>TILED_3D(256×1×1)</code>: <code>13</code> loop / <code>14</code> unrolled). On B300, fast zero-drain <code>8–32w</code> blasts prove <strong><code>TMA2D = 128</code> exact slots</strong> (<code>128→129, +223..+278c</code>) while <strong><code>GATHER4</code> (<code>32 B &amp; 128 B</code>) cliffs <code>6–8</code> slots earlier at <code>N = 120–122</code> (<code>+385..+532c</code>)</strong>; 1/2/4-line MSHR ablation cliffs identically at <code>122→123</code> (while 8-line <code>TMA2D</code> shows no cliff at <code>64</code>), proving a <code>GATHER4</code> queue reservation (SM120's <code>14→13</code> scaled <code>8×</code>), NOT an MSHR cap.<br>
+      <strong>2. B300 1-SM TMA <code>G2S</code> Port Is <code>125.9 B/cy/SM</code> (<code>4×</code> SM120, <code>4:1 G2S:S2G</code>), NOT <code>60.94 B/cy/SM</code>:</strong> Shallow <code>S = 4</code> pipelines are BDP-starved (<code>65.5 B/cy</code>); batched <code>16–24</code> tiles/SM unlock <code>125.45–125.93 B/cy/SM</code> across all <code>128 B</code> modes (and <code>126.33 B/cy/SM</code> on <code>4D im2col C=128 B</code>), while <code>S2G</code> stays <code>31.88 B/cy/SM</code> across all depths.<br>
+      <strong>3. B300 True-Cold <code>4.0 GiB</code> OOB &amp; <code>C=128 B</code> <code>23.90 TB/s</code> Zero-Fill:</strong> <code>512 MiB</code> buffers fit their <code>25%</code> IB slice (<code>128 MiB</code>) inside L2 at <code>75%</code> OOB (inflating B300 to <code>19.0 TB/s</code>, SM120 to <code>6.22 TB/s</code>); true-cold <code>4.0 GiB</code> (<code>1.0 GiB</code> IB = <code>8.1×</code> L2) yields <strong><code>15,877.5 GB/s</code></strong> at <code>C=64 B</code> (<code>2.0 GiB</code> SM120: <code>4,170.5 GB/s</code>). Moreover, B300's <code>14.08 TB/s</code> zero-fill cap applies ONLY to <code>C = 64 B</code> — at <code>C = 128 B</code>, <code>100%</code> OOB hits <strong><code>23,904.7 GB/s</code> (<code>24.44 pJ/B</code>)</strong>!<br>
+      <strong>4. SM120 <code>32 B</code> <code>GATHER4</code> Ceiling (<code>482.8 GB/s</code>) &amp; Non-Neutral <code>L2::64B</code> (<code>+5.77% pJ/B</code>):</strong> Batched <code>S=2, B=4</code> lifts SM120 <code>32 B</code> <code>GATHER4</code> <code>+49.7%</code> above <code>322.5 GB/s</code> (still losing to <code>LDGSTS</code> <code>618.7 GB/s</code>) and exposes <code>L2::64B</code>'s <code>+5.77% pJ/B</code> penalty (<code>MemU 48.2% → 95.9%</code>).<br>
+      <strong>5. SM120 Disjoint Random <code>SCATTER4</code> Tracks <code>LDS+STG</code> Within <code>0.67–0.93%</code>:</strong> Removing with-replacement PRNG write-coalescing collapses Explorer's artificial <code>+9.3% / +12.4%</code> <code>LDS+STG</code> gap to <code>+0.67%</code> (<code>128 B</code>) and <code>+0.93%</code> (<code>512 B</code>).<br>
+      <strong>6. B300 Batched L2 <code>GATHER4</code> (<code>15,503 GB/s</code>) &amp; <code>32 B</code> <code>SCATTER4</code> (<code>5,308 GB/s</code>):</strong> Branchless batching upgrades B300 L2 ceilings <code>+91%</code> and <code>+84.7%</code> over scalar-starved probes.
+    </p>
+  </div>
+
+  <h3>Dual-Half Cross-Partition SMEM Rescue &amp; 3 P0 <code>GATHER4</code>/<code>SCATTER4</code> Traps</h3>
+  <p>
+    Blackwell's physical dual-half SMEM TMA arbiter (<a href="blackwell-dual-half-smem-atoms-popc-and-4gpu-pcie-asym3cycle.html">Note #040</a>) governs irregular <code>GATHER4</code> and <code>SCATTER4</code> identically to regular <code>TILED</code> TMA (<code>0 LDL/STL</code>, non-CSE <code>LDSM.x4</code>/<code>STS.128</code>):
+  </p>
+  <ul>
+    <li><strong>SM120 (<code>bit 16 / 0x10000</code>, <code>96 KiB</code> SMEM):</strong> Opposite-direction pairs need zero split (<code>GATHER4 + LDSM</code>: <code>−0.0%</code>; <code>SCATTER4 + STS</code>: <code>−0.2%</code>). Same-direction pairs rescued across <code>0x10000</code> jump <strong><code>+96.0%</code> Warp / <code>+63.4%</code> Total</strong> (<code>GATHER4 + STS.128</code>: <code>59.1 → 115.8 B/cy</code>) and <strong><code>+92.9%</code> Warp / <code>+62.1%</code> Total</strong> (<code>SCATTER4 + LDSM.x4</code>: <code>64.2 → 123.9 B/cy</code>).</li>
+    <li><strong>B300 (<code>bit 17 / 0x20000</code>):</strong> Both <code>0x10000 (64 KiB)</code> AND <code>0x18000 (96 KiB)</code> <strong>fail completely (<code>0%</code> gain)</strong>! Crossing physical <code>0x20000 (128 KiB)</code> rescues <strong><code>GATHER4 + STS.128</code> (<code>W+W</code>) by <code>+149.9%</code> Warp (<code>39.05 → 97.59 B/cy</code>) / <code>+54.3%</code> Total (<code>101.32 → 156.31 B/cy</code>)</strong> and <strong><code>SCATTER4 + LDSM.x4</code> (<code>R+R</code>) by <code>+99.2%</code> Warp (<code>63.68 → 126.84 B/cy</code>) / <code>+66.1%</code> Total (<code>95.53 → 158.69 B/cy</code>)</strong>; opposite-direction stays flat at <code>178.1</code> and <code>142.7–143.0 B/cy</code>.</li>
+    <li><strong>Three P0 Hardware Traps (Identical on BOTH Chips, Pre-CUDA <code>fork()</code>-Isolated):</strong> (1) <strong><code>boxDim[1] != 1</code></strong> (<code>{2, 4}</code>) traps <strong><code>rc = 715</code></strong> on both <code>GATHER4</code> and <code>SCATTER4</code>; (2) <strong>negative store coordinate <code>y &lt; 0</code> (any slot) or <code>x &lt; 0</code></strong> traps <strong><code>rc = 715</code></strong> on both <code>UTMASTG.2D</code> and <code>SCATTER4</code> (whereas <code>r ≥ NROWS</code> safely clamps/drops with <code>rc = 0</code>, and <code>GATHER4</code>/<code>UTMAPF</code> tolerate <code>r &lt; 0</code> with <code>rc = 0</code>); (3) <strong>sub-<code>128 B</code> SMEM alignment</strong> (<code>+16 / +32 / +64 B</code> even under <code>SWZ_NONE</code>!) traps <strong><code>rc = 716</code></strong> across all four engines (<code>UTMALDG.2D, GATHER4, UTMASTG.2D, SCATTER4</code>; <code>+0 / +128 B → rc = 0</code>).</li>
+  </ul>
+
+  <h2><span class="idx">04</span> Live B300 <code>UTMALDG.3D.W128</code>, <code>20</code>-Bit <code>mbarrier</code> Trap, <code>1.000 cy/px</code> <code>im2col</code> Wall &amp; True-Cold OOB</h2>
+  <p>
+    On HGX B300, <code>UTMALDG.3D.W128</code> (<code>CU_TENSOR_MAP_IM2COL_WIDE_MODE_W128</code>) is a dedicated wide-1D/3D convolution DMA engine that loads <code>128</code> core spatial pixels plus a right-halo in a single descriptor issue. Exhaustive testing across <strong><code>34/34</code> parameter combinations</strong> (<code>C = {64, 128} B × wOffset = {0, 1, 7} × wHalo = {0..4} × pixelsPerColumn = {32, 64, 128}</code>, <code>0</code> data/sentinel errors; <code>MODE_W</code> <code>5/5</code> PASS) decoded its exact hardware contract:
+  </p>
+  <ul>
+    <li><strong>Exact Byte Count &amp; Ignored <code>ppc</code>:</strong> Hardware ignores <code>pixelsPerColumn</code> and transfers strictly <strong><code>(128 + 4 · wHalo) · C_bytes</code></strong> (upper bound proven at <code>wHalo = 2, C = 128 B</code>: <code>expect_tx = 17,408 → mbar_ok = 1</code>, <code>17,424 (+16 B) → mbar_ok = 0</code>).</li>
+    <li><strong>Interleaved <code>4 × 32</code> Right-Halo Layout:</strong> Core pixels <code>0..127</code> form four <code>32</code>-pixel groups (<code>k = 0..3</code>); halo pixel <code>px = 128 + 4h + k</code> (<code>h ∈ [0, wHalo)</code>) loads from <strong><code>w_src = wOffset + 32 · (k + 1) + h</code></strong>.</li>
+    <li><strong>P0 Sparse-Stride SMEM Footprint Trap:</strong> Whenever <code>C_bytes &lt; swizzle_span</code>, hardware pads each pixel's SMEM stride to the swizzle span — confirmed at <code>C = 32 B, SWZ_64B → 8,192 B</code> footprint (<code>2,048 B</code> written into <code>[4096..8192)</code>) and generalized to <strong><code>C = 64 B, SWZ_128B → 16,384 B</code> footprint</strong> (<code>4,096 B</code> written into <code>[8192..16384)</code>, <code>0</code> data/pad/tail errors). Allocating only <code>128 · C_bytes</code> silently corrupts adjacent SMEM!</li>
+    <li><strong>Certified <code>W128_16K</code> Performance &amp; P0 <code>20</code>-Bit <code>mbarrier.expect_tx</code> Overflow:</strong> In L2 (<code>MemU = 0%</code>), <code>W128_16K</code> blasts <strong><code>18,940.6 ± 1.2 GB/s</code> at <code>39.74 ± 0.11 pJ/B</code> (<code>−9.8% pJ/B, −116 W</code> vs <code>SW_LDGSTS</code> <code>44.07 pJ/B</code>)</strong>; on Cold-HBM3e, it hits <strong><code>7,224.9 ± 0.9 GB/s</code> at <code>148.30 ± 0.31 pJ/B</code> (<code>+3.10%</code> BW / <code>−3.41% pJ/B</code> vs <code>SW_LDGSTS</code>, <code>p = 7.91e-3</code>)</strong>. Watch the barrier batch size: a single-call <code>mbarrier.arrive.expect_tx(2²⁰ = 1,048,576 B)</code> deterministically throws <strong><code>rc = 719</code></strong> (<code>N = 127 × 8,192 B = 1,040,384 B</code> passes <code>rc = 0</code>), while cumulative <code>N</code> separate <code>expect_tx(8,192)</code> calls pass <code>N = 128</code> (<code>−2²⁰</code> fits the internal signed 21-bit <code>tx-count</code> <code>[−2²⁰, 2²⁰ − 1]</code>) and trap <code>rc = 719</code> at <strong><code>N = 129</code> (<code>1,056,768 B</code>)</strong>!</li>
+  </ul>
+
+  <h3>Exact <code>1.000 cy/pixel</code> <code>4D im2col</code> Wall, Causal <code>64 B</code>-Box Proof &amp; True-Cold OOB Short-Circuit</h3>
+  <p>
+    For standard <code>4D im2col</code> loads (and <code>UTMASTG.4D.IM2COL</code>, verified <code>0/1024</code> errs), both Blackwell chips enforce a hard <strong><code>1.0000 cy/pixel</code></strong> address-generator rate: 1-SM steady-state slopes measure exact <code>256.00 cy/op</code> (<code>C=16 B, P=256</code>) and <code>128.00 cy/op</code> (<code>C=32 B, P=128</code>) on SM120, and exact <code>0.9990 / 1.0000 / 0.9995 cy/px</code> (<code>16.02 / 32.00 / 64.03 B/cy/SM</code>) for <code>C = 16 / 32 / 64 B</code> on B300 (reaching <code>126.33 B/cy/SM</code> at <code>C = 128 B</code>). Consequently, <code>C = 16 B</code> collapses full-chip L2 by <strong><code>−64.3%</code> (SM120: <code>2,489 GB/s</code>) / <code>−75%</code> (B300: <code>4,805 GB/s</code>)</strong> and Cold-DRAM by <strong><code>−24.9%</code> (SM120: <code>1,468 GB/s</code>) / <code>−43.5%</code> (B300: <code>3,888 GB/s</code>)</strong>. Moreover, adversarial causal controls on <code>4.0 GiB</code> Cold-HBM3e prove that <code>5D</code> rank carries <strong>zero</strong> Cold-DRAM penalty: <strong><code>T5D_128B</code> (<code>6,884.8 GB/s, 151.76 pJ/B</code>) == <code>T2D_128B</code> (<code>6,876.6 GB/s, p = 0.496</code> NULL) == <code>IM4D_C128</code> (<code>6,880.3 GB/s, p = 0.989</code> NULL)</strong>, whereas <strong><code>T5D_64B</code> (<code>6,560.5 GB/s, −4.60%</code>) == <code>IM4D_C64</code> (<code>6,554.8 GB/s, −4.68%</code>)</strong> — causally attributing the <code>−4.6%</code> tax solely to <code>64 B</code> inner box width! (On SM120, <code>TILED_5D</code> vs <code>2D</code> differs by only <code>−0.92%</code> BW / <code>+0.86% pJ/B</code>.)
+  </p>
+  <p>
+    When <code>im2col</code> spatial coordinates fall out-of-bounds (OOB), TMA short-circuits DRAM fetches and synthesizes zero-fill locally in SMEM, scaling effective Cold-DRAM throughput by <code>~1 / (1 − f_OOB)</code>. Critically, testing on <strong>strictly cold <code>4.0 GiB</code> (B300: <code>1.0 GiB</code> IB = <code>8.1×</code> L2 at <code>75%</code> OOB)</strong> and <strong><code>2.0 GiB</code> (SM120: <code>512 MiB</code> IB)</strong> eliminates the <code>512 MiB</code> L2-fit artifact at <code>75%</code> OOB (<code>19,003 GB/s</code> B300 / <code>6,221 GB/s</code> SM120) — AND reveals that <strong>B300's <code>14.08 TB/s</code> <code>100%</code> OOB zero-fill cap applies ONLY to <code>C = 64 B</code></strong>! Widening the inner box to <code>C = 128 B</code> unleashes <strong><code>23,904.7 GB/s</code> (<code>23.90 TB/s</code>) at <code>24.44 pJ/B</code> (<code>584.2 W, MemU = 0.0%</code> — <code>1.70×</code> higher!)</strong>.
+  </p>
+
+  <figure>
+    <img src="../assets/figs/fig2_tma_im2col_w128_oob_and_7_swizzle_atoms.png" alt="Blackwell TMA im2col, live B300 W128, true-cold OOB short-circuit, and all 7 swizzle modes: Panel A1 True-cold 0..100% OOB short-circuit showing B300 C=128B blasting 23.90 TB/s at 24.44 pJ/B (100% OOB), B300 C=64B 4 GiB true-cold 15.88 -> 14.08 TB/s vs 512 MiB L2-fit artifact 19.0 TB/s, and SM120 2 GiB 1.94 -> 5.62 TB/s; Panel A2a 1.000 cy/px im2col wall (-64%/-75% L2 at C=16B) and causal 64B-box proof (T5D_128B == T2D_128B == IM4D_C128); Panel A2b LIVE B300 UTMALDG.3D.W128 4x32 interleaved right-halo schematic, 18.94/7.22 TB/s perf, SM120 rc=715, P0 sparse-stride, and P0 20-bit mbarrier overflow; Panel B1 All 7 swizzle modes 0.0% HW cost across B300 L2 G2S (18.14-18.16 TB/s) &amp; S2G (8.12 TB/s), SWZ_32B == NONE_32B (9.61 TB/s), illegal-direction TRAP 715, and P0 0x080 phase-shift trap; Panel B2 0-CF LDSM.x4/STSM.x4 pairings and B300 STSM.x2 curing 7/8 STSM.x4 (+14.4% to 128.0 B/cy)">
+    <figcaption><strong>Figure 2.</strong> <em>Panel A1 (Top-Left):</em> True-cold <code>im2col</code> OOB short-circuit (<code>4.0 GiB</code> B300, <code>2.0 GiB</code> SM120). At <code>C = 64 B</code>, B300 peaks at <code>15.88 TB/s</code> (<code>75%</code> OOB, vs <code>19.00 TB/s</code> <code>512 MiB</code> L2-fit artifact) and dips to <code>14.08 TB/s</code> at <code>100%</code> OOB; widening to <strong><code>C = 128 B</code></strong> breaks that cap monotonically to <strong><code>23.90 TB/s</code> at <code>24.44 pJ/B</code> (<code>MemU = 0%</code>)</strong>. <em>Panel A2a (Bottom-Left-Left):</em> Exact <code>1.000 cy/px</code> <code>im2col</code> pixel wall (<code>−64% / −75%</code> L2 at <code>C = 16 B</code>) and causal proof that <code>64 B</code> box width (<code>T5D_64B == IM4D_C64</code>), NOT <code>5D</code> rank (<code>T5D_128B == T2D_128B</code>, <code>p = 0.496</code>), causes the <code>−4.6%</code> tax. <em>Panel A2b (Bottom-Left-Right):</em> Bit-exact B300 <code>UTMALDG.3D.W128</code> <code>4×32</code> interleaved right-halo contract (<code>34/34</code> PASS, <code>18.94 TB/s</code> L2, <code>7.22 TB/s</code> HBM3e), P0 sparse-stride, and P0 <code>20</code>-bit <code>mbarrier.expect_tx</code> overflow (<code>rc = 719</code>). <em>Panel B1 (Top-Right):</em> All <code>7</code> Blackwell swizzle modes exhibit <code>0.0%</code> HW cost across L2 G2S (<code>18.14–18.16 TB/s</code>) and S2G (<code>8.12 TB/s</code>), matched <code>SWZ_32B == NONE_32B</code> (<code>9.61 TB/s</code>), asymmetric <code>FLIP_8B</code> S2G / <code>ATOM_64B</code> G2S <code>rc = 715</code> traps, and the P0 <code>0x080</code> absolute-SMEM phase-shift trap (<code>100%</code> silent corruption). <em>Panel B2 (Bottom-Right):</em> <code>0</code>-CF swizzled matrix pairings (<code>7.89–8.00×</code> on SM120) and B300's <strong><code>STSM.x2</code> cure (<code>2.000 c/wop = 128.0 B/cy, +14.4%</code>)</strong> over throttled <code>7/8</code> <code>STSM.x4</code> (<code>4.575 c/wop = 111.9 B/cy</code>).</figcaption>
+  </figure>
+
+  <table>
+    <thead>
+      <tr>
+        <th><code>im2col</code> / <code>W128</code> / True-Cold OOB Mode (<code>0</code> Bit Errors, <code>AB/BA = 3</code>)</th>
+        <th class="num">BW (<code>GB/s</code>)</th>
+        <th class="num">Δ BW vs Base</th>
+        <th class="num"><code>EngW</code></th>
+        <th class="num"><strong><code>pJ / B</code></strong></th>
+        <th class="num"><code>MemU</code></th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>B300 <code>4.0 GiB</code> <code>OOB_0</code> (<code>C=64 B, P=64</code>) · <code>IM4D_C128 / T5D_128B</code></td>
+        <td class="num"><code>6,702.1</code> · <code>6,880 / 6,885</code></td>
+        <td class="num">Base · <code>p=.50</code> NULL</td>
+        <td class="num"><code>1,015.6 W</code></td>
+        <td class="num"><code>151.53</code></td>
+        <td class="num"><code>95.9%</code></td>
+      </tr>
+      <tr>
+        <td>B300 <code>4.0 GiB</code> <code>OOB_25</code> / <code>OOB_50</code> (<code>C=64 B</code>)</td>
+        <td class="num"><code>8,708.0 / 12,596.4</code></td>
+        <td class="num"><code>+29.9% / +88.0%</code></td>
+        <td class="num"><code>1,033 / 1,021 W</code></td>
+        <td class="num"><code>118.61 / 81.04</code></td>
+        <td class="num"><code>93.9 / 91.0%</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong>B300 True-Cold <code>OOB_75</code> (<code>C=64 B, 1.0 GiB IB</code>)</strong> / <code>OOB_100</code></td>
+        <td class="num"><strong><code>15,877.5</code></strong> / <code>14,080.0</code></td>
+        <td class="num"><code>+136.9% / +110.1%</code></td>
+        <td class="num"><code>953.5 / 512.4 W</code></td>
+        <td class="num"><code>60.05 / 36.40</code></td>
+        <td class="num"><code>65.4 / 0.0%</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>B300 True-Cold <code>C=128 B</code> · <code>OOB_75</code> / <code>OOB_100</code> (<code>7.51 s</code>!)</strong></td>
+        <td class="num"><strong><code>21,101.3 / 23,904.7</code></strong></td>
+        <td class="num"><strong><code>+214.9% / +256.7%</code></strong></td>
+        <td class="num"><code>1,017 /</code> <strong><code>584.2 W</code></strong></td>
+        <td class="num"><code>48.21 /</code> <strong><code>24.44</code></strong></td>
+        <td class="num"><code>86.6 /</code> <strong><code>0.0%</code></strong></td>
+      </tr>
+      <tr>
+        <td>SM120 <code>2.0 GiB</code> <code>C=64 B</code> · <code>0 / 25 / 50 / 75 / 100%</code> OOB</td>
+        <td class="num"><code>1,938 / 2,562 / 3,801 /</code> <strong><code>4,171 / 5,625</code></strong></td>
+        <td class="num"><code>+32 / +96 / +115%</code></td>
+        <td class="num"><code>399.5 → 389.8 W</code></td>
+        <td class="num"><code>206.2 → 69.3</code></td>
+        <td class="num"><code>98.7% → 0.0%</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>1.000 cy/px</code> Wall (<code>IM4D_C16</code>):</strong> SM120 L2/DRAM · B300 L2/HBM3e</td>
+        <td class="num"><code>2,489 / 1,468</code> · <code>4,805 / 3,888</code></td>
+        <td class="num"><strong><code>−64/−25%</code> · <code>−75/−44%</code></strong></td>
+        <td class="num">— · <code>568 / 906 W</code></td>
+        <td class="num">— · <code>118.2 / 232.9</code></td>
+        <td class="num"><code>0% /</code> wall</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>LIVE B300 <code>UTMALDG.3D.W128</code> (<code>16K</code>):</strong> L2 &amp; Cold-HBM3e</td>
+        <td class="num"><strong><code>18,940.6</code></strong> · <strong><code>7,224.9</code></strong></td>
+        <td class="num">vs <code>LDGSTS</code> <code>+3.10%</code></td>
+        <td class="num"><code>752.7 / 1,071 W</code></td>
+        <td class="num"><strong><code>39.74 / 148.30</code></strong></td>
+        <td class="num"><code>0.0%</code> / HBM</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2><span class="idx">05</span> B300 <code>4×</code> <code>G2S</code> Port (<code>125.9 B/cy</code>), All <code>7</code> Swizzle Modes, P0 <code>0x080</code> Trap &amp; <code>STSM.x2</code> Cure</h2>
+  <p>
+    A 1-SM pipeline depth sweep on B300 (<code>8 KiB</code> tiles, <code>16 MiB</code> L2) overturned the earlier <code>60.94 B/cy/SM</code> (<code>2×</code> SM120) assumption: shallow <code>S = 4</code> pipelines are bandwidth-delay-product starved (<code>65.51 B/cy</code> → <code>S = 8: 100.77 B/cy</code>). Batching <code>16–24</code> tiles in flight per SM (<code>128–192 KiB</code>) unlocks B300's true <strong><code>125.93 B/cy/SM</code> (<code>128 B/cy</code> ceiling = <code>4×</code> SM120!)</strong> uniformly across <code>SWZ_NONE (125.73)</code>, <code>SWZ_128B (125.45)</code>, <code>ATOM_32B (125.68)</code>, <code>ATOM_32B_FLIP_8B (125.83)</code>, and <code>4D im2col C=128 B (126.33)</code>, while <code>SWZ_64B</code> hits <code>63.77 B/cy</code>, <code>SWZ_32B == NONE_32B</code> hits <code>31.92 == 31.95 B/cy</code>, and <code>S2G</code> stays invariant at <strong><code>31.88 B/cy/SM</code> across all depths <code>IF = 4..24</code></strong>. That unifies every B300 TMA load into one silicon law — <strong><code>1 row/cy × min(box_w, 128 B)</code></strong> — with an exact <strong><code>4:1</code> <code>G2S:S2G</code> port asymmetry</strong> (vs SM120's <code>1:1</code> <code>31.94 / 31.86 B/cy</code>).
+  </p>
+  <p>
+    Exhaustive involution tests across all <strong><code>7</code> Blackwell hardware swizzle modes</strong> (<code>CUtensorMap</code> word <code>w2[14:13]</code> &amp; <code>w2[20:19]</code>: <code>NONE</code>, <code>32B</code>, <code>64B</code>, <code>128B</code>, <code>128B_ATOM_32B</code>, <code>128B_ATOM_32B_FLIP_8B</code>, <code>128B_ATOM_64B</code>) produced <strong><code>0 / 622,592</code> byte errors across 8 <code>128 B</code>-aligned bases (<code>0x400..0x780</code>) on SM120</strong> and <strong><code>0 / 983,040</code> byte errors across 10 bases (<code>0x400..0x880</code>) on B300</strong> — and established four hardware laws:
+  </p>
+  <ul>
+    <li><strong>Exact <code>0.0%</code> Hardware Swizzle Cost &amp; <code>SWZ_32B</code> Box-Width Cliff:</strong> On SM120, matched-box 1-SM latency delta is exact <code>0.0 cyc</code> (<code>626 == 626c</code> G2S; <code>302 == 302c</code> S2G), and full-chip <code>AB/BA = 3</code> NVML is statistically NULL across L2 G2S (<code>FLIP_8B +0.00%</code> BW <code>p = 0.998</code>, <code>+0.11% pJ/B p = 0.822</code>), L2 S2G (<code>ATOM_64B −0.01%</code> BW, <code>p = 0.480</code>), and DRAM G2S (<code>≤ 0.01%, p ≥ 0.43</code>). On B300, full-chip L2 G2S (unbatched <code>13,648–13,655 GB/s, p ≥ 0.59</code>; batched <code>18,135–18,163 GB/s</code>), L2 S2G (<code>8,120–8,127 GB/s, p ≥ 0.41</code>), and HBM3e G2S (<code>7,010–7,012 GB/s, p ≥ 0.49</code>) are all identically NULL! Matched <code>SWZ_32B == NONE_32B</code> (B300: <code>9,608.9 == 9,609.7 GB/s</code> batched, <code>9,508.0 == 9,507.8</code> unbatched; SM120: <code>4,775.7 == 4,789.8 GB/s, −39.2%</code>) proves <code>SWZ_32B</code>'s drop is <code>100%</code> inner box-width dispatch cost and <code>0%</code> swizzle crossbar cost.</li>
+    <li><strong>P0 <code>0x080</code> Absolute-SMEM-Address Phase-Shift Trap:</strong> TMA hardware computes its XOR swizzle hash on the <strong>absolute CTA shared-memory address</strong>, NOT tile-relative offsets! Across ALL <code>6</code> non-NONE modes on BOTH chips, tile-relative swizzling at a <code>128 B</code>-aligned but non-period-aligned base such as <code>0x480</code> or <code>0x880</code> suffers <strong><code>100%</code> silent data corruption</strong> (<code>2,048/2,048</code>, <code>4,096/4,096</code>, <code>8,192/8,192</code> errors), and round-tripping <code>G2S@0x480 → S2G@0x2500</code> produces <strong><code>8,192/8,192</code> errors</strong> vs <code>0/8,192</code> at <code>0x480 → 0x480</code>! Always align swizzled SMEM tiles to their full period (<code>256 / 512 / 1,024 B</code>) or hash the absolute address.</li>
+    <li><strong>Asymmetric Direction Traps &amp; <code>FLIP_8B</code> <code>ldmatrix</code> Mask Trap:</strong> On both chips, <code>ATOM_32B_FLIP_8B</code> S2G traps <strong><code>rc = 715</code></strong> and <code>ATOM_64B</code> G2S traps <strong><code>rc = 715</code></strong> (confirming <a href="blackwell-tma-oob-bypass-home-die-utmapf-and-swizzle-traps.html">Note #022</a>). Furthermore, using <code>ldmatrix</code> (<code>LDSM</code>) with <code>FLIP_8B</code> requires masking odd-row lane addresses via <code>&amp; ~15U</code> or hardware throws <strong><code>rc = 716</code></strong>, returning <code>{hi8, lo8}</code> swapped!</li>
+    <li><strong><code>0</code>-CF Matrix Pairings &amp; B300 <code>STSM.x2</code> Cure (<code>+14.4%</code>):</strong> On SM120 (<code>20/20</code> cases <code>0</code> errs), conflict-free swizzled pairings accelerate <code>LDSM.x4</code> <strong><code>7.89×</code></strong> (<code>32.000</code> 8-CF → <code>8.001</code> 2-CF → <strong><code>4.055 c/wop = 126.25 B/cy</code></strong>) and <code>STSM.x4</code> <strong><code>8.00×</code></strong> (<code>31.997</code> → <code>15.999</code> [<code>ATOM_64B 8×16B</code>, 4-CF] → <code>8.000</code> [<code>4×32B</code>, 2-CF] → <strong><code>4.000 c/wop = 128.00 B/cy</code></strong>, unthrottled). On B300 (<code>13/13</code> GMEM round-trips <code>0</code> errs), <code>LDSM.x4</code> hits <strong><code>4.001 c/wop (128.0 B/cy @ W=8)</code></strong>, whereas <strong><code>STSM.x4</code> remains locked at the <code>7/8</code> throttle (<code>4.575 c/wop = 111.9 B/cy</code> even at <code>W = 8</code>; <code>4.715c @ W = 4</code>)</strong> across <code>SWZ_128B</code>, <code>ATOM_32B</code>, and <code>ATOM_64B</code> (<code>.M88</code> &amp; <code>.MT88</code>). Splitting into <strong><code>STSM.x2</code> cures it completely to <code>2.001 c/wop</code> (<code>W = 4</code>) and <code>2.000 c/wop</code> (<code>128.0 B/cy, +14.4%</code> @ <code>W = 8</code>)</strong>!</li>
+  </ul>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Swizzle Mode / Matrix Pairing (<code>0</code> Bit Errors)</th>
+        <th class="num">B300 1-SM <code>G2S</code></th>
+        <th class="num">B300 L2 <code>G2S</code> (Batched)</th>
+        <th class="num">B300 L2 <code>S2G</code></th>
+        <th>SM120 / B300 Hardware Law &amp; Trap Boundary</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>SWZ_NONE</code> (<code>128 B</code> box)</td>
+        <td class="num"><strong><code>125.73 B/cy</code></strong></td>
+        <td class="num"><code>18,163 GB/s</code> (<code>44.9 pJ/B</code>*)</td>
+        <td class="num"><code>8,120 GB/s</code></td>
+        <td><code>8</code>-CF <code>LDSM.x4 / STSM.x4</code> = <code>32.0c</code> (<code>16.0 B/cy</code>)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>SWZ_128B</code> / <code>ATOM_32B</code></strong></td>
+        <td class="num"><strong><code>125.45 / 125.68</code></strong></td>
+        <td class="num"><strong><code>18,137 / 18,135 GB/s</code></strong></td>
+        <td class="num"><code>8,127 / 8,124</code></td>
+        <td><code>0.0%</code> HW cost (<code>p ≥ 0.59</code>); <strong>P0 <code>0x080</code> trap</strong>; <code>0</code>-CF <code>LDSM.x4 = 4.001c</code></td>
+      </tr>
+      <tr>
+        <td><code>ATOM_32B_FLIP_8B</code></td>
+        <td class="num"><strong><code>125.83 B/cy</code></strong></td>
+        <td class="num"><strong><code>18,161 GB/s</code></strong> (<code>44.8 pJ/B</code>*)</td>
+        <td class="num"><strong>TRAP <code>715</code></strong></td>
+        <td>G2S-only; <code>ldmatrix</code> odd rows need <code>&amp; ~15U</code> (else <code>rc = 716</code>, <code>{hi8,lo8}</code>)</td>
+      </tr>
+      <tr>
+        <td><code>ATOM_64B</code></td>
+        <td class="num"><strong>TRAP <code>715</code></strong></td>
+        <td class="num"><strong>TRAP <code>715</code></strong></td>
+        <td class="num"><strong><code>8,124 GB/s</code></strong></td>
+        <td>S2G-only (<code>p = 0.41</code> NULL); <code>8×16B = 16c</code> (4-CF), <code>4×32B = 8c</code> (2-CF)</td>
+      </tr>
+      <tr>
+        <td><code>SWZ_64B</code> / <code>SWZ_32B</code> (<code>== NONE_32B</code>)</td>
+        <td class="num"><code>63.77 / 31.92</code></td>
+        <td class="num"><code>— / 9,609 == 9,610</code></td>
+        <td class="num"><code>31.88 B/cy</code>†</td>
+        <td><code>1 row/cy × min(box_w, 128 B)</code>; SM120 <code>SWZ_32B == NONE_32B</code> (<code>−39.2%</code>)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>0-CF Matrix Store: <code>STSM.x4</code> vs <code>STSM.x2</code> Cure</strong></td>
+        <td class="num">SM120 <code>4.000c</code></td>
+        <td class="num">B300 <code>STSM.x4: 4.575c</code></td>
+        <td class="num"><strong><code>STSM.x2: 2.000c</code></strong></td>
+        <td>SM120 unthrottled (<code>128 B/cy</code>); B300 <strong><code>STSM.x2</code> cures <code>7/8</code> <code>+14.4%</code> (<code>13/13</code> PASS)</strong></td>
+      </tr>
+    </tbody>
+  </table>
+  <p><em>*Unbatched certified L2 G2S <code>pJ/B</code> (<code>S13</code>, <code>13.65 TB/s</code>, <code>p ≥ 0.59</code>); †1-SM S2G invariant <code>31.88 B/cy/SM</code> across <code>IF = 4..24</code> (<code>4:1</code> G2S:S2G).</em></p>
+
+  <h2><span class="idx">06</span> Certified Blackwell TMA Irregular, <code>im2col</code> &amp; Swizzle Production Spec</h2>
+
+<pre><span class="cm">// Certified RD13 Front HH Production Rules (SM120 sm_120a &amp; HGX B300 sm_103a):</span>
+<span class="kw">1. Irregular GATHER4 / SCATTER4 L2 Promotion &amp; Cross-SKU Selection:</span>
+   • B300 32 B / 64 B Cold-HBM3e : ALWAYS set <span class="hi">L2::64B</span> on GATHER4 (-22.4% pJ/B, -179 W @ 32 B; #1 on chip @ 64 B 3,179 GB/s).
+   • B300 128 B / 512 B          : use <span class="hi">L2::NONE</span> (6,236 / 7,081 GB/s). <span class="rd">NEVER set L2::256B (-24.1% BW / +26-31% pJ/B trap!)</span>
+   • SM120 32 B Cold-GDDR7       : use <span class="hi">LDGSTS / LDG.CG</span> (619 GB/s, 517 pJ/B) over GATHER4 (483 GB/s); if TMA, use <span class="hi">L2::NONE</span>
+                                   (<span class="rd">L2::64B is NOT neutral: +5.77% pJ/B, MemU 96%; L2::128B +21.7% pJ/B!</span>).
+   • SM120 &gt;= 128 B / L2         : GATHER4 dominates (5,668 GB/s L2 [3.45x]; 1,776 / 1,961 GB/s GDDR7 at 8x fewer warps).
+   • B300 L2 GATHER4 / SCATTER4  : batch <span class="hi">4 ops/mbarrier</span> branchlessly -&gt; 15,503 GB/s G4 (45.6 pJ/B) &amp; 5,308 GB/s 32B SC4!
+
+<span class="kw">2. Queue Budgeting, BDP Depth &amp; Cross-Half SMEM Placement:</span>
+   • <span class="hi">SYNCS.ARRIVE.TRANS64 = 0 TMA slots</span> on BOTH chips; keep in-flight ops &lt;= <span class="hi">14 (13 @ &gt;=256 B G4 or 3D+)</span> SM120,
+     and &lt;= <span class="hi">120 (GATHER4) / 128 (TMA2D)</span> B300; batch <span class="hi">16-24 tiles/SM</span> on B300 G2S to unlock <span class="hi">125.9 B/cy/SM</span> (4:1 G2S:S2G).
+   • Same-direction TMA+Warp overlap: split across <span class="hi">bit 16 (0x10000)</span> SM120 / <span class="hi">bit 17 (0x20000)</span> B300 (<span class="rd">0x10000/0x18000 FAIL on B300!</span>).
+
+<span class="kw">3. im2col, LIVE B300 W128 &amp; P0 Hardware Trap Hygiene:</span>
+   • Keep <span class="hi">C &gt;= 64 B</span> (prefer <span class="hi">128 B</span> on B300: 126.3 B/cy, 23.90 TB/s 100% OOB, zero -4.6% 64B box tax) to avoid the <span class="rd">1.000 cy/px wall</span>!
+   • B300 W128: size SMEM for <span class="hi">(128 + 4*wHalo) * max(C_bytes, swz_span)</span> (<span class="rd">P0 sparse-stride!</span>); halo <span class="hi">px = 128 + 4h + k</span>.
+   • <span class="rd">NEVER single-call mbarrier.expect_tx(&gt;= 2^20 = 1,048,576 B) -&gt; rc = 719</span> (cumulative limit 2^20, N=129 -&gt; rc = 719).
+   • <span class="rd">NEVER pass boxDim[1] != 1 (715), negative store coord y&lt;0/x&lt;0 (715), or non-128 B SMEM addr (716)</span>.
+   • Swizzles: align SMEM base to <span class="hi">swizzle period (256/512/1,024 B)</span> (<span class="rd">0x080 phase-shift = 100% silent corruption!</span>);
+     on B300 replace <span class="rd">STSM.x4 (7/8 cap)</span> with <span class="hi">STSM.x2 (+14.4%, 128.0 B/cy)</span>; mask <span class="hi">&amp; ~15U</span> on FLIP_8B odd-row ldmatrix.</pre>
+
+  <h2><span class="idx">07</span> Blind Adversarial Verification Hygiene, Zero-Killed-Claim Audit &amp; Prior-Art Continuity</h2>
+  <div class="callout">
+    <div class="callout-title">2-Verifier Cross-Silicon Audit (33 Front HH Claims: 26 Confirmed · 7 Corrected · 0 Killed)</div>
+    <p>
+      <strong>1. Hardware Isolation &amp; Metrology Certification:</strong> Every number in this note comes exclusively from two blind, fresh-context Red-Team verifications written from scratch: <strong>SM120 GPU 4</strong> (<code>0000:81:00.0</code>, strictly distinct physical card from Explorer GPU 5, <code>14/14</code> binaries <code>0 LDL/STL</code>, Rule-#19 NVML <code>≥ 7.6 s</code> <code>AB/BA = 3</code>, disjoint <code>2.0/4.0 GiB</code> Cold-GDDR7 eliminating L2 peloton convoys and write coalescing) and <strong>SOLO HGX B300</strong> (<code>cold-face</code>, <code>sm_103a</code>, <code>8/8</code> binaries <code>0 LDL/STL</code>, <strong><code>5/5</code> flagship legal binaries <code>0 errors</code> under <code>compute-sanitizer --tool memcheck</code></strong>, <code>249/249</code> certified NVML rows with <code>min_dt = 7.084 s</code> and <code>max |PollW − EngW| = 1.466% ≤ 1.5%</code>, <code>MemU = 0.0%</code> on <code>100%</code> of L2 rows, and <code>4.625 GiB</code> golden-stride <code>10917</code> Cold-HBM3e passing <code>24/24</code> full-period XOR checksums).<br>
+      <strong>2. Fix-or-Kill Audit (<code>0</code> Killed Claims):</strong> Across all <code>33</code> audited Front HH claims (<code>17</code> SM120 + <code>16</code> B300), <code>26</code> were confirmed verbatim and <code>7</code> were corrected and enforced throughout this note (B300 <code>125.9 B/cy/SM</code> <code>4×</code> <code>G2S</code> port; <code>SYNCS.ARRIVE.TRANS64 = 0</code> TMA slots with SM120 <code>14+1</code> / <code>≥256 B</code> drop and B300 <code>GATHER4 = 120–122</code> vs <code>TMA2D = 128</code>; SM120 <code>32 B</code> <code>GATHER4 = 482.8 GB/s</code> + non-neutral <code>L2::64B +5.77% pJ/B</code>; SM120 disjoint <code>SCATTER4</code> within <code>0.67–0.93%</code> of <code>LDS+STG</code>; B300 batched L2 <code>15,503 / 5,308 GB/s</code>; true-cold <code>4.0 GiB</code> <code>C=64 B</code> <code>75%</code> OOB <code>15,877.5 GB/s</code> &amp; <code>C=128 B</code> <code>100%</code> OOB <code>23,904.7 GB/s / 24.44 pJ/B</code>). Zero unverified or falsified claims appear anywhere in text, tables, or figures.<br>
+      <strong>3. Prior-Art Continuity:</strong> Extends <a href="blackwell-tma-oob-bypass-home-die-utmapf-and-swizzle-traps.html">Note #022</a> (TMA OOB NaN-fill, home-die <code>UTMAPF</code>, mirror swizzle traps), <a href="blackwell-l1d-l2-replacement-na-rescue-and-ltc64b-power.html">Note #021</a> &amp; <a href="blackwell-l2-promotion-inversion-54-sb-yield-rfc-flush-and-bra-s04.html">Note #037</a> (SM120 <code>32 B</code> vs B300 <code>128 B</code> L2 fetch defaults), <a href="b300-sts128-7-8-throttle-quad-coalescer-and-yield-cure.html">Note #023</a> (B300 <code>7/8 STSM.x4</code> throttle), and <a href="blackwell-dual-half-smem-atoms-popc-and-4gpu-pcie-asym3cycle.html">Note #040</a> (dual-half <code>bit 16</code> vs <code>bit 17</code> SMEM TMA arbiter).
+    </p>
+  </div>
+
+  <div class="post-nav">
+    <a href="../index.html">← all notes</a>
+    <a href="blackwell-dual-half-smem-atoms-popc-and-4gpu-pcie-asym3cycle.html">#040 dual-half smem, atoms.popc &amp; 4-gpu pcie →</a>
+  </div>
+</article>
+
+<footer class="footer">
+  <div class="footer-inner">
+    <div>blackwellsmatter.com · #041 · 2026-12-23</div>
+    <div class="footer-links">
+      <a href="../index.html">notes</a>
+      <a href="../card.html?card=39">x-card</a>
+      <a href="https://github.com/kacper-daftcode/cubit">cubit</a>
+      <a href="https://github.com/kacper-daftcode/blackwell-isa">blackwell-isa</a>
+      <a href="https://github.com/kacper-daftcode/vLLM-Moet">vLLM-Moet</a>
+      <a href="mailto:kacper@daftcode.com">kacper@daftcode.com</a>
+    </div>
+  </div>
+</footer>
+<!--/email_off-->
+</body>
+</html>

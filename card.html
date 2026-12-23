@@ -87,6 +87,8 @@
     <button class="tab-btn" data-card="36" onclick="setCard(36, this)">#038 · MUFU Atlas, 12 Half Ops &amp; B300 cvt.rs</button>
     <button class="tab-btn" data-card="37" onclick="setCard(37, this)">#039 · GreenCtx Escape, TMEM CILP, MPS UVM &amp; WHILE</button>
     <button class="tab-btn" data-card="38" onclick="setCard(38, this)">#040 · Dual-Half SMEM, POPC &amp; 4-GPU PCIe</button>
+    <button class="tab-btn" data-card="39" onclick="setCard(39, this)">#041 · TMA G4/SC4, W128 &amp; 7 Swizzles</button>
+    <button class="tab-btn" data-card="40" onclick="setCard(40, this)">#042 · B300 tcgen05 Payoffs, Barriers &amp; S2R Atlas</button>
   </div>
   <div style="color: var(--dim);">Tip: append <code>?clean=1</code> for chrome-free 16:9 X screenshot</div>
 </div>
@@ -595,6 +597,30 @@ const CARDS = [
       ["130.9 KiB · +181%", "P0 RML2 &amp; COLD-GDDR7", "engram_ffn 53.1% corrupt · L2::128B +181%/−24% · W4/W5=32 +23.2%", false],
     ],
     foot: "1× & 4× RTX PRO 6000 sm_120a (NUMA-1, NCCL 2.30.7, 400 W) · SOLO HGX B300 sm_103a (1,100 W, memcheck = 0, 0 spills) · 2026-12-22"
+  },
+  {
+    credit: "note #041 · live sm120 scatter4/utmapf · b300 l2::64b shrink · 125.9 b/cy 4× g2s · live w128 & 23.9 tb/s oob · 7 swizzle modes",
+    title: "Blackwell TMA GATHER4/SCATTER4, W128, im2col & 7 Swizzles",
+    sub: "B300 G4_L64 −22.4% pJ/B (−179 W) @ 32B & #1 on chip @ 64B (3,179 GB/s) vs SM120 inverted (+5.8%/+21.7%) · B300 G2S 125.9 B/cy (4×, 4:1) · L2 G4 15.5 / SC4 5.31 TB/s · SM120 SC4/PF LIVE · SYNCS=0 slots (120–122 vs 13–14) · W128 18.9 TB/s & C=128B OOB 23.9 TB/s · 7 swizzles 0.0% + P0 0x080 + STSM.x2 +14.4%",
+    cols: [
+      ["−22.4% · 3,179", "B300 G4_L64 SHRINK", "32B −179 W (454 pJ/B) · 64B #1 · SM120 L2::64B +5.8% / L2::128B +21.7%", true],
+      ["125.9 · 15.5 TB/s", "4× G2S &amp; LIVE SM120", "B300 4:1 G2S:S2G · L2 G4 15.5 / SC4 5.31 TB/s · SM120 SC4/PF LIVE", false],
+      ["23.9 · 18.9 TB/s", "C=128B OOB &amp; LIVE W128", "100% OOB 24.4 pJ/B · Cold 75% 15.9 TB/s · W128 4×32 halo (SM120 715)", false],
+      ["0.0% · +14.4%", "7 SWIZZLES &amp; STSM.x2", "0/1.6M errs · P0 0x080 · SYNCS=0 (120–122 vs 13–14) · STSM.x2 128 B/cy", false],
+    ],
+    foot: "RTX PRO 6000 sm_120a (GPU 4, 400 W, 14/14 0 spills) · SOLO HGX B300 sm_103a (1,100 W, 249 NVML rows, memcheck = 0) · 2026-12-23"
+  },
+  {
+    credit: "note #042 · b300 tcgen05 relinquish_alloc_permit · bit-17 epilogue & 8 gib ltc64b · popc staircase · usetmaxreg spin-leak · s2r/cs2ur atlas",
+    title: "B300 tcgen05 Payoffs, Barriers, USETMAXREG & S2R Atlas",
+    sub: "relinquish 1→4/SM (+32–48%, 617/1,029 TF, −25.7% pJ/F) · bit-17+STSM.x2 +48–81% (−38% J) · 8 GiB LTC64B +45–50% / −143 W · POPC ceil(W/4) (5.33× J) · P0 setmaxnreg spin +33–44 W SM120 / +21–30 W B300 · S2R ≥2/SM KILLED (32c 0.50/SM) · CS2R.64 6/6c & CS2UR S=4..5 STL",
+    cols: [
+      ["617 / 1,029 TF", "B300 TCGEN05 RELINQUISH", "1→4 CTAs/SM · +32–48% · −25.7% pJ/F (1.001) · 0 bit diffs", true],
+      ["+80.5% · −143 W", "BIT-17 EPILOGUE &amp; LTC64B", "STSM.x2 127.8 B/cy (−38% J) · Open-Row +50% · Rand −143 W", false],
+      ["+44 W · 5.33× J", "SPIN LEAK &amp; POPC STAIRS", "setmaxnreg +33–44 W / +21–30 W · POPC ceil(W/4) −158 W", false],
+      ["0.50/SM · S=5", "S2R KILL &amp; CS2R/CS2UR", "Lane S2R 32c MIO/LSU (KILLED) · CS2R.64 6/6c · CS2UR S=4..5", false],
+    ],
+    foot: "SOLO HGX B300 sm_103a (1,100 W, 138 NVML win, memcheck = 0) · RTX PRO 6000 sm_120a GPU 7 (400 W, 0 spills) · 2026-12-23"
   }
 ];
 
