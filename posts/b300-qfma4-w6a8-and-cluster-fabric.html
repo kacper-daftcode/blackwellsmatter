@@ -149,13 +149,13 @@
         <td class="num"><strong><code>1.028–1.039×</code></strong> (<code>74/75</code> · <code>8,192/8,192</code> exact)</td>
       </tr>
       <tr>
-        <td>Full <code>Qwen3.5-0.8B</code> Inference (all <code>186</code> linear layers, <code>8,192</code> tokens, BF16=<code>2.8635</code>)</td>
+        <td>Full <code>Qwen3.5-0.8B</code> Inference (all <code>186</code> linear layers, <code>16×512 = 8,192</code> tok local Code/README/LICENSE/CUDA corpus, BF16=<code>2.8635</code>)</td>
         <td class="num"><code>PPL 2.9326</code> (KL <code>0.0301</code>)</td>
         <td class="num"><strong><code>PPL 2.9161</code></strong> (KL <code>0.0236</code>)</td>
         <td class="num"><strong><code>−23.7%</code> ΔPPL</strong> · <code>−24.2%</code> VRAM</td>
       </tr>
       <tr class="hl">
-        <td><strong>100% Eager 800-Step 53M Pretraining</strong> (<code>13.11M</code> real FineWeb+Python tok, BF16=<code>4.3897</code>)</td>
+        <td><strong>100% Eager 800-Step 53M Pretraining</strong> (<code>13.11M</code> FineWeb+Python tok, <code>seed=20261207</code> [<code>n=1</code>], BF16=<code>4.3897</code>)</td>
         <td class="num"><code>4.4299</code> (PPL <code>83.92</code>)</td>
         <td class="num"><strong><code>4.3966</code> (PPL <code>81.17</code>)</strong></td>
         <td class="num"><strong><code>−0.0333</code> nats</strong> (<code>+0.69%</code> vs BF16!)</td>
@@ -163,7 +163,7 @@
     </tbody>
   </table>
   <p>
-    Note: on the exact same 800-step 100% eager pretraining benchmark from <a href="b300-mxe3m4-and-e0m3-fullstack.html">Note #008</a>, <code>W6A8</code> (<code>val = 4.3966</code>, <code>0</code> NaNs) also beats <code>MX-E3M4</code> (<code>4.4234</code>), <code>MXINT8</code> (<code>4.4200</code>), and <code>NVINT4 + H_16 + .RS</code> (<code>4.4059</code>) without any Hadamard rotation — because Gaussian weights fit inside <code>E2M3</code>'s 6 binades at 3-bit mantissa precision while gentle subnormal clamping suppresses noisy near-zero weight entries during <code>dgrad</code>.
+    Note: on the exact same single-seed (<code>seed = 20261207, n = 1</code>) 800-step 100% eager pretraining benchmark from <a href="b300-mxe3m4-and-e0m3-fullstack.html">Note #008</a>, <code>W6A8</code> (<code>val = 4.3966</code>, <code>0</code> NaNs) also outperforms <code>MX-E3M4</code> (<code>4.4234</code>), <code>MXINT8</code> (<code>4.4200</code>), and <code>NVINT4 + H_16 + .RS</code> (<code>4.4059</code>) without any Hadamard rotation — because Gaussian weights fit inside <code>E2M3</code>'s 6 binades at 3-bit mantissa precision while gentle subnormal clamping suppresses noisy near-zero weight entries during <code>dgrad</code>. (On a single seed, multi-hundredth-nat gaps like <code>4.3966</code> vs <code>4.4299</code> are clear, whereas small <code>~0.004</code>-nat differences sit within single-seed variance.)
   </p>
 
   <h2><span class="idx">03</span> Official PTX 9.1 <code>tcgen05.ld.red.max.abs.f32</code> (<code>1.14–1.18×</code> Full TMA Epilogue) &amp; <code>UBLKRED</code> (<code>+26%</code>)</h2>
@@ -194,7 +194,7 @@
 
   <h2><span class="idx">05</span> Pure-<code>BF16</code> Training Control Check (<code>.RS</code> Reality Check)</h2>
   <p>
-    Finally, we verified the full 9-format B300 hardware <code>.RS</code> map (7 official PTX 9.x formats — <code>BF16</code>, <code>F16</code>, <code>E4M3</code>, <code>E5M2</code>, <code>E2M3</code>, <code>E3M2</code>, <code>E2M1</code> — plus our 2 undocumented <code>E0M3.RS</code> and <code>E3M4.RS</code> from Note #008): <strong>all 9 trap <code>CUDA 715</code> on SM120</strong> (and <code>S2_6.RS</code> traps on both). On 800-step 53M master-weight-free BF16 pretraining, keeping <code>emb</code> + <code>RMSNorm</code> in FP32 with plain RN on linear weights (<strong><code>pure_bf16_lin_rn</code>: <code>4.4264</code></strong>) actually edged out <code>pure_bf16_lin_rs</code> (<code>4.4306</code>) — showing that at <code>lr=1e−3..1e−4</code>, most of the gap vs all-BF16 RN (<code>4.4764</code>) comes from FP32 embeddings/norms rather than linear-layer <code>BF16.RS</code> (which primarily helps infrequent BF16 embeddings: <code>4.4764 → 4.4567</code>).
+    Finally, we verified the full 9-format B300 hardware <code>.RS</code> map (7 official PTX 9.x formats — <code>BF16</code>, <code>F16</code>, <code>E4M3</code>, <code>E5M2</code>, <code>E2M3</code>, <code>E3M2</code>, <code>E2M1</code> — plus our 2 undocumented <code>E0M3.RS</code> and <code>E3M4.RS</code> from Note #008): <strong>all 9 trap <code>CUDA 715</code> on SM120</strong> (and <code>S2_6.RS</code> traps on both). On single-seed (<code>seed = 20261207, n = 1</code>) 800-step 53M master-weight-free BF16 pretraining, keeping <code>emb</code> + <code>RMSNorm</code> in FP32 with plain RN on linear weights (<strong><code>pure_bf16_lin_rn</code>: <code>4.4264</code></strong>) and with linear <code>BF16.RS</code> (<code>pure_bf16_lin_rs</code>: <code>4.4306</code>, <code>Δ = 0.0042</code> nats — effectively tied within single-seed variance) show that at <code>lr=1e−3..1e−4</code>, most of the <code>~0.05</code>-nat gap vs all-BF16 RN (<code>4.4764</code>) comes from FP32 embeddings/norms rather than linear-layer <code>BF16.RS</code> (which primarily helps infrequent BF16 embeddings: <code>4.4764 → 4.4567</code>).
   </p>
 
   <div class="callout">

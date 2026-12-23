@@ -32,10 +32,10 @@
       <span>note #005 · sm120 microarchitecture</span>
       <span>rtx pro 6000 @ 1680 mhz · rtx 5090</span>
     </div>
-    <h1 class="article-title">The Hidden SM120 ALU Subunit Map: Why IMAD | SHF Hits 0.94 While ncu Reads 36%</h1>
-    <p class="article-sub">empirical SMSP port probing via cubit · Class A / B / S overlap · 8–32 op integration window · HMMA × ALU quadrants · 100-op chain latencies</p>
+    <h1 class="article-title">The Hidden SM120 ALU Subunit Map: Why 2-Src IMAD | LOP3/SHF Hit 0.98 While 3-Src Drops to 0.66</h1>
+    <p class="article-sub">empirical SMSP port probing via cubit · Class A / Port B overlap &amp; 2-bank RF read-port wall · 8–32 op integration window · HMMA × ALU quadrants · 100-op chain latencies</p>
     <div class="telemetry-grid">
-      <div><div class="t-val em">0.94</div><div class="t-lbl">IMAD | SHF ISSUE</div><div class="t-sub">near dual-rate per SMSP</div></div>
+      <div><div class="t-val em">0.98 / 0.66</div><div class="t-lbl">IMAD | LOP3/SHF (2 vs 3 SRC)</div><div class="t-sub">near dual-rate 2-src · 2/3 RF wall 3-src</div></div>
       <div><div class="t-val">0.50</div><div class="t-lbl">IMAD | HFMA2</div><div class="t-sub">FP16 shares INT32 math!</div></div>
       <div><div class="t-val">0.02%</div><div class="t-lbl">HMMA Y=1 SKEW</div><div class="t-sub">down from 26% intra-quad</div></div>
       <div><div class="t-val">4.22 cy</div><div class="t-lbl">ALU CHAIN FLOOR</div><div class="t-sub">5.91 IMAD.WIDE · 8.36 MUFU</div></div>
@@ -62,24 +62,24 @@
                     └───────┬──────────────────┬──────────────────┬───────┘
                             │                  │                  │
               ┌─────────────▼──────┐   ┌───────▼────────┐   ┌─────▼────────────┐
-              │  <span class="kw">CLASS A ("MATH")</span>  │   │ <span class="am">PORT B (LOGIC)</span> │   │   <span class="hi">TENSOR PIPE</span>    │
-              │                    │   │                │   │  (independent)   │
-              │  IMAD   · IDP.4A   │   │  LOP3  · PRMT  │   │  HMMA.16816.F32  │
-              │  HFMA2  · HADD2    │   │                │   │  QMMA.16832.F32  │
-              │  FFMA*  (shared    │   │  ┌──────────┐  │   │  63.83 cy/warp   │
-              │   16-core/RF port) │   │  │ <span class="kw">CLASS S</span>  │  │   │  (full F32 rate  │
-              └────────────────────┘   │  │ SHF·SGXT │  │   │   on PRO 6000)   │
-                                       │  └──────────┘  │   └──────────────────┘
-                                       └────────────────┘
-  Measured combined issue rate / scheduler (4w/SMSP, 1680 MHz):
-    A alone / A|A / B|B / B|S  ────────►  0.50  █████░░░░░   (saturated single port)
-    A | B  (IMAD | LOP3/PRMT)  ────────►  0.66  ██████▋░░░   (partial overlap)
-    <span class="kw">A | S  (IMAD | SHF/SGXT)   ────────►  0.94  █████████▍   (near dual-issue!)</span>
-    A | Tensor (IMAD | HMMA)   ────────►  independent domain (4.69 / 32.0 control)</pre>
+              │  <span class="kw">CLASS A ("MATH")</span>  │   │ <span class="am">PORT B (INT/ALU)</span>│   │   <span class="hi">TENSOR PIPE</span>    │
+              │  16-wide INT/FP16  │   │  16-wide logic/ │   │  (independent)   │
+              │  IMAD   · IDP.4A   │   │  shift/add:     │   │  HMMA.16816.F32  │
+              │  HFMA2  · HADD2    │   │  LOP3  · PRMT   │   │  QMMA.16832.F32  │
+              │  (32 FP32/SMSP for │   │  SHF   · SGXT   │   │  63.83 cy/warp   │
+              │   FFMA @ 1.00/cy)  │   │  IADD3          │   │  (full F32 rate  │
+              └────────────────────┘   └────────────────┘   │   on PRO 6000)   │
+                                                             └──────────────────┘
+  Measured combined issue rate / scheduler (4w/SMSP, RTX PRO 6000 SM120):
+    Single port (A|A or B|B, e.g. LOP3|SHF)  ──►  0.50  █████░░░░░   (16-wide port saturated)
+    <span class="kw">A | B, 2-src RF-clean (IMAD | LOP3/PRMT/SHF/IADD3) ──► 0.98 █████████▊ (near dual-issue!)</span>
+    A | B, mixed (3-src EOE | 2-src EO)      ──►  0.79  ███████▉░░   (5 RF reads / 2 ops)
+    A | B, both 3-src EOE (IMAD3 | LOP3_3)   ──►  0.66  ██████▋░░░   (6 RF reads / 2 banks = 2/3!)
+    A | Tensor (IMAD | HMMA)                 ──►  independent domain (4.69 / 32.0 control)</pre>
 
   <figure>
     <img src="../assets/figs/fig7_sm120_alu_subunits.png" alt="SM120 ALU Subunit Map and HMMA Quadrant Sharing">
-    <figcaption><strong>Figure 1 — SM120 Silicon Port Map (RTX PRO 6000 @ 1680 MHz):</strong> (A) Pairwise and 3-class ALU issue ceilings per scheduler. (B) Cross-quadrant vs co-resident <code>HMMA × EXL3-ALU</code> interference and the <code>Y=1</code> yield-flag skew collapse.</figcaption>
+    <figcaption><strong>Figure 1 — SM120 Silicon Port Map (RTX PRO 6000):</strong> (A) Pairwise ALU issue ceilings per SMSP scheduler showing that 2-source RF-clean Class A | Port B pairs (<code>IMAD | LOP3</code>, <code>IMAD | PRMT</code>, <code>IMAD | SHF</code>, <code>IMAD | IADD3</code>, <code>HADD2 | LOP3</code>) all reach <code>0.98 insn/cy</code>, while 3-source pairs drop to <code>0.79</code> (3+2 src) and <code>0.66</code> (3+3 src) on Blackwell's 2-bank RF read ports (Note #024). (B) Cross-quadrant vs co-resident <code>HMMA × EXL3-ALU</code> interference and the <code>Y=1</code> yield-flag skew collapse.</figcaption>
   </figure>
 
   <table>
@@ -92,9 +92,9 @@
     </thead>
     <tbody>
       <tr>
-        <td>Any single class (<code>IMAD</code>, <code>IDP.4A</code>, <code>HFMA2</code>, <code>HADD2</code>, <code>LOP3</code>, <code>PRMT</code>, <code>SHF</code>, <code>SGXT</code>)</td>
+        <td>Any single 16-wide class (<code>IMAD</code>, <code>IDP.4A</code>, <code>HFMA2</code>, <code>HADD2</code>, <code>LOP3</code>, <code>PRMT</code>, <code>SHF</code>, <code>SGXT</code>, <code>IADD3</code>)</td>
         <td class="num">0.50</td>
-        <td>Hard ceiling; single warp w/ 8-way ILP = <code>2.13 cy/instr</code> (0.47/cyc).</td>
+        <td>Hard 16-wide port ceiling (<code>FFMA</code> 2-src runs on 32 FP32 lanes/SMSP at <code>0.98–1.00/cy</code>).</td>
       </tr>
       <tr>
         <td>Within <strong>Class A</strong>: <code>IMAD | IDP</code>, <code>IMAD | HFMA2</code>, <code>IMAD | HADD2</code></td>
@@ -102,33 +102,38 @@
         <td>FP16 ALU shares the integer multiply unit — zero overlap.</td>
       </tr>
       <tr>
-        <td>Within <strong>Port B/S</strong>: <code>LOP3 | PRMT</code>, <code>LOP3 | SHF</code>, <code>PRMT | SHF</code>, <code>SGXT | LOP3/PRMT</code></td>
+        <td>Within <strong>Port B</strong>: <code>LOP3 | PRMT</code>, <code>LOP3 | SHF</code>, <code>PRMT | SHF</code>, <code>SGXT | LOP3/PRMT</code></td>
         <td class="num">0.50</td>
-        <td><code>LOP3 ≡ PRMT</code> on one port; <code>SHF/SGXT</code> also share B against B.</td>
-      </tr>
-      <tr class="hl2">
-        <td><strong>Class A | B</strong> (<code>IMAD | LOP3</code>, <code>IMAD | PRMT</code>, <code>HADD2 | LOP3</code>)</td>
-        <td class="num">0.66</td>
-        <td>Moderate co-issue. Keep <code>LOP3 + PRMT ≤ 33%</code> of the stream.</td>
+        <td><code>LOP3 ≡ PRMT ≡ SHF ≡ SGXT ≡ IADD3</code> share one 16-wide Port B (<code>0.499</code> paired).</td>
       </tr>
       <tr class="hl">
-        <td><strong>Class A | S</strong> (<code>IMAD | SHF</code>, <code>IMAD | SGXT</code>)</td>
-        <td class="num">0.94</td>
-        <td><strong>Only near dual-rate ALU pair on SM120.</strong> Shift/extract is almost free beside A.</td>
+        <td><strong>Class A | B (2-src RF-clean):</strong> <code>IMAD | LOP3</code>, <code>IMAD | PRMT</code>, <code>IMAD | SHF</code>, <code>IMAD | IADD3</code>, <code>HADD2 | LOP3</code></td>
+        <td class="num"><strong>0.98</strong></td>
+        <td><strong>Identical near dual-issue (<code>0.978–0.980</code>, <code>2,089–2,095 cy</code>)!</strong> Matches B300 (Note #007).</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>Class A | B (3-src EOE | 2-src EO):</strong> <code>IMAD_3 | LOP3_2</code>, <code>IMAD_2 | LOP3_3</code>, <code>IMAD_2 | PRMT_3</code>, <code>IMAD_3 | SHF_2</code></td>
+        <td class="num">0.79</td>
+        <td>Bounded by Blackwell's 2-bank RF read ports (5 RF reads per pair → <code>2/2.5 ≈ 0.80</code>).</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>Class A | B (both 3-src EOE):</strong> <code>IMAD_3 | LOP3_3</code> (or <code>3-src EEE</code>: <code>0.49</code>)</td>
+        <td class="num">0.66</td>
+        <td>Pure 2-bank RF read-port wall (<code>0.653</code>: 6 RF reads / 2 banks = <code>3 cy / 2 ops = 2/3</code>) — NOT a Port B execution difference!</td>
       </tr>
       <tr>
         <td>3-class stream: 2:1 B-heavy (<code>33:0:67</code>) → <code>ucb2</code> (<code>56:19:25</code>) → <code>ucb3</code> (<code>48:36:17</code>)</td>
         <td class="num">0.576 → 0.745</td>
-        <td>Real 3-class mixes beat pairwise interpolation; <code>nvcc</code> cb2 sustains <code>0.74</code>.</td>
+        <td>Real 3-class mixes beat pairwise 3-src interpolation; <code>nvcc</code> cb2 sustains <code>0.74</code>.</td>
       </tr>
     </tbody>
   </table>
 
   <h2><span class="idx">03</span> Three Surprising Corollaries in Real Kernels</h2>
 
-  <h3>3.1 Why <code>FFMA</code> + <code>IMAD.WIDE</code> Fails, and 3-Source Ops Hit the RF Read-Port Wall</h3>
+  <h3>3.1 Why <code>FFMA</code> + <code>IMAD.WIDE</code> Stalls: 2-Bank RF Read Ports (Not 16 Shared FP32 Cores!)</h3>
   <p>
-    During our <a href="25gh-rtx5090-open-sass.html">25.36 GH/s secp256k1 campaign</a>, we tried offloading 256-bit arithmetic onto FP32 <code>FFMA</code> in parallel with integer <code>IMAD.WIDE</code>. Silicon rejected the fantasy immediately: every interleaved <code>FFMA</code> cost <strong>+2.00 cy</strong>, and running a heterogeneous <code>FFMA</code> warp beside an <code>IMAD.WIDE</code> warp slowed the partner <code>MulMod256</code> from <strong>722 → 1,152 cy</strong> (<code>0.807×</code> net). They share the same 16 FP32/INT32 cores and register-file collector.
+    SM120 provides <strong>32 FP32 lanes per SMSP</strong> (128 FP32/SM): 2-source RF-clean <code>FFMA</code> sustains <strong><code>0.98–1.00 FFMA/cy/SMSP</code></strong> (Notes #020/#023), and paired <code>FFMA_2src | IMAD_2src</code> (<code>Y=0</code>) reaches <strong><code>0.955 insn/cy/SMSP</code></strong> (<code>FFMA_2src | LOP3_2src</code> / <code>IADD3_2src</code>: <code>0.949</code>). Why, then, did offloading 256-bit arithmetic onto FP32 <code>FFMA</code> alongside <code>IMAD.WIDE</code> in our <a href="25gh-rtx5090-open-sass.html">25.36 GH/s secp256k1 campaign</a> cost <strong>+1.0 to +2.0 cy/FFMA</strong> (slowing a heterogeneous <code>MulMod256</code> partner from <strong>722 → 1,152 cy</strong>, <code>0.807×</code> net)? Direct zero-RF-read controls on RTX PRO 6000 isolate the mechanism cleanly: interleaving 0-RF-read <code>FFMA R, RZ, 1.5, RZ</code> with <code>IMAD.WIDE</code> (4.00 cy/op) takes <strong><code>4.020 cy/pair</code> — identical to <code>NOP</code> (<code>4.020 cy</code>, <code>+0.00 cy</code> execution-lane contention!)</strong>, and split-warp <code>FFMA_2src | IMAD.WIDE_0reg (Y=0)</code> finishes in <code>4,160.5 cy</code> (<code>+0.00 cy</code> over <code>4,096 cy</code>). The instant BOTH ops read live registers (<code>IMAD.WIDE</code> = 4 RF reads + <code>FFMA</code> = 2 or 3 RF reads), pair cost jumps to <strong><code>5.016 cy (+1.00 cy)</code></strong> for 2-src <code>FFMA</code> (matching <code>SHF_2src = 5.016 cy</code> identically!) and <strong><code>5.516 cy (+1.50..+2.00 cy)</code></strong> for 3-src <code>FFMA</code> (plus CGGTY <code>Y=1</code> warp starvation in split-warp if <code>FFMA</code> keeps <code>Y=1</code>). The bottleneck is <strong>Blackwell's 2-bank RF read-port/collector budget</strong> (Note #024), not a 16-core FP32 pipe.
   </p>
   <p>
     The exact same RF read-port ceiling surfaced in our EXL3 decode probe (<code>clockbench_exl3</code>, <code>w=8</code>): 2-source/lightweight pairs <code>SGXT + IMAD</code> and <code>PRMT + IMAD</code> run in full parallel at <strong>16.02 cy</strong> (<code>0.996× max</code>), while 3-source <code>IDP.4A</code> or <code>HFMA2</code> paired with <code>SGXT</code> / <code>PRMT</code> / <code>IADD3</code> slow to <strong>23.7–24.1 cy</strong> (<code>1.50× max</code>, bounded by 3-source register-file read ports).
@@ -136,7 +141,7 @@
 
   <h3>3.2 Two Surgical Op-Swaps That Beat <code>nvcc</code></h3>
   <ul>
-    <li><strong><code>LOP3</code> bitmask → <code>SGXT.U32</code> (Port B → Class S):</strong> Zero-extending a bitfield with <code>SGXT.U32 Rd, Ra, imm</code> is bit-equivalent to an <code>AND</code> mask in <code>LOP3</code>, but moves off Port B onto Class S — where it runs at <code>0.94</code> combined rate beside an <code>IMAD → IDP.4A → HFMA2</code> codebook chain. (We originally had to reverse-engineer and add <code>SGXT.U32</code>'s immediate-width encoding to <code>blackwell-isa</code> / <code>cubit</code> just to unlock this rule!)</li>
+    <li><strong>3-Source <code>LOP3</code> bitmask → 2-Source <code>SGXT.U32</code> (or 2-src <code>LOP3</code> with <code>RZ</code>/imm):</strong> Zero-extending a bitfield with <code>SGXT.U32 Rd, Ra, imm</code> is bit-equivalent to a mask in <code>LOP3</code>, and drops the operation from 3 register reads down to 1–2 — clearing Blackwell's <code>0.66 / 0.79</code> 2-bank RF read-port ceiling up to full <strong><code>0.98</code></strong> co-issue beside an <code>IMAD → IDP.4A → HFMA2</code> codebook chain. (We originally had to reverse-engineer and add <code>SGXT.U32</code>'s immediate-width encoding to <code>blackwell-isa</code> / <code>cubit</code> just to unlock this rule!)</li>
     <li><strong><code>PRMT</code> lo+hi fold → <code>HADD2.H1H1A</code> (Port B → Class A):</strong> In B-heavy streams (<code>&gt;33%</code> <code>LOP3+PRMT</code>), replacing every lo+hi FP16 fold's <code>PRMT</code> with <code>HADD2.H1H1A Rd, w, w</code> (<code>h0 = lo + hi</code>, bit-exact) shifts work onto Class A and delivered <strong>1.20×</strong> over the <code>nvcc</code> wave kernel on K1-cb0. Watch the balance, though: in an already A-heavy stream, moving packing onto <code>IMAD</code> measured <em>worse</em> (<code>0.660</code> vs <code>0.694</code>).</li>
   </ul>
 

@@ -310,7 +310,7 @@
 
   <h2><span class="idx">05</span> Delta 4 — Full <code>Qwen3.5-0.8B</code> <code>NVINT4 + H_16</code>, SM120 Tiles &amp; B300 <code>K=96</code></h2>
   <p>
-    Evaluating all <strong><code>186/186</code> linear layers</strong> of <code>Qwen3.5-0.8B</code> (8,176 next-token predictions across PythonCode, TechDocs, LegalProse, and SystemsCode) proves how block-16 Randomized Walsh-Hadamard rotation (<code>H_16</code>: strictly orthogonal, offline-fused into <code>W</code>, 4-cycle warp butterfly on <code>X</code>) flips the W4A4 Pareto frontier completely in favor of <code>E0M3</code>:
+    Evaluating all <strong><code>186/186</code> linear layers</strong> of <code>Qwen3.5-0.8B</code> on <code>8,176</code> next-token predictions (<code>16 × 512</code> local 4-domain eval set: <code>PythonCode</code> [<code>corpus_coding.json</code>], <code>TechDocs</code> [<code>Qwen3.5 README</code>], <code>LegalProse</code> [<code>LICENSE</code>], and <code>SystemsCode</code> — BF16 baseline <code>PPL = 2.7060</code>; compare Note <a href="b300-sm120-bit-exact-determinism-and-native-w4a8.html">#015</a>'s non-repeating <code>Wiki+C4+Code+Tech</code> corpus at <code>BF16 PPL = 11.4528</code>) proves how block-16 Randomized Walsh-Hadamard rotation (<code>H_16</code>: strictly orthogonal, offline-fused into <code>W</code>, 4-cycle warp butterfly on <code>X</code>) flips the W4A4 Pareto frontier completely in favor of <code>E0M3</code>:
   </p>
 
   <figure>
@@ -397,7 +397,7 @@
 
   <h3>5.1 Live B300 End-to-End Pretraining Convergence (53M Transformer, 800 Steps = <code>13.11M</code> Real Tokens)</h3>
   <p>
-    Does B300's hidden <code>.RS</code> hardware stochastic rounding + <code>E0M3</code> + <code>H_16</code> actually beat official NVIDIA <code>NVFP4 + SR</code> in real LLM training? Training a 53.0M-parameter Transformer LM (32 linear layers, exact fprop/dgrad/wgrad K-axis quantization) for 800 steps over <code>13.11M</code> real FineWeb-Edu + Python-Edu tokens on live HGX B300 (<code>0</code> NaNs across every arm) settled it decisively:
+    Does B300's hidden <code>.RS</code> hardware stochastic rounding + <code>E0M3</code> + <code>H_16</code> actually beat official NVIDIA <code>NVFP4 + SR</code> in real LLM training? Training a 53.0M-parameter Transformer LM (32 linear layers, exact fprop/dgrad/wgrad K-axis quantization, single fixed seed <code>20261207</code>, <code>n = 1</code> run/arm) for 800 steps over <code>13.11M</code> real FineWeb-Edu + Python-Edu tokens on live HGX B300 (<code>0</code> NaNs across every arm) settled it decisively:
   </p>
 
   <table>

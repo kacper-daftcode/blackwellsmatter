@@ -50,13 +50,13 @@
 
   <figure class="fig">
     <img src="../assets/figs/fig_sm120_mxint8_qwen.png" alt="Qwen3.5-0.8B 186-layer ΔPPL showing SM120 MXINT8+H32 achieving 7.76x lower ΔPPL than MXFP8, and fair 188-SM ALU benchmark of 0x23e F2FP.S2_6 Rc vs Official PTX 9.1 s2f6x2">
-    <figcaption><strong>Figure 1.</strong> (A) Full 186-layer <code>Qwen3.5-0.8B</code> evaluation (<code>8,192</code> tokens, BF16 = <code>2.8635</code>): <code>MXINT8 + H₃₂</code> cuts ΔPPL <code>7.76×</code> vs official <code>MXFP8</code> (and <code>2.20×</code> vs <code>MX-E3M4</code>). (B) Fair 188-SM RTX PRO 6000 quantizer ALU benchmark: register-<code>Rc</code> <code>0x23e F2FP.SATFINITE.S2_6</code> beats official PTX 9.1 <code>cvt.rn.satfinite.s2f6x2.f32</code> by <code>1.52×</code> (<code>3.56×</code> vs naive SW).</figcaption>
+    <figcaption><strong>Figure 1.</strong> (A) Full 186-layer <code>Qwen3.5-0.8B</code> evaluation (<code>16 × 512 = 8,192</code> tok local Code/README/LICENSE/CUDA corpus, BF16 = <code>2.8635</code>; compare Note <a href="b300-sm120-bit-exact-determinism-and-native-w4a8.html">#015</a>'s non-repeating <code>Wiki+C4+Code+Tech</code> corpus at <code>11.4528</code>): <code>MXINT8 + H₃₂</code> cuts ΔPPL <code>7.76×</code> vs official <code>MXFP8</code> (and <code>2.20×</code> vs <code>MX-E3M4</code>). (B) Fair 188-SM RTX PRO 6000 quantizer ALU benchmark: register-<code>Rc</code> <code>0x23e F2FP.SATFINITE.S2_6</code> beats official PTX 9.1 <code>cvt.rn.satfinite.s2f6x2.f32</code> by <code>1.52×</code> (<code>3.56×</code> vs naive SW).</figcaption>
   </figure>
 
   <table>
     <thead>
       <tr>
-        <th>Format (All 186 Linear Layers, <code>Qwen3.5-0.8B</code>, b32 <code>UE8M0</code>)</th>
+        <th>Format (All 186 Linear Layers, <code>Qwen3.5-0.8B</code>, <code>8,192</code>-Tok Local Corpus, b32 <code>UE8M0</code>)</th>
         <th class="num">PPL</th>
         <th class="num">ΔPPL vs BF16</th>
         <th class="num">Mean KL</th>
@@ -117,7 +117,7 @@
   </table>
 
   <p>
-    Even in 100% eager 800-step 53M Transformer pretraining (<code>13.11M</code> real tokens), unrotated <code>MXINT8</code> fwd × <code>E5M2</code> SR bwd reaches <strong><code>val = 4.4200</code> (PPL <code>83.10</code>)</strong> — beating both official <code>MXFP8</code> (<code>4.4299</code>) and <code>MX-E3M4</code> (<code>4.4234</code>). <strong>Honest silicon limit:</strong> <code>0x47e</code> on SM120 is <strong>dense-only</strong> — setting the sparse bit <code>hi[16]=1</code> is silently ignored and shifts the <code>sfa</code> operand slot onto metadata (caught via exact <code>2⁻⁵⁹</code> scale oracle).
+    Even in single-seed (<code>seed = 20261207, n = 1</code>) 100% eager 800-step 53M Transformer pretraining (<code>13.11M</code> real FineWeb-Edu + Python-Edu tokens), unrotated <code>MXINT8</code> fwd × <code>E5M2</code> SR bwd reaches <strong><code>val = 4.4200</code> (PPL <code>83.10</code>)</strong> — ahead of official <code>MXFP8</code> (<code>4.4299</code>) and alongside <code>MX-E3M4</code> (<code>4.4234</code>; within single-seed variance). <strong>Honest silicon limit:</strong> <code>0x47e</code> on SM120 is <strong>dense-only</strong> — setting the sparse bit <code>hi[16]=1</code> is silently ignored and shifts the <code>sfa</code> operand slot onto metadata (caught via exact <code>2⁻⁵⁹</code> scale oracle).
   </p>
 
   <h2><span class="idx">02</span> Unlocking Hidden Dual-<code>UE8M0</code> Scale Fusion in <code>F2FP.SATFINITE.S2_6</code> (<code>0x23e</code> / <code>0x63e</code>)</h2>

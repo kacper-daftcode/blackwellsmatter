@@ -34,11 +34,11 @@
       <span>hgx b300 sm_103a (148 sm) · rtx pro 6000 sm_120a (188 sm) · cuda 13.3</span>
     </div>
     <h1 class="article-title">Inside B300's Hidden Execution &amp; Fabric Laws: <code>FFMA2</code>'s 6-Read RF Wall (<code>+50.5%</code>), <code>STTM.16x256b</code>'s <code>3.24×</code> Cliff, <code>16.37 TB/s</code> Dual-Die L2 &amp; SM120 Host-RAM TMA</h1>
-    <p class="article-sub">FFMA2_R_R_UR_R hits 2.00 cy ALU floor (+50.5%, yield=0 kills .reuse 100%) · equal-16KB STTM 3.24× / LDTM 2.78× cliffs · tcgen05.cp stalls MMA +37.2% while clean zero-atomic LDS.128 keeps 96.3% · 1 KiB dual-die L2 symmetry (5.43 TB/s NV-HBI, 0/3 GreenCtx isolation) · 52.2 GB/s Host-RAM TMA &amp; 175 µs vs 1.3 µs clock ramp</p>
+    <p class="article-sub">FFMA2_R_R_UR_R hits 2.00 cy ALU floor (+50.5%, yield=0 kills .reuse 100%) · equal-16KB STTM 3.24× / LDTM 2.78× cliffs · tcgen05.cp stalls MMA +37.2% while clean zero-atomic LDS.128 keeps 96.3% · 4 KiB PA dual-die L2 symmetry (5.43 TB/s NV-HBI, 0/3 GreenCtx isolation) · 52.2 GB/s Host-RAM TMA &amp; 175 µs vs 1.3 µs clock ramp</p>
     <div class="telemetry-grid">
       <div><div class="t-val em">+41.2% / +50.5%</div><div class="t-lbl">FFMA2 RF-PORT WALL</div><div class="t-sub">3.00 → 2.125 cy w/ 1× .reuse · 2.00 cy w/ UR</div></div>
       <div><div class="t-val">3.24× / +37.2%</div><div class="t-lbl">STTM CLIFF &amp; tcgen05.cp</div><div class="t-sub">247 vs 800 B/cy · LDS.128 keeps 96.3%!</div></div>
-      <div><div class="t-val">16.37 TB/s · 0/3</div><div class="t-lbl">DUAL-DIE L2 &amp; GREEN CTX</div><div class="t-sub">1 KiB homing · 5.4 TB/s NV-HBI · 0/3 die-isolated</div></div>
+      <div><div class="t-val">16.37 TB/s · 0/3</div><div class="t-lbl">DUAL-DIE L2 &amp; GREEN CTX</div><div class="t-sub">4 KiB PA homing · 5.4 TB/s NV-HBI · 0/3 die-isolated</div></div>
       <div><div class="t-val">52.2 / 22.2 GB/s</div><div class="t-lbl">SM120 HOST TMA &amp; UBLKRED</div><div class="t-sub">92% of CE · 1.3 µs B300 vs 175 µs SM120 ramp</div></div>
     </div>
   </header>
@@ -265,17 +265,17 @@
     </p>
   </div>
 
-  <h2><span class="idx">03</span> B300 Dual-Die L2 Physics (<code>1 KiB</code> Zero-Replication Homing, <code>16.37 TB/s</code> Striped L2) &amp; <code>cuGreenCtxCreate</code> Non-Isolation</h2>
+  <h2><span class="idx">03</span> B300 Dual-Die L2 Physics (<code>4 KiB</code> PA Homing, <code>16.37 TB/s</code> Striped L2) &amp; <code>cuGreenCtxCreate</code> Non-Isolation</h2>
   <p>
-    B300 packages 148 SMs across two compute dies stitched by a <code>10 TB/s</code> bidirectional (<code>5 TB/s/dir</code>) NV-HBI bridge. Probing a <code>148 × 51</code> L2-hit latency correlation matrix splits the chip cleanly into <strong>Die 0 = 72 SMs</strong> (min intra-die correlation <code>+0.864</code>) and <strong>Die 1 = 76 SMs</strong> (max cross-die correlation <code>−0.184</code>). Every <strong><code>1 KiB</code> block</strong> (8 consecutive 128 B cache lines) is strictly single-homed on one die — local hits measure <code>275–283 cy</code> vs <code>305–336 cy</code> over NV-HBI (<code>+22–44 cy</code>) with <strong>zero cross-die L2 replication</strong>.
+    B300 packages 148 SMs across two compute dies stitched by a <code>10 TB/s</code> bidirectional (<code>5 TB/s/dir</code>) NV-HBI bridge. Probing a <code>148 × 51</code> L2-hit latency correlation matrix splits the chip cleanly into <strong>Die 0 = 76 SMs (<code>GPC 1–4</code>)</strong> and <strong>Die 1 = 72 SMs (<code>GPC 0, 5–7</code>)</strong> (min intra-die correlation <code>+0.864</code>, max cross-die correlation <code>−0.184</code>). Physical die homing interleaves at <strong><code>4 KiB</code> PA granularity</strong> (<code>b12</code> in <code>Die(PA) = parity(PA &amp; 0x03ad3ef000ULL)</code>, Note <a href="blackwell-gddr7-pam3-and-b300-hbm3e-physical-dram-microarchitecture.html">#036</a>; probing in <code>1 KiB</code> sub-blocks maps each 1 KiB chunk deterministically to its parent 4 KiB page's home die). On initial / non-replicated cross-die traffic, local hits measure <code>275–283 cy</code> vs <code>305–336 cy</code> over NV-HBI (<code>+22–44 cy</code>); note that for warm, clean read-only working sets <code>≤ 32 MiB/die</code>, subsequent reads replicate into the peer die's local L2 shadow cache (while dirty writes always traverse NV-HBI to the home die; see Note <a href="blackwell-sass-pj-atlas-nvhbi-write-tax-and-tdp-inversions.html">#027</a>).
   </p>
   <p>
-    How fast is NV-HBI under full load? To avoid CTA-imbalance artifacts, we probed <code>8,192</code> 1-KiB blocks to isolate exact Die-0 and Die-1 block pools, enforced <strong>exact <code>4 CTAs/SM</code> residency</strong> (<code>288</code> Die-0 CTAs, <code>304</code> Die-1 CTAs, <code>592</code> full-chip CTAs via <code>52 KB</code> SMEM + atomic arrival barrier), and measured equal working-set sizes <code>N = 512 / 1,024 / 2,048</code> blocks (<code>0.5–2.0 MiB</code>, 100% L2-resident):
+    How fast is NV-HBI under full load? To avoid CTA-imbalance artifacts, we probed <code>8,192</code> 1-KiB sub-blocks to isolate exact Die-0 and Die-1 block pools, enforced <strong>exact <code>4 CTAs/SM</code> residency</strong> (<code>304</code> Die-0 CTAs, <code>288</code> Die-1 CTAs, <code>592</code> full-chip CTAs via <code>52 KB</code> SMEM + atomic arrival barrier), and measured equal working-set sizes <code>N = 512 / 1,024 / 2,048</code> blocks (<code>0.5–2.0 MiB</code>, 100% L2-resident):
   </p>
 
   <figure class="fig">
     <img src="../assets/figs/fig_b300_dualdie_host_tma.png" alt="B300 symmetric dual-die L2 and NV-HBI bandwidth peaking at 16.37 TB/s with 50/50 striping and 0/3 GreenCtx die isolation, plus SM120 52.2 GB/s Host-RAM TMA / 22.2 GB/s P2P UBLKRED and B300 1.3 us vs SM120 175 us cold-launch clock oscilloscope">
-    <figcaption><strong>Figure 2.</strong> (A) Equal-block-count symmetric B300 L2 bandwidth (<code>N=512</code>, <code>4 CTAs/SM</code>): Die 0 and Die 1 are perfectly symmetric (<code>~70.6–71.1 GB/s/SM</code> local, <code>4.97–5.43 TB/s</code> NV-HBI = <code>97–102%</code> of local); 50/50 dual-die striping boosts single-die bandwidth by <code>+65–70%</code> and hits <code>16.37 TB/s</code> chip-wide, while <code>cuGreenCtxCreate</code> fails to isolate dies across all 3 flags. (B) SM120 native PCIe Gen5 Host-RAM TMA (<code>52.2 GB/s</code>) and P2P <code>UBLKRED</code> (<code>22.2 GB/s</code>). (C) Cold-launch clock oscilloscope: B300 reaches <code>1,860 MHz</code> in <code>1.3 µs</code> vs SM120's <code>175 µs</code> VRM ramp (<code>−17%</code> short-kernel tax).</figcaption>
+    <figcaption><strong>Figure 2.</strong> (A) Equal-block-count symmetric B300 L2 bandwidth (<code>N=512</code>, <code>4 CTAs/SM</code>): Die 0 (<code>76</code> SMs) and Die 1 (<code>72</code> SMs) are perfectly symmetric (<code>~70.6–71.1 GB/s/SM</code> local, <code>4.97–5.43 TB/s</code> NV-HBI = <code>97–102%</code> of local); 50/50 dual-die striping boosts single-die bandwidth by <code>+65–70%</code> and hits <code>16.37 TB/s</code> chip-wide, while <code>cuGreenCtxCreate</code> fails to isolate dies across all 3 flags. (B) SM120 native PCIe Gen5 Host-RAM TMA (<code>52.2 GB/s</code>) and P2P <code>UBLKRED</code> (<code>22.2 GB/s</code>). (C) Cold-launch clock oscilloscope: B300 reaches <code>1,860 MHz</code> in <code>1.3 µs</code> vs SM120's <code>175 µs</code> VRM ramp (<code>−17%</code> short-kernel tax).</figcaption>
   </figure>
 
   <table>
@@ -291,7 +291,7 @@
     </thead>
     <tbody>
       <tr>
-        <td><code>Die0 (72 SM) → Die0</code> (LOCAL)</td>
+        <td><code>Die1 (72 SM) → Die1</code> (LOCAL)</td>
         <td class="num"><code>288</code></td>
         <td class="num"><code>5,086.6 GB/s</code></td>
         <td class="num"><code>5,160.5 GB/s</code></td>
@@ -299,7 +299,7 @@
         <td class="num"><code>70.65 GB/s/SM</code></td>
       </tr>
       <tr>
-        <td><code>Die0 (72 SM) → Die1</code> (NV-HBI)</td>
+        <td><code>Die1 (72 SM) → Die0</code> (NV-HBI)</td>
         <td class="num"><code>288</code></td>
         <td class="num"><code>4,972.5 GB/s</code></td>
         <td class="num"><code>4,914.9 GB/s</code></td>
@@ -307,7 +307,7 @@
         <td class="num"><code>69.06 GB/s/SM</code></td>
       </tr>
       <tr class="hl2">
-        <td><strong><code>Die0 (72 SM) → 50/50 BOTH DIES</code></strong></td>
+        <td><strong><code>Die1 (72 SM) → 50/50 BOTH DIES</code></strong></td>
         <td class="num"><code>288</code></td>
         <td class="num"><strong><code>8,635.2 GB/s</code></strong></td>
         <td class="num"><strong><code>8,515.4 GB/s</code></strong></td>
@@ -315,7 +315,7 @@
         <td class="num"><strong><code>119.93</code> (<code>+70%</code>!)</strong></td>
       </tr>
       <tr>
-        <td><code>Die1 (76 SM) → Die1</code> (LOCAL)</td>
+        <td><code>Die0 (76 SM) → Die0</code> (LOCAL)</td>
         <td class="num"><code>304</code></td>
         <td class="num"><code>5,400.3 GB/s</code></td>
         <td class="num"><code>5,317.6 GB/s</code></td>
@@ -323,7 +323,7 @@
         <td class="num"><code>71.06 GB/s/SM</code></td>
       </tr>
       <tr>
-        <td><code>Die1 (76 SM) → Die0</code> (NV-HBI)</td>
+        <td><code>Die0 (76 SM) → Die1</code> (NV-HBI)</td>
         <td class="num"><code>304</code></td>
         <td class="num"><code>5,371.3 GB/s</code></td>
         <td class="num"><code>5,434.1 GB/s</code></td>
@@ -331,7 +331,7 @@
         <td class="num"><code>70.68 GB/s/SM</code></td>
       </tr>
       <tr class="hl2">
-        <td><strong><code>Die1 (76 SM) → 50/50 BOTH DIES</code></strong></td>
+        <td><strong><code>Die0 (76 SM) → 50/50 BOTH DIES</code></strong></td>
         <td class="num"><code>304</code></td>
         <td class="num"><strong><code>8,930.1 GB/s</code></strong></td>
         <td class="num"><strong><code>8,815.0 GB/s</code></strong></td>
@@ -339,7 +339,7 @@
         <td class="num"><strong><code>117.50</code> (<code>+65%</code>!)</strong></td>
       </tr>
       <tr>
-        <td><code>ALL (148 SM) → Die0 / Die1 ONLY</code> (1/2 L2)</td>
+        <td><code>ALL (148 SM) → Die1 / Die0 ONLY</code> (1/2 L2)</td>
         <td class="num"><code>592</code></td>
         <td class="num"><code>10.37 / 11.04 TB/s</code></td>
         <td class="num"><code>10.68 / 10.25 TB/s</code></td>
@@ -358,13 +358,13 @@
   </table>
 
   <p>
-    <strong>Architectural reversal:</strong> Unidirectional NV-HBI delivers <strong><code>4.97–5.43 TB/s</code></strong> (<code>97–102%</code> of local die bandwidth — matching NVIDIA's <code>5 TB/s/dir</code> spec). NV-HBI is <em>not</em> a bandwidth cliff; the true ceiling is <strong>single-die L2 fan-in (<code>~10.5 TB/s</code>)</strong>. Pulling from both dies' 1-KiB hash buckets concurrently lets each SM feed from local L2 AND NV-HBI in parallel, lifting single-die bandwidth by <strong><code>+65–70%</code></strong> (<code>5.1 → 8.6 TB/s</code> on Die 0, <code>5.4 → 8.9 TB/s</code> on Die 1) and chip-wide L2 to <strong><code>16.37 TB/s</code></strong>.
+    <strong>Architectural reversal:</strong> Unidirectional NV-HBI delivers <strong><code>4.97–5.43 TB/s</code></strong> (<code>97–102%</code> of local die bandwidth — matching NVIDIA's <code>5 TB/s/dir</code> spec). NV-HBI is <em>not</em> a bandwidth cliff; the true ceiling is <strong>single-die L2 fan-in (<code>~10.5 TB/s</code>)</strong>. Pulling from both dies' 4-KiB PA hash buckets concurrently lets each SM feed from local L2 AND NV-HBI in parallel, lifting single-die bandwidth by <strong><code>+65–70%</code></strong> (<code>5.1 → 8.6 TB/s</code> on 72-SM Die 1, <code>5.4 → 8.9 TB/s</code> on 76-SM Die 0) and chip-wide L2 to <strong><code>16.37 TB/s</code></strong>.
   </p>
 
   <table>
     <thead>
       <tr>
-        <th>CUDA 13.3 <code>cuDevSmResourceSplitByCount</code> Flag Audit (Target <code>36</code> SMs, <code>Die0=72 / Die1=76</code>)</th>
+        <th>CUDA 13.3 <code>cuDevSmResourceSplitByCount</code> Flag Audit (Target <code>36</code> SMs, <code>Die0=76 / Die1=72</code>)</th>
         <th class="num">Partitions</th>
         <th>Measured Die Composition per Green Context</th>
         <th class="num">Die-Isolated?</th>
@@ -374,25 +374,25 @@
       <tr>
         <td><code>flag = 0x0</code> (Default — also tested <code>target = 72, 64, 32, 16</code>)</td>
         <td class="num"><code>3</code> (40 each)</td>
-        <td><code>P0(D0=24,D1=16)</code> · <code>P1(D0=16,D1=24)</code> · <code>P2(D0=16,D1=24)</code><br><em>(at target=72: <code>P0=40/32</code>, <code>P1=28/44</code>; at target=16: <code>8/8</code>!)</em></td>
+        <td><code>P0(D0=16,D1=24)</code> · <code>P1(D0=24,D1=16)</code> · <code>P2(D0=24,D1=16)</code><br><em>(at target=72: <code>P0=32/40</code>, <code>P1=44/28</code>; at target=16: <code>8/8</code>!)</em></td>
         <td class="num"><strong><code>NO (0/3)</code></strong></td>
       </tr>
       <tr>
         <td><code>flag = 0x1</code> (<code>IGNORE_SM_COSCHEDULING</code>)</td>
         <td class="num"><code>4</code> (36 each)</td>
-        <td><code>P0(20,16)</code> · <code>P1(10,26)</code> · <code>P2(16,20)</code> · <code>P3(26,10)</code></td>
+        <td><code>P0(16,20)</code> · <code>P1(26,10)</code> · <code>P2(20,16)</code> · <code>P3(10,26)</code></td>
         <td class="num"><strong><code>NO (0/4)</code></strong></td>
       </tr>
       <tr>
         <td><code>flag = 0x2</code> (<code>MAX_POTENTIAL_CLUSTER_SIZE</code>)</td>
         <td class="num"><code>3</code> (40 each)</td>
-        <td><code>P0(22,18)</code> · <code>P1(D0=2,D1=38)</code> (closest!) · <code>P2(20,20)</code></td>
+        <td><code>P0(18,22)</code> · <code>P1(D0=38,D1=2)</code> (closest!) · <code>P2(20,20)</code></td>
         <td class="num"><strong><code>NO (0/3)</code></strong></td>
       </tr>
     </tbody>
   </table>
   <p>
-    <strong>Result: <code>0 / 3</code> Green Context flags isolate Die 0 from Die 1 in CUDA 13.3.</strong> Even <code>MAX_POTENTIAL_CLUSTER_SIZE</code> leaves mixed-die partitions (<code>P0=22/18</code>, <code>P1=2/38</code>, <code>P2=20/20</code>). For latency-sensitive multi-die placement, CUDA 13.3 Green Contexts cannot substitute for topology-aware CTA/cluster placement.
+    <strong>Result: <code>0 / 3</code> Green Context flags isolate Die 0 from Die 1 in CUDA 13.3.</strong> Even <code>MAX_POTENTIAL_CLUSTER_SIZE</code> leaves mixed-die partitions at <code>target=36</code> (<code>P0=18/22</code>, <code>P1=38/2</code>, <code>P2=20/20</code>). For latency-sensitive multi-die placement, CUDA 13.3 Green Contexts cannot substitute for topology-aware CTA/cluster placement.
   </p>
 
   <h2><span class="idx">04</span> SM120 Native Host-RAM TMA (<code>52.2 GB/s</code>), PCIe P2P / Host <code>UBLKRED</code> (<code>22.2 GB/s</code>) &amp; System Timing Laws</h2>

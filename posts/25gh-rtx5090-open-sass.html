@@ -203,9 +203,9 @@
     </thead>
     <tbody>
       <tr><td><code>IMMA.16832.U8.U8</code> Tensor Core 256×256</td><td><code>5,612.7 cy/op</code> (0.125× solo)</td><td>256/256 exact, but 32-lane byte packing + column fold swamps ALU.</td></tr>
-      <tr><td><code>FFMA</code> FP32 dual-pipe + <code>IMAD.WIDE</code></td><td><code>+2.00 cy/FFMA</code>; 0.807× hetero</td><td>Shares 16 FP32/INT32 cores + RF collector (partner <code>MulMod</code> 722 → 1,152 cy).</td></tr>
+      <tr><td><code>FFMA</code> FP32 dual-pipe + <code>IMAD.WIDE</code></td><td><code>+1.0–2.0 cy/FFMA</code>; 0.807× hetero</td><td>2-bank RF read-port/collector contention (<code>IMAD.WIDE</code> 4 RF reads + <code>FFMA</code> 2–3 RF reads; 0-RF-read controls prove <code>+0.00 cy</code> lane contention across SM120's 32 FP32 lanes/SMSP; plus <code>Y=1</code> CGGTY lock-in in split-warp).</td></tr>
       <tr><td><code>DMMA.8x8x4</code> (FP64 Tensor Core)</td><td>1:64 hardware rate</td><td>GB202 Workstation/GeForce FP64 fuse.</td></tr>
-      <tr><td>Karatsuba on <code>IMAD.WIDE</code></td><td><code>803.97</code> vs <code>620.03 cy/op</code></td><td><code>IADD3</code> shares 16-wide INT32 pipe; +60 <code>IADD3</code> &gt; -16 <code>IMAD.WIDE</code>.</td></tr>
+      <tr><td>Karatsuba on <code>IMAD.WIDE</code></td><td><code>803.97</code> vs <code>620.03 cy/op</code></td><td><code>IADD3</code> shares the 16-wide INT32 Port B / RF read budget; +60 <code>IADD3</code> &gt; -16 <code>IMAD.WIDE</code>.</td></tr>
       <tr><td>6× Unrolled <code>NP_Save</code></td><td><code>+0.83 ms</code> (5090), <code>-4.0%</code> (PRO 6000)</td><td>263–284 KB code footprint crosses SM120's 128 KB L1 I-cache cliff.</td></tr>
       <tr><td><code>w=12</code> (<code>BS=384, GS=16</code>, reg=168)</td><td>98.7–100.6 MKeys/s/SM solo; lost E2E</td><td>Short <code>T_half</code> forces <code>inv=10..12</code>; hits 400 W cap (PRO 6000) &amp; 86 MB L2 cliff (5090).</td></tr>
       <tr><td><code>w=4</code> Solo-SMSP <code>K=3..6</code> &amp; Asym <code>K=3</code></td><td>4096/4096 exact even at <code>inv=2</code>, 19.8–22.6 GH/s</td><td>Waiting for 2nd/3rd batch arrivals + 1-warp <code>MulMod</code> stalls &gt; 53k cy <code>T_half</code>.</td></tr>

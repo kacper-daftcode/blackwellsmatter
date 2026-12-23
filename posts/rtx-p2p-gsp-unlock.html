@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>#002 112.5 GB/s PCIe P2P on Consumer RTX 5090 — blackwellsmatter.com</title>
+<title>#002 56.5 GB/s Uni / 112.5 GB/s Bidi PCIe P2P on Consumer RTX 5090 — blackwellsmatter.com</title>
 <link rel="stylesheet" href="../assets/style.css?v=3">
 <script src="../assets/site.js?v=3" defer></script>
 </head>
@@ -32,10 +32,10 @@
       <span>note #002 · gsp firmware &amp; pcie dma</span>
       <span>stock drivers 575–610.x · zero kernel patches</span>
     </div>
-    <h1 class="article-title">112.5 GB/s PCIe P2P on Consumer RTX 5090 via One GSP Registry Key</h1>
+    <h1 class="article-title">56.5 GB/s Uni / 112.5 GB/s Bidi PCIe P2P on Consumer RTX 5090 via One GSP Registry Key</h1>
     <p class="article-sub">rtx-p2p · RMDisableFeatureDisablement=1 · 595.x 5-key force profile · ReBAR-off safe · RTX 5090 / 5080 / 5060 Ti</p>
     <div class="telemetry-grid">
-      <div><div class="t-val em">112.5</div><div class="t-lbl">GB/S D2D INTRA-NUMA</div><div class="t-sub">112.4 GB/s cross-NUMA · 8× 5090</div></div>
+      <div><div class="t-val em">56.5 / 112.5</div><div class="t-lbl">GB/S PCIe GEN5 x16 P2P</div><div class="t-sub">~56.5 GB/s uni (p2p-bandwidth.py) · 111.4–112.5 GB/s bidi</div></div>
       <div><div class="t-val">0</div><div class="t-lbl">KERNEL PATCHES</div><div class="t-sub">single /etc/modprobe.d drop-in</div></div>
       <div><div class="t-val">9</div><div class="t-lbl">EBREAK GUARDS</div><div class="t-sub">bypassed cleanly inside GSP</div></div>
       <div><div class="t-val">256 MiB</div><div class="t-lbl">REBAR-OFF SAFE</div><div class="t-sub">works even with ReBAR disabled</div></div>
@@ -51,13 +51,13 @@
   </p>
 
 <pre class="ascii-diagram">Stock consumer driver:
-  GPU 0 ──► Host RAM (bounce) ──► GPU 1     [GSP feature-gate blocks direct BAR1 P2P]
+  GPU 0 ──► Host RAM (bounce) ──► GPU 1     [GSP feature-gate blocks direct BAR1 P2P · ~21–28 GB/s uni]
 
 With /etc/modprobe.d/nvidia-p2p.conf (RMDisableFeatureDisablement=1; ...):
-  ┌───────────┐   PCIe Gen5 direct DMA (112.5 GB/s)   ┌───────────┐
-  │ RTX 5090  ├──────────────────────────────────────►│ RTX 5090  │
-  │  (GPU 0)  │◄──────────────────────────────────────┤  (GPU 1)  │
-  └───────────┘     0 kernel patches · stock driver   └───────────┘</pre>
+  ┌───────────┐   PCIe Gen5 x16 direct DMA (~56.5 GB/s uni)  ┌───────────┐
+  │ RTX 5090  ├─────────────────────────────────────────────►│ RTX 5090  │
+  │  (GPU 0)  │◄─────────────────────────────────────────────┤  (GPU 1)  │
+  └───────────┘    ~111.4–112.5 GB/s bidi · 0 kernel patches └───────────┘</pre>
 
   <h2><span class="idx">02</span> Driver Profiles: Minimal (575/580) vs. Force (595.x+) vs. Static BAR1</h2>
   <p>
@@ -75,13 +75,13 @@ With /etc/modprobe.d/nvidia-p2p.conf (RMDisableFeatureDisablement=1; ...):
     <tbody>
       <tr>
         <td><strong><code>minimal</code></strong></td>
-        <td><code>RMDisableFeatureDisablement=1; RMEnablePcieP2P=1</code></td>
+        <td><code>RMDisableFeatureDisablement=1; EnableResizableBar=1</code></td>
         <td>RTX 5090 on <code>575.x / 580.x / 590.x</code> with direct PCIe switch / PHB topology.</td>
       </tr>
       <tr class="hl">
         <td><strong><code>force</code> (<code>--595</code>)</strong></td>
-        <td><code>RMDisableFeatureDisablement=1; RMEnablePcieP2P=1; RMForceP2PType=1; RMPcieP2PType=1; ForceP2P=0x11</code></td>
-        <td><strong>Driver <code>595.x+</code></strong>, <code>CNS</code> chipsets, dual-socket <code>NODE/SYS</code>, or UEFI ReBAR-off hosts. Verified on 8× RTX 5090 (<code>595.99.02</code>) at <strong>112.5 / 112.4 GB/s</strong> D2D even with 256 MiB BAR1.</td>
+        <td><code>RMDisableFeatureDisablement=1; EnableResizableBar=1; RMForceP2PType=1; RMPcieP2PType=1; ForceP2P=0x11</code></td>
+        <td><strong>Driver <code>595.x+</code></strong>, <code>CNS</code> chipsets, dual-socket <code>NODE/SYS</code>, or UEFI ReBAR-off hosts. Verified on 8× RTX 5090 (<code>595.99.02</code>, <a href="https://github.com/kacper-daftcode/rtx-p2p/issues/6">Issue #6</a>) across all 56 pairs even with 256 MiB BAR1 — hitting PCIe Gen5 x16 wire rate (<strong>~56.5 GB/s unidirectional</strong> in <code>p2p-bandwidth.py</code>, verified <code>56.46 GB/s</code> on RTX PRO 6000 Gen5 x16 vs <code>28.4 GB/s</code> pinned / <code>14.5–21 GB/s</code> host-staged [<strong>~2.0×–2.7×</strong> uni], and <strong>111.4–112.5 GB/s bidirectional / 2× copy aggregate</strong>).</td>
       </tr>
       <tr class="hl2">
         <td><strong><code>rtx5060</code></strong></td>

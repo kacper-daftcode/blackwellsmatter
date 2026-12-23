@@ -413,24 +413,24 @@ def fig7_sm120_alu_subunits():
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.2, 4.0))
     fig.patch.set_facecolor(BG)
 
-    # Panel A: SM120 ALU Subunit Pairing Throughput (RTX PRO 6000 @ 1680 MHz, 16w)
+    # Panel A: SM120 ALU Subunit Pairing Throughput (RTX PRO 6000, 16w = 4w/SMSP)
     labels = [
         "Any single class\n(IMAD/HFMA2/LOP3/SHF)",
         "Within Class A\n(IMAD | HFMA2)",
-        "Within Port B/S\n(LOP3 | PRMT / SHF)",
-        "2:1 B-heavy\n(33:0:67 stream)",
-        "Class A | B\n(IMAD | LOP3/PRMT)",
+        "Within Port B\n(LOP3 | PRMT / SHF)",
+        "A | B both 3-src EOE\n(IMAD3 | LOP3_3 · RF)",
         "MUL1 3-bit down\n(48:36:17 ucb3)",
-        "Class A | S\n(IMAD | SHF/SGXT)",
+        "A | B mixed 3+2 src\n(IMAD3 | LOP3_2 · RF)",
+        "A | B 2-src RF-clean\n(IMAD | LOP3/PRMT/SHF)",
     ]
-    vals = [0.50, 0.50, 0.50, 0.576, 0.66, 0.745, 0.94]
-    cols = [RC_C, RC_C, RC_C, AMBER, S10_C, INDIGO, EM_C]
+    vals = [0.50, 0.50, 0.50, 0.653, 0.745, 0.790, 0.978]
+    cols = [RC_C, RC_C, RC_C, AMBER, INDIGO, S10_C, EM_C]
     y = np.arange(len(labels))
     bars = ax1.barh(y, vals, height=0.62, color=cols, edgecolor=BG, linewidth=0.8)
     ax1.axvline(0.50, color=MUTED, linestyle="--", linewidth=0.9, alpha=0.6)
     ax1.axvline(1.00, color=EM_HI, linestyle=":", linewidth=0.9, alpha=0.5)
     for b, v in zip(bars, vals):
-        ax1.text(v + 0.015, b.get_y() + b.get_height()/2, f"{v:.2f}" if v in (0.50, 0.66, 0.94) else f"{v:.3f}",
+        ax1.text(v + 0.015, b.get_y() + b.get_height()/2, f"{v:.2f}" if v == 0.50 else f"{v:.3f}",
                  va="center", fontsize=8.0, fontweight="bold", color=EM_HI if v >= 0.9 else INK)
     ax1.set_yticks(y); ax1.set_yticklabels(labels, fontsize=7.6, color="#D4D4DC")
     ax1.set_xlim(0, 1.08)
@@ -828,27 +828,27 @@ def fig12_b300_sass_audit():
     ax1.grid(axis="x", linestyle="--", color=GRID); ax1.set_axisbelow(True)
     ax1.spines["top"].set_visible(False); ax1.spines["right"].set_visible(False)
 
-    # Panel B: B300 vs SM120 SMSP Port Overlap Map (key deltas)
+    # Panel B: B300 vs SM120 SMSP Port Overlap Map (2-source RF-clean parity)
     pairs = [
-        "IMAD | LOP3\n(Port A | B)",
-        "IMAD | SHF\n(Port A | S)",
+        "IMAD | LOP3 (2-src)\n(Port A | B)",
+        "IMAD | SHF (2-src)\n(Port A | B)",
         "FFMA2 | MUFU.EX2\n(B300 Softmax)",
         "FFMA2 × IMAD/HFMA2\n(B300 Serialization!)",
     ]
     y2 = np.arange(len(pairs))
     b300_vals = [0.94, 0.923, 1.85, 0.03]
-    sm120_vals = [0.66, 0.94, 0.0, 0.0]
+    sm120_vals = [0.978, 0.978, 0.0, 0.0]
 
     h2 = 0.34
     ax2.barh(y2[:2] - h2/2, b300_vals[:2],  h2, color=EM_C, edgecolor=BG, lw=0.8, label="B300 (sm_103a)")
-    ax2.barh(y2[:2] + h2/2, sm120_vals[:2], h2, color=RC_C, edgecolor=BG, lw=0.8, label="SM120 (Note #005)")
+    ax2.barh(y2[:2] + h2/2, sm120_vals[:2], h2, color=RC_C, edgecolor=BG, lw=0.8, label="SM120 (2-src RF-clean)")
     ax2.barh(y2[2], b300_vals[2], height=0.52, color=S10_C, edgecolor=BG, lw=0.8, label="B300 FFMA2 Softmax (×)")
     ax2.barh(y2[3], b300_vals[3], height=0.52, color=CORAL, edgecolor=BG, lw=0.8, label="B300 0% Overlap Trap")
 
-    ax2.text(0.97, y2[0] - h2/2, "0.94 (near dual-issue!)", va="center", fontsize=7.2, fontweight="bold", color=EM_HI)
-    ax2.text(0.69, y2[0] + h2/2, "0.66 (SM120)", va="center", fontsize=7.0, color=MUTED)
-    ax2.text(0.95, y2[1] - h2/2, "0.923", va="center", fontsize=7.2, fontweight="bold", color=EM_HI)
-    ax2.text(0.97, y2[1] + h2/2, "0.94 (SM120)", va="center", fontsize=7.0, color=MUTED)
+    ax2.text(0.97, y2[0] - h2/2, "0.94 (B300)", va="center", fontsize=7.2, fontweight="bold", color=EM_HI)
+    ax2.text(1.01, y2[0] + h2/2, "0.98 SM120 (3-src = 0.66)", va="center", fontsize=7.0, color=MUTED)
+    ax2.text(0.95, y2[1] - h2/2, "0.923 (B300)", va="center", fontsize=7.2, fontweight="bold", color=EM_HI)
+    ax2.text(1.01, y2[1] + h2/2, "0.98 (SM120)", va="center", fontsize=7.0, color=MUTED)
     ax2.text(1.88, y2[2], "1.85× concurrent", va="center", fontsize=7.2, fontweight="bold", color="#7DD3FC")
     ax2.text(0.08, y2[3], "0% overlap (full stall · 121 hits in FlashMLA!)", va="center", fontsize=7.1, fontweight="bold", color="#FCA5A5")
 
@@ -1295,17 +1295,17 @@ def fig19_b300_dualdie_host_tma():
     ax2 = fig.add_subplot(gs[0, 1])
     ax3 = fig.add_subplot(gs[1, 1])
 
-    # Panel A: B300 Symmetric Equal-Block L2 & NV-HBI Bandwidth (N=512 1-KiB blks, exact 4 CTA/SM)
+    # Panel A: B300 Symmetric Equal-Block L2 & NV-HBI Bandwidth (N=512 1-KiB sub-blks, exact 4 CTA/SM)
     pats = [
         "ALL (148 SM) -> 50/50 BOTH",
-        "ALL (148 SM) -> Die1 ONLY",
         "ALL (148 SM) -> Die0 ONLY",
-        "Die1 (76 SM) -> 50/50 BOTH",
-        "Die0 (72 SM) -> 50/50 BOTH",
-        "Die1 (76 SM) -> Die1 LOCAL",
-        "Die1 (76 SM) -> Die0 NV-HBI",
-        "Die0 (72 SM) -> Die0 LOCAL",
-        "Die0 (72 SM) -> Die1 NV-HBI",
+        "ALL (148 SM) -> Die1 ONLY",
+        "Die0 (76 SM) -> 50/50 BOTH",
+        "Die1 (72 SM) -> 50/50 BOTH",
+        "Die0 (76 SM) -> Die0 LOCAL",
+        "Die0 (76 SM) -> Die1 NV-HBI",
+        "Die1 (72 SM) -> Die1 LOCAL",
+        "Die1 (72 SM) -> Die0 NV-HBI",
     ]
     gbs = [16373.6, 11037.6, 10373.6, 8930.1, 8635.2, 5400.3, 5371.3, 5086.6, 4972.5]
     per = ["110.6/SM", "74.6/SM", "70.1/SM", "117.5/SM (+65%)", "119.9/SM (+70%)",
@@ -1320,7 +1320,7 @@ def fig19_b300_dualdie_host_tma():
                  fontweight="bold" if i in (0, 3, 4) else "normal",
                  color=EM_HI if i == 0 else ("#FCA5A5" if i in (1, 2) else "#E2E8F0"))
 
-    ax1.text(14.0, 6.75, "cuGreenCtxCreate (CUDA 13.3):\n0/3 flags isolate Die0 vs Die1!\n0x0 / 0x1 / 0x2 all mix dies\n(closest: 0x2 P1 = D0:2, D1:38)",
+    ax1.text(14.0, 6.75, "cuGreenCtxCreate (CUDA 13.3):\n0/3 flags isolate Die0 vs Die1!\n0x0 / 0x1 / 0x2 all mix dies\n(closest: 0x2 P1 = D0:38, D1:2)",
              fontsize=6.4, fontweight="bold", color="#FCA5A5", va="center",
              bbox=dict(boxstyle="round,pad=0.30", facecolor="#220A0A", edgecolor=CORAL, lw=0.9))
 
@@ -1328,7 +1328,7 @@ def fig19_b300_dualdie_host_tma():
     ax1.invert_yaxis()
     ax1.set_xlim(0, 24.5)
     ax1.set_xlabel("Aggregate L2 Bandwidth (TB/s · 0.5 MiB L2-resident, exact 4 CTA/SM)")
-    ax1.set_title("A. B300 Dual-Die Symmetric L2 & NV-HBI (1 KiB Homing)", pad=12, fontsize=9.2)
+    ax1.set_title("A. B300 Dual-Die Symmetric L2 & NV-HBI (4 KiB PA Homing)", pad=12, fontsize=9.2)
     ax1.grid(axis="x", linestyle="--", color=GRID); ax1.set_axisbelow(True)
     ax1.spines["top"].set_visible(False); ax1.spines["right"].set_visible(False)
 
