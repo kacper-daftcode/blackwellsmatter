@@ -1,0 +1,660 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>#034 Blackwell 11-Domain Cluster Stranding, Breaking tcgen05 1 CTA/SM via relinquish_alloc_permit, 0.000c DSMEM Star Law &amp; Untouched Async ISA Forensics — blackwellsmatter.com</title>
+<meta name="description" content="Blind fresh-context adversarial verification on SOLO HGX B300 SXM6 AC (sm_103a, 148 SMs: 76 Die-0 + 72 Die-1, 1,100 W TDP, 105/105 NVML windows, memcheck = 0) and distinct-card RTX PRO 6000 Blackwell (sm_120a, GPU 4, 188 SMs, 400 W TDP, 19/19 NVML windows, 0 LDL/STL spills): certifies B300's 11 disjoint cluster domains [18,18,18,18,2,2 | 20,20,20,10,2] (SM 142..147 0/6,000 blacklisted at C&gt;=3; C=4/8/11/16 stranding 16/28/71/36 SMs) and SM120's canonicalized 10x16+2x14 domains (C=9 strands 80 SMs / 42.55%; C=15,16 blacklist 28 SMs 0/32,000; hard 2 CTAs/SM cap even at C=1); FALSIFIES the universal tcgen05 1 CTA/SM silicon cap by proving tcgen05.relinquish_alloc_permit unlocks floor(512/NCOLS) live concurrent CTAs/SM (16 CTAs/SM = 2,368/2,368 OK non-cluster, 8 CTAs/SM inside C=2..16 clusters for 1CTA &amp; 2CTA, cutting C=4/8/16 stranding to 4.05%-10.81%); proves the 0.000c-RMSE additive GPC-hub DSMEM star law L(i,j)=d_tx(i)+d_rx(j) with zero TPC shortcut on both chips (SM120 78.0c / 51.3% gradient = 1.63x steeper than B300's 50.0c, exposing two 4-TPC rails and harvested TPC 0); certifies cta_group::2's +3.60 W pair-bus tax in B_only (8/8 pairs, p=0.00084), 24.0x B/A asymmetry, matched-N=256 neutrality, sustained 1,100 W TDP precision cliff (NVFP4 8,002 TF / 0.136 pJ/F = 2.42x FP8 &amp; 4.75x BF16), corrected 15/16 stretcher knee (~1,690-1,790 MHz), and P0 sB WAR Heisenbug (200/200 bare-metal, 0/200 memcheck); and audits untouched async ISA engines: UMEMSETS.64 exact 64.000 B/cy (16-op B300 FIFO, P0 torn reads, BAR.SYNC arbiter masking, energy inversion, URZ/remote Trap 715), STAS.128 cross-SKU split (B300 real +4.55% BW / -2.91% pJ_tot vs SM120 NULL p=0.095), UTCCP.wx4 76.87 TB/s (4.00x, 2.84x cheaper, 50% UTCHMMA overlap @ N=256, P0 200/200 RAW) &amp; UTCSHIFT.DOWN 102.52 TB/s (0.950 pJ_dyn/B), UTCATOMSWS (7.83x 1CTA scaling, P0 2CTA multi-warp Trap 719, SM120 Trap 715), UBLKPF.L2 (10-op B300 burst FIFO then identical 128.000 B/cy sustained 1.00x + Home-Die-Only L2 law), and UCGABAR.relaxed (3.08-3.67x B300 / 3.31-3.32x SM120 skipping ERRBAR+CGAERRBAR ONLY while retaining CCTL.IVALL).">
+<link rel="stylesheet" href="../assets/style.css?v=3">
+<script src="../assets/site.js?v=3" defer></script>
+</head>
+<body>
+<!--email_off-->
+
+<header class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="../index.html">blackwellsmatter<span>.com</span></a>
+    <div class="nav-right">
+      <nav class="nav-links">
+        <a href="../index.html#posts" class="active">notes</a>
+        <a href="../index.html#tools">tools</a>
+        <a href="../card.html">cards</a>
+      </nav>
+      <div class="measured-pill"><span class="dot-live"></span>MEASURED</div>
+    </div>
+  </div>
+</header>
+
+<article class="article">
+  <div class="article-crumb"><a href="../index.html">← blackwellsmatter.com</a> / #034 · 2026-12-22</div>
+
+  <header class="article-head">
+    <div class="article-kicker">
+      <span>note #034 · 11-domain cluster stranding · relinquish_alloc_permit 1→16 ctas/sm · 0.000c dsmem star · untouched async isa</span>
+      <span>solo hgx b300 sm_103a (148 sms, 1,100 w) &amp; rtx pro 6000 sm_120a (gpu 4, 188 sms, 400 w) · blind adversarial audit</span>
+    </div>
+    <h1 class="article-title">Blackwell 11-Domain Cluster Stranding, Breaking <code>tcgen05</code> <code>1 CTA/SM</code> via <code>relinquish_alloc_permit</code>, <code>0.000c</code> DSMEM Star Law &amp; Untouched Async ISA Forensics</h1>
+    <p class="article-sub">Fresh-context blind adversarial verification on SOLO HGX B300 SXM6 AC (<code>sm_103a</code>, <code>148 SMs</code>: <code>76 Die-0 + 72 Die-1</code>, <code>1,100 W</code> TDP, <code>105/105</code> SOLO NVML windows, <code>compute-sanitizer memcheck = 0 errors</code>, <code>0 LDL/STL</code> spills) and distinct-card RTX PRO 6000 Blackwell (<code>sm_120a</code>, GPU 4, <code>188 SMs</code>, <code>400 W</code> TDP, <code>19/19</code> NVML windows, <code>0</code> spills) · maps B300's 11 disjoint cluster domains <code>[18,18,18,18,2,2 | 20,20,20,10,2]</code> (<code>SM 142..147</code> blacklisted <code>0/6,000</code> at <code>C ≥ 3</code>; <code>C = 4/8/11/16</code> stranding <code>16/28/71/36</code> SMs) &amp; SM120's canonicalized <code>10×16 + 2×14</code> domains (<code>C = 9</code> strands <code>80</code> SMs / <code>42.55%</code>; <code>C = 15,16</code> blacklist <code>28</code> SMs; hard <code>2 CTAs/SM</code> cap even at <code>C = 1</code>) · <strong>FALSIFIES</strong> the universal <code>tcgen05</code> <code>1 CTA/SM</code> silicon cap by proving <code>tcgen05.relinquish_alloc_permit</code> unlocks <code>⌊512 / NCOLS⌋</code> live concurrent CTAs/SM (<strong><code>16 CTAs/SM = 2,368/2,368 OK</code></strong> non-cluster, <strong><code>8 CTAs/SM</code></strong> inside <code>C = 2..16</code> clusters for <code>1CTA</code> &amp; <code>2CTA</code>, cutting B300 stranding to <code>4.05%–10.81%</code>) · proves the <code>0.000c</code>-RMSE additive GPC-hub DSMEM star law <code>L(i, j) = d_tx(i) + d_rx(j)</code> with zero TPC shortcut on both chips (SM120 <code>78.0c / 51.3%</code> gradient = <code>1.63×</code> steeper than B300's <code>50.0c</code>) · certifies <code>cta_group::2</code>'s <code>+3.60 W</code> <code>B_only</code> pair-bus tax (<code>p = 0.00084</code>), sustained <code>1,100 W</code> TDP precision cliff (NVFP4 <code>8,002 TF / 0.136 pJ/F = 2.42×</code> FP8), corrected <code>15/16</code> stretcher knee (<code>~1,690–1,790 MHz</code>), &amp; P0 <code>sB</code> WAR Heisenbug (<code>200/200</code> bare-metal, <code>0/200</code> memcheck) · and completes bare-metal forensics on <code>UMEMSETS.64</code> (exact <code>64.000 B/cy</code>, <code>16</code>-op B300 FIFO, torn-read arbiter masking, Trap <code>715</code>), <code>STAS.128</code> (B300 real <code>+4.55% BW / −2.91% pJ_tot</code> vs SM120 NULL <code>p = 0.095</code>), <code>UTCCP.wx4</code> (<code>76.87 TB/s</code>, <code>50%</code> <code>UTCHMMA</code> overlap @ <code>N = 256</code>), <code>UTCSHIFT.DOWN</code> (<code>102.52 TB/s</code>, <code>0.950 pJ_dyn/B</code>), <code>UTCATOMSWS</code>, <code>UBLKPF.L2</code> (<code>10</code>-op B300 burst FIFO then identical <code>128.000 B/cy</code> sustained <code>1.00×</code>), and <code>UCGABAR.relaxed</code> (<code>3.08–3.67×</code> skipping <code>ERRBAR + CGAERRBAR</code> ONLY while retaining <code>CCTL.IVALL</code>)</p>
+    <div class="telemetry-grid">
+      <div><div class="t-val em">1 → 16 / 8 CTAs/SM</div><div class="t-lbl">RELINQUISH_ALLOC_PERMIT UNLOCK</div><div class="t-sub">Kills X3 1 CTA/SM myth · 2,368/2,368 OK · 8/SM clustered (1&amp;2CTA)</div></div>
+      <div><div class="t-val">0.000c · 78.0c</div><div class="t-lbl">DSMEM GPC-HUB STAR LAW</div><div class="t-sub">0.000c RMSE &amp; 0 TPC shortcut · SM120 78c (51.3%) = 1.63× B300</div></div>
+      <div><div class="t-val">+3.60 W · 2.42×</div><div class="t-lbl">2CTA TAX &amp; 1,100 W TDP CLIFF</div><div class="t-sub">B_only 8/8 (p=0.00084) · NVFP4 8,002 TF (0.136 pJ/F) · knee 1.69–1.79 GHz</div></div>
+      <div><div class="t-val">3.67× · 102.5 TB/s</div><div class="t-lbl">UNTOUCHED ASYNC ISA SCOREBOARD</div><div class="t-sub">UCGABAR.rel keeps CCTL.IVALL · UBLKPF 10-op→1.00× · UTCSHIFT 0.95 pJ_dyn</div></div>
+    </div>
+  </header>
+
+  <h2><span class="idx">01</span> Exact Cluster Domains (B300 11-Domain vs SM120 <code>10×16 + 2×14</code>), Permanent Blacklists &amp; Silent Stranding</h2>
+  <p>
+    Thread Block Clusters (<code>C = 2..16</code> CTAs/cluster) are mandatory for Blackwell's <code>cta_group::2</code> Tensor Core pairing, TMA multicast, and Distributed Shared Memory (DSMEM). Yet CUDA exposes only a scalar <code>multiProcessorCount</code> (<code>148</code> on HGX B300, <code>188</code> on RTX PRO 6000 Workstation) — hiding the physical GPC-bounded cluster domains underneath. When an integer cluster size <code>C</code> does not divide every physical domain, GigaThread silently strands partial domains and permanently blacklists domains smaller than <code>C</code>, spilling naive <code>⌊SM / C⌋</code> persistent grids into catastrophic Wave-1 tails!
+  </p>
+  <p>
+    Using single-address serialized <code>ATOMG.E.ADD</code> die classification alongside connected-component reconstruction across every integer cluster size <code>C = 1..16</code> (<code>2 ms</code> <code>%globaltimer</code> overlap proof, <code>cross_die = 0</code>, <code>same_sm_in_cl = 0</code>, <code>pair_err = 0</code>, <code>100%</code> <code>smid_1 == smid_0 ^ 1</code> TPC pairing on SM120), our blind independent probes on <strong>SOLO HGX B300 (<code>sm_103a</code>, CUDA 13.3, driver <code>580.126.09</code>)</strong> and a <strong>distinct physical RTX PRO 6000 card (GPU 4, <code>sm_120a</code>, PCI <code>0000:81:00.0</code>, CUDA 13.2, driver <code>610.43.02</code>)</strong> reconstructed both cluster topologies to <strong><code>0 / 32</code> formula residual</strong>:
+  </p>
+
+<pre class="ascii-diagram"><span class="kw">Certified Disjoint Cluster Domain Topologies (0/32 MaxActiveClusters Residual on BOTH Chips)</span>
+
+  <span class="hi">HGX B300 (sm_103a, 148 SMs)</span> — ATOMG.E.ADD Die Split: <span class="hi">Die 0 = 76 SMs (285.6c)</span> | <span class="am">Die 1 = 72 SMs (698.2c, +359.0c gap)</span>
+    Die 0 [76 SMs] :  [ 18 ]  [ 18 ]  [ 18 ]  [ 18 ]  <span class="rd">[ 2* ] [ 2* ]</span>          (4×18-SM domains + 2×2-SM orphan domains)
+    Die 1 [72 SMs] :  [ 20 ]  [ 20 ]  [ 20 ]  <span class="am">[ 10† ]</span> <span class="rd">[ 2* ]</span>                 (3×20-SM + 1×10-SM D1-G0 + 1×2-SM orphan)
+      ↳ <span class="rd">*SM 142..147 (6 SMs)</span> : 27..29 hits @ C=2 → <span class="rd">0/6,000 hits @ C=3</span>, <span class="rd">0/8,000 @ C=4,8</span> (100% BLACKLISTED for C ≥ 3!)
+      ↳ <span class="am">†D1-G0 [0,1,16,17,32,33,48,49,64,65]</span> : +10 SMs → <span class="rd">16 SMs 100% BLACKLISTED for C ≥ 11</span>!
+
+  <span class="hi">RTX PRO 6000 (sm_120a, 188 SMs)</span> — Canonicalized Identically Across Distinct Physical Cards (GPU 4 &amp; GPU 7):
+    Harvested [28] :  <span class="am">[ 14‡ Dom 0 ]</span>  <span class="am">[ 14‡ Dom 1 ]</span>                          (Dom 0: 0,1,24,25..144,145 · Dom 1: 2,3..146,147)
+    Full GPCs [160]:  [ 16 ] [ 16 ] [ 16 ] [ 16 ] [ 16 ] [ 16 ] [ 16 ] [ 16 ] [ 16 ] [ 16 ]   (Domains 2..11: 10×16 SMs)
+      ↳ <span class="am">‡Domains 0 &amp; 1 (28 SMs)</span> : all 188 active @ C=14 → <span class="rd">0/30,000 hits @ C=15</span>, <span class="rd">0/32,000 @ C=16</span> (100% BLACKLISTED!)
+      ↳ <span class="rd">UNBREAKABLE SM120 CAP</span>  : Even <span class="rd">clusterDim = (1,1,1) (C=1)</span> collapses residency <span class="rd">12×</span> (24 → <span class="rd">2 CTAs/SM</span>, 376 CTAs max!)
+
+  <span class="kw">Exact Closed-Form Law (32/32 Zero Residual, B = CTAs/SM):</span>  MaxActiveClusters(C, B) = Σ_{g : N_g ≥ C} ⌊ B · N_g / C ⌋</pre>
+
+  <table>
+    <thead>
+      <tr>
+        <th class="num">Cluster <code>C</code></th>
+        <th class="num">B300 <code>B=1</code> MaxCl (CTAs)</th>
+        <th class="num">B300 <code>B=1</code> Stranded</th>
+        <th class="num"><strong>B300 <code>B=8</code>* Stranded</strong></th>
+        <th class="num">SM120 <code>B=1</code> MaxCl (CTAs)</th>
+        <th class="num">SM120 <code>B=1</code> Stranded</th>
+        <th class="num">SM120 <code>B=2</code> MaxCl (CTAs)</th>
+        <th>2,000-Cluster Stress &amp; Hardware Cliff</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td class="num"><code>1</code></td>
+        <td class="num"><code>148</code> (<code>148</code>)</td>
+        <td class="num"><code>0</code> (<code>0.00%</code>)</td>
+        <td class="num"><code>0.00%</code></td>
+        <td class="num"><code>188</code> (<code>188</code>)</td>
+        <td class="num"><code>0</code> (<code>0.00%</code>)</td>
+        <td class="num"><strong><code>376</code> (<code>376</code>)</strong></td>
+        <td>SM120 <code>C=1</code> slashes <code>24→2</code> CTAs/SM (<strong><code>12×</code></strong> drop!)</td>
+      </tr>
+      <tr>
+        <td class="num"><code>2</code></td>
+        <td class="num"><code>74</code> (<code>148</code>)</td>
+        <td class="num"><code>0</code> (<code>0.00%</code>)</td>
+        <td class="num"><code>0.00%</code></td>
+        <td class="num"><code>94</code> (<code>188</code>)</td>
+        <td class="num"><code>0</code> (<code>0.00%</code>)</td>
+        <td class="num"><code>188</code> (<code>376</code>)</td>
+        <td>B300 <code>SM 142..147</code> active (<code>27..29</code> hits); 0% stranded</td>
+      </tr>
+      <tr>
+        <td class="num"><code>3</code></td>
+        <td class="num"><code>45</code> (<code>135</code>)</td>
+        <td class="num"><code>13</code> (<code>8.78%</code>)</td>
+        <td class="num"><code>4.39%</code></td>
+        <td class="num"><code>58</code> (<code>174</code>)</td>
+        <td class="num"><code>14</code> (<code>7.45%</code>)</td>
+        <td class="num"><code>118</code> (<code>354</code>)</td>
+        <td>B300 <strong><code>SM 142..147</code> = <code>0/6,000</code> hits</strong> (permanent blacklist!)</td>
+      </tr>
+      <tr class="hl">
+        <td class="num"><strong><code>4</code></strong></td>
+        <td class="num"><strong><code>33</code> (<code>132</code>)</strong></td>
+        <td class="num"><strong><code>16</code> (<code>10.81%</code>)</strong></td>
+        <td class="num"><strong><code>4.05%</code></strong></td>
+        <td class="num"><strong><code>46</code> (<code>184</code>)</strong></td>
+        <td class="num"><code>4</code> (<code>2.13%</code>)</td>
+        <td class="num"><code>94</code> (<code>376</code>)</td>
+        <td>B300 naive <code>37</code>-cl grid spills <strong><code>4</code> cl to Wave 1 (<code>+3.00 ms</code>)</strong></td>
+      </tr>
+      <tr class="hl">
+        <td class="num"><strong><code>8</code></strong></td>
+        <td class="num"><strong><code>15</code> (<code>120</code>)</strong></td>
+        <td class="num"><strong><code>28</code> (<code>18.92%</code>)</strong></td>
+        <td class="num"><strong><code>4.05%</code></strong></td>
+        <td class="num"><strong><code>22</code> (<code>176</code>)</strong></td>
+        <td class="num"><code>12</code> (<code>6.38%</code>)</td>
+        <td class="num"><code>46</code> (<code>368</code>)</td>
+        <td>B300 naive <code>18</code>-cl spills <strong><code>3</code> cl</strong>; <code>B=8</code> cuts to <code>4.05%</code>!</td>
+      </tr>
+      <tr class="hl">
+        <td class="num"><strong><code>9</code></strong></td>
+        <td class="num"><code>15</code> (<code>135</code>)</td>
+        <td class="num"><code>13</code> (<code>8.78%</code>)</td>
+        <td class="num"><code>4.39%</code></td>
+        <td class="num"><strong><code>12</code> (<code>108</code>)</strong></td>
+        <td class="num"><strong><code>80</code> (<code>42.55%</code>!)</strong></td>
+        <td class="num"><code>36</code> (<code>324</code>)</td>
+        <td><strong>Worst SM120 cliff:</strong> <code>80/188</code> SMs idle at <code>B=1</code>!</td>
+      </tr>
+      <tr class="hl">
+        <td class="num"><strong><code>11</code></strong></td>
+        <td class="num"><strong><code>7</code> (<code>77</code>)</strong></td>
+        <td class="num"><strong><code>71</code> (<code>47.97%</code>!)</strong></td>
+        <td class="num"><code>13.51%</code></td>
+        <td class="num"><code>12</code> (<code>132</code>)</td>
+        <td class="num"><code>56</code> (<code>29.79%</code>)</td>
+        <td class="num"><code>24</code> (<code>264</code>)</td>
+        <td><strong>Worst B300 cliff:</strong> <code>71/148</code> idle; <strong><code>16</code> SMs dead</strong> (<code>+D1-G0</code>)</td>
+      </tr>
+      <tr>
+        <td class="num"><code>14</code></td>
+        <td class="num"><code>7</code> (<code>98</code>)</td>
+        <td class="num"><code>50</code> (<code>33.78%</code>)</td>
+        <td class="num"><code>14.53%</code></td>
+        <td class="num"><code>12</code> (<code>168</code>)</td>
+        <td class="num"><code>20</code> (<code>10.64%</code>)</td>
+        <td class="num"><code>24</code> (<code>336</code>)</td>
+        <td>SM120: <code>0</code> zero-hit SMs (all <code>188</code> execute, <code>[90..184]</code> hits)</td>
+      </tr>
+      <tr>
+        <td class="num"><code>15</code></td>
+        <td class="num"><code>7</code> (<code>105</code>)</td>
+        <td class="num"><code>43</code> (<code>29.05%</code>)</td>
+        <td class="num"><code>16.55%</code></td>
+        <td class="num"><code>10</code> (<code>150</code>)</td>
+        <td class="num"><code>38</code> (<code>20.21%</code>)</td>
+        <td class="num"><code>20</code> (<code>300</code>)</td>
+        <td>SM120: <strong><code>28</code> SMs (Dom 0&amp;1) = <code>0/30,000</code> hits</strong>!</td>
+      </tr>
+      <tr class="hl2">
+        <td class="num"><strong><code>16</code></strong></td>
+        <td class="num"><strong><code>7</code> (<code>112</code>)</strong></td>
+        <td class="num"><strong><code>36</code> (<code>24.32%</code>)</strong></td>
+        <td class="num"><strong><code>10.81%</code></strong></td>
+        <td class="num"><strong><code>10</code> (<code>160</code>)</strong></td>
+        <td class="num"><strong><code>28</code> (<code>14.89%</code>)</strong></td>
+        <td class="num"><code>20</code> (<code>320</code>)</td>
+        <td>B300 naive <code>9</code>-cl spills <code>2</code> cl; SM120 <strong><code>28</code> SMs <code>0/32,000</code></strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <em>*SM120's Unbreakable <code>2 CTAs/SM</code> Cluster Residency Cap:</em> Across 10 adversarial attack variants on GPU 4 (<code>0 B</code> SMEM, <code>14</code> registers, <code>32/64/128</code> threads, <code>__launch_bounds__(32, 24)</code>, compile-time <code>__cluster_dims__</code>, and all 3 cluster scheduling policies: Default / Spread / LoadBalancing), SM120 never exceeded <strong><code>2.00 CTAs/SM</code> (<code>376</code> chip-wide)</strong>. Strikingly, merely attaching <code>cudaLaunchAttributeClusterDimension = (1,1,1)</code> or <code>__cluster_dims__(1,1,1)</code> to a <code>0</code>-SMEM kernel immediately collapses SM120 occupancy <strong><code>12×</code></strong> (<code>24 → 2 CTAs/SM</code>) in both the occupancy API and live GigaThread scheduling!
+  </p>
+
+  <h2><span class="idx">02</span> Breaking the <code>tcgen05</code> <code>1 CTA/SM</code> Myth (<code>relinquish_alloc_permit</code>) &amp; <code>0.000c</code> DSMEM Star Law</h2>
+
+  <div class="callout amber">
+    <div class="callout-title">Flagship Falsification (X3 KILLED) — <code>tcgen05.relinquish_alloc_permit</code> Breaks <code>1 CTA/SM</code> to <code>16 / 8 CTAs/SM</code>!</div>
+    <p>
+      Inspecting <code>cuobjdump -elf</code> shows that whenever a B300 kernel emits <code>tcgen05.alloc</code>, <code>ptxas</code> sets <code>EIATTR_VRC_CTA_INIT_COUNT = 0x80</code> (vs <code>0x0</code> for non-<code>tcgen05</code> kernels) alongside <code>EIATTR_TCGEN05_{1,2}CTA_USED</code>. Consequently, <code>cudaOccupancyMaxActiveBlocksPerMultiprocessor</code> <strong>statically returns <code>1</code> for every <code>tcgen05</code> kernel</strong> — creating the widespread misconception (which fooled our own initial Explorer pass!) that <code>tcgen05</code> silicon is universally hard-capped to <code>1 CTA/SM</code> even with <code>relinquish_alloc_permit</code>.<br>
+      <strong>Live B300 silicon falsifies that claim completely:</strong> while kernels that <em>omit</em> <code>relinquish_alloc_permit</code> (including dead-branch <code>tcgen05.alloc</code>) ARE held to <code>1 CTA/SM</code>, executing <strong><code>tcgen05.relinquish_alloc_permit</code></strong> immediately releases the SM's VRC allocation permit and unlocks exact <strong><code>⌊512 / NCOLS⌋</code> live concurrent CTAs/SM</strong> — verified over a <code>3.0 ms</code> <code>%globaltimer</code> overlap window with disjoint per-CTA TMEM addresses (<strong><code>0</code> collisions</strong>), <strong><code>100%</code> bit-exact concurrent <code>STTM</code>/<code>LDTM</code> readback</strong>, and <strong><code>compute-sanitizer --tool memcheck = 0 errors</code></strong>! Even better, clustered <code>1CTA</code> AND <code>2CTA</code> kernels hit <strong><code>8 CTAs/SM</code> across <code>C = 2, 4, 8, 16</code></strong>, slashing B300's <code>C = 4 / 8 / 16</code> stranding from <code>10.81%–24.32%</code> all the way down to the irreducible domain-blacklist floor of <strong><code>4.05%–10.81%</code></strong>!
+    </p>
+  </div>
+
+  <table>
+    <thead>
+      <tr>
+        <th>B300 Configuration (<code>128t</code>, <code>18–20</code> regs, <code>8 B</code> SMEM, <code>0</code> Spills)</th>
+        <th class="num">Static API</th>
+        <th class="num">Cluster <code>C</code></th>
+        <th class="num"><strong>Live Peak CTAs (<code>/SM</code>)</strong></th>
+        <th class="num"><strong>Max Conc./SM</strong></th>
+        <th class="num">Unique <code>tmem_addr</code>/SM</th>
+        <th>Live <code>STTM</code>/<code>LDTM</code> &amp; Collisions</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>1CTA</code> min-32 cols <strong>WITHOUT</strong> <code>relinquish</code></td>
+        <td class="num"><code>1</code></td>
+        <td class="num">—</td>
+        <td class="num"><code>148</code> (<code>1.00/SM</code>)</td>
+        <td class="num"><code>1</code></td>
+        <td class="num"><code>1</code></td>
+        <td>Baseline un-relinquished cap (<code>coll = 0</code>)</td>
+      </tr>
+      <tr>
+        <td><code>1CTA</code> dead-branch <code>tcgen05.alloc</code></td>
+        <td class="num"><code>1</code></td>
+        <td class="num">—</td>
+        <td class="num"><code>148</code> (<code>1.00/SM</code>)</td>
+        <td class="num"><code>1</code></td>
+        <td class="num"><code>1</code></td>
+        <td>Static ELF attr caps live SM unless relinquished</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>1CTA + relinquish_alloc_permit</code> (<code>32 cols</code>, <code>16×</code>)</strong></td>
+        <td class="num"><code>1</code> <em>(wrong!)</em></td>
+        <td class="num">—</td>
+        <td class="num"><strong><code>2,368</code> (<code>16.00/SM</code>)</strong></td>
+        <td class="num"><strong><code>16</code></strong></td>
+        <td class="num"><strong><code>16</code></strong></td>
+        <td><strong><code>2,368 / 2,368</code> bit-exact OK · <code>0</code> collisions!</strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>1CTA + relinquish_alloc_permit</code> (<code>64 cols</code>, <code>10×</code>)</strong></td>
+        <td class="num"><code>1</code></td>
+        <td class="num">—</td>
+        <td class="num"><strong><code>1,184</code> (<code>8.00/SM</code>)</strong></td>
+        <td class="num"><strong><code>8</code></strong></td>
+        <td class="num"><strong><code>8</code></strong></td>
+        <td><strong><code>1,480 / 1,480</code> OK · <code>0</code> collisions</strong></td>
+      </tr>
+      <tr>
+        <td><code>1CTA + relinquish_alloc_permit</code> (<code>128 cols</code> / <code>256 cols</code> / <code>512 cols</code>)</td>
+        <td class="num"><code>1</code></td>
+        <td class="num">—</td>
+        <td class="num"><code>592</code> (<code>4/SM</code>) · <code>296</code> (<code>2/SM</code>) · <code>148</code> (<code>1/SM</code>)</td>
+        <td class="num"><code>4 / 2 / 1</code></td>
+        <td class="num"><code>4 / 2 / 1</code></td>
+        <td>Exact <code>⌊512 / NCOLS⌋</code> · <code>100%</code> OK · <code>0</code> collisions</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>1CTA + relinquish</code> (<code>32 cols</code>, Clustered <code>C = 2/4/8/16</code>)</strong></td>
+        <td class="num"><code>1</code></td>
+        <td class="num"><code>2/4/8/16</code></td>
+        <td class="num"><strong><code>1,184 / 1,124 / 1,016 / 896</code></strong></td>
+        <td class="num"><strong><code>8 / 8 / 8 / 8</code></strong></td>
+        <td class="num"><strong><code>8 / 8 / 8 / 8</code></strong></td>
+        <td><strong><code>100%</code> OK · <code>0</code> collisions · <code>memcheck = 0 err</code></strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>2CTA + relinquish</code> (<code>32 cols</code>, Clustered <code>C = 2/4/8/16</code>)</strong></td>
+        <td class="num"><code>1</code></td>
+        <td class="num"><code>2/4/8/16</code></td>
+        <td class="num"><strong><code>1,184 / 1,128 / 1,016 / 896</code></strong></td>
+        <td class="num"><strong><code>8 / 8 / 8 / 8</code></strong></td>
+        <td class="num"><strong><code>8 / 8 / 8 / 8</code></strong></td>
+        <td><strong><code>100%</code> OK · <code>0</code> collisions · <code>memcheck = 0 err</code></strong></td>
+      </tr>
+      <tr>
+        <td><code>2CTA + relinquish</code> (<code>128 cols</code> / <code>256 cols</code>, <code>C = 2</code>)</td>
+        <td class="num"><code>1</code></td>
+        <td class="num"><code>2</code></td>
+        <td class="num"><code>572</code> (<code>3.86/SM</code>) / <code>296</code> (<code>2.00/SM</code>)</td>
+        <td class="num"><code>4 / 2</code></td>
+        <td class="num"><code>4 / 2</code></td>
+        <td><code>592 / 592</code> &amp; <code>296 / 296</code> OK · <code>0</code> collisions</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>Exact <code>0.000c</code>-RMSE Intra-Cluster DSMEM GPC-Hub Star Law (SM120 Two-Rail Discovery vs B300)</h3>
+  <p>
+    Measuring full serialized <code>ld.shared::cluster</code> pointer-chase latency matrices across <strong>all 12 SM120 GPCs</strong> (<code>2,400</code> off-diagonal pairs across 10 <code>C = 16</code> GPCs + <code>2,184</code> pairs across 12 <code>C = 14</code> GPCs, zero-loop 64-bit <code>mapa.u64</code> differential <code>(512 − 256)/256</code>) and <strong>all 7 B300 <code>C = 16</code> GPCs</strong> (zero-<code>IADD3</code> differential) reveals that intra-cluster DSMEM on BOTH Blackwell architectures is a <strong>pure central GPC-hub star with ZERO TPC-pair shortcut</strong>:
+  </p>
+  <ul>
+    <li><strong>NEW SM120 Discovery — Exact Symmetric <code>0.000000c</code> Star Law &amp; Two 4-TPC Rails:</strong> Every single one of all 12 GPCs on GPU 4 obeys <code>L(i, j) = d(i) + d(j)</code> with <strong><code>RMSE = 0.000000 cycles</code></strong>, <strong><code>max |err| = 0.000000c</code></strong>, <strong><code>max |M[i,j] − M[j,i]| = 0.000000c</code></strong>, and <strong><code>0.000000c</code> TPC-pair residual</strong>! Pure differential silicon latencies: <code>self = 39.0000c</code>, remote <code>mean = 190.3750c</code> spanning <strong><code>152.0000c</code> (<code>sm 168 ↔ 169</code>) to <code>230.0000c</code> (<code>sm 4 ↔ 5</code>)</strong> — a massive <strong><code>78.0000c</code> (<code>51.3%</code>) intra-GPC wire-delay gradient (<code>1.63×</code> steeper than B300!)</strong>. The solved hub distances X-ray GB202's exact physical GPC floorplan into two symmetric 4-TPC rails stepping <code>−10..−13c/TPC</code> toward the hub: <strong>Rail A (<code>TPC 0→3</code>):</strong> <code>d(4,5) = 115.5, 114.5c → d(28,29) = 103.5c → d(52,53) = 93.5, 92.5c → d(76,77) = 80.5c</code>; <strong>Rail B (<code>TPC 4→7</code>):</strong> <code>d(100,101) = 108.5, 109.5c → d(124,125) = 97.5, 98.5c → d(148,149) = 86.5c → d(168,169) = 75.5, 76.5c</code>. Both harvested 14-SM GPCs (<code>Domains 0 &amp; 1</code>) are missing the exact farthest-out TPC (<code>TPC 0: 115.5/114.5c</code>)!</li>
+    <li><strong>B300 All-7-GPC Refinement — Directional Asymmetry &amp; <code>50.04c</code> Die-1 Span:</strong> On B300 <code>CL0</code> (Die 0, <code>SM 2..109</code>), <code>L(i, j) = d_tx(i) + d_rx(j)</code> fits with <strong><code>RMSE = 0.00000c</code> (concurrent) / <code>0.01661c</code> (isolated)</strong>, <code>self = 32.31c</code>, remote <code>mean = 204.89c [182.30..225.09]</code> (<code>42.79c</code> span), and <strong><code>pair_res = +0.00000..+0.00124c</code> (ZERO TPC shortcut)</strong>. Across <code>CL1..CL6</code>, <code>RMSE = 0.310–0.334c</code> (<code>pair_res = −0.11c</code>), with Die-1's 20-SM domain <code>CL4 (SM 10..117)</code> reaching a <strong><code>50.04c</code> span (<code>182.30–232.34c</code>)</strong>. Unlike SM120's exact <code>0.0000c</code> symmetry, B300 exhibits genuine <strong><code>1.78–2.03c</code> directional <code>|M[i,j] − M[j,i]|</code> asymmetry</strong>.</li>
+  </ul>
+
+  <figure>
+    <img src="../assets/figs/fig1_cluster_domains_dsmem_star_and_relinquish_unlock.png" alt="Panel A1: Silent SM stranding across C=1..16 for B300 B=1, B300 B=8 (+relinquish_alloc_permit), and SM120 B=1. Panel A2: Disjoint physical cluster domains and blacklists (B300 11 domains vs SM120 10x16+2x14). Panel B1: Exact 0.000c-RMSE DSMEM GPC-hub star gradient across SM120 two 4-TPC rails vs B300 span. Panel B2: Live B300 tcgen05.relinquish_alloc_permit concurrency unlock from 1 to 16 CTAs/SM (8/SM clustered)">
+    <figcaption><strong>Figure 1.</strong> <em>Left (A1 &amp; A2):</em> Exact silent SM stranding across <code>C = 1..16</code> (<code>0/32</code> residual on both chips) and physical domain layout showing permanent blacklists: B300's 3×2-SM orphan domains <code>SM 142..147</code> (<code>0/6,000</code> hits at <code>C ≥ 3</code>), Die-1 <code>D1-G0</code> (<code>16</code> dead SMs at <code>C ≥ 11</code>), and SM120's 2×14-SM harvested GPCs <code>Dom 0 &amp; 1</code> (<code>0/32,000</code> hits at <code>C = 15, 16</code>). Enabling <code>B = 8</code> via <code>relinquish_alloc_permit</code> (green dashed curve) collapses B300 <code>C = 4/8/16</code> stranding from <code>10.8–24.3%</code> down to <code>4.05–10.81%</code>. <em>Right (B1 &amp; B2):</em> Exact <code>0.000c</code>-RMSE DSMEM GPC-hub star gradient exposing SM120's two symmetric 4-TPC rails (<code>78.0c / 51.3%</code> span = <code>1.63×</code> steeper than B300's <code>50.0c</code>, zero TPC shortcut, missing <code>TPC 0</code> in <code>Dom 0 &amp; 1</code>), and live B300 <code>%globaltimer</code> proof falsifying the <code>1 CTA/SM</code> cap (<code>1 → 16 CTAs/SM</code> non-cluster, <code>8 CTAs/SM</code> clustered <code>1CTA</code> &amp; <code>2CTA</code>, <code>0</code> collisions).</figcaption>
+  </figure>
+
+  <h2><span class="idx">03</span> <code>cta_group::2</code> Pair-Bus Tax (<code>+3.60 W</code>), <code>1,100 W</code> TDP Precision Cliff (<code>2.42×</code>) &amp; Stretcher Knee</h2>
+  <p>
+    Paired Tensor Core execution (<code>tcgen05.mma.cta_group::2</code>) halves each CTA's <code>B</code>-operand SMEM footprint by shipping half of <code>B</code> over the TPC pair bus between two peer SMs. Does that cross-SM transfer save energy, or pay an interconnect tax? We ran <strong>77 SOLO B300 NVML windows</strong> (<code>dur_s ≥ 6.99 s</code>, <code>max |PollW − EngW| = 0.98% ≤ 1.5%</code>, <code>0</code> spills, <code>7/7</code> bit-exact smoke + <code>compute-sanitizer memcheck = 0 errors</code>, exact full-bit PRNG <strong><code>δ_XOR = 0.4985</code> BF16 / <code>0.4999</code> FP8 / <code>0.5007</code> NVFP4</strong>, exact two-sided Student's <code>t</code>) across both a <code>2×2</code> iso-clock entropy factorial (<code>64</code> SMs, <code>2,032 MHz</code>) and full-chip <code>1,100 W</code> TDP (<code>148</code> SMs):
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Regime (<code>1CTA 128×256</code> vs <code>2CTA 256×256</code> unless noted)</th>
+        <th class="num">Pairs (<code>n</code>)</th>
+        <th class="num"><code>1CTA</code> <code>PollW</code> (<code>EngW</code>)</th>
+        <th class="num"><code>2CTA</code> <code>PollW</code> (<code>EngW</code>)</th>
+        <th class="num"><strong><code>ΔPollW</code> (<code>t</code>, exact <code>p_t</code>)</strong></th>
+        <th><code>ΔEngW</code> / Hardware Takeaway</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>AB_zero</code> (<code>A = 0, B = 0</code> · <code>64</code> SMs, <code>2,032 MHz</code>)</td>
+        <td class="num"><code>3</code></td>
+        <td class="num"><code>395.48</code> (<code>394.90</code>)</td>
+        <td class="num"><code>395.21</code> (<code>395.73</code>)</td>
+        <td class="num"><code>−0.27 W</code> (<code>p = 0.648</code>)</td>
+        <td><code>+0.83 W</code> (<code>p = 0.607</code>) — exact zero-entropy tie</td>
+      </tr>
+      <tr>
+        <td><code>A_only</code> (<code>A = PRNG, B = 0</code> · <code>64</code> SMs)</td>
+        <td class="num"><code>3</code></td>
+        <td class="num"><code>405.64</code> (<code>404.98</code>)</td>
+        <td class="num"><code>405.66</code> (<code>405.07</code>)</td>
+        <td class="num"><code>+0.03 W</code> (<code>p = 0.963</code>)</td>
+        <td><code>+0.09 W</code> (<code>p = 0.863</code>) — <code>A</code> stays local (<code>+10.45 W</code>)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>B_only</code> (thermally-flat, <code>1.5 s</code> prewarm, <code>|ΔT| ≤ 0.6°C</code>)</strong></td>
+        <td class="num"><strong><code>4</code></strong></td>
+        <td class="num"><code>643.19</code> (<code>642.80</code>)</td>
+        <td class="num"><strong><code>646.68</code></strong> (<code>646.89</code>)</td>
+        <td class="num"><strong><code>+3.49 W</code> (<code>+8.42, p=0.00351</code>)</strong></td>
+        <td><code>EngW +4.09 W</code> (<code>p=0.298</code>); <code>4/4</code> pairs positive</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>B_only</code> (pooled, <code>8/8</code> <code>PollW</code> pairs positive!)</strong></td>
+        <td class="num"><strong><code>8</code></strong></td>
+        <td class="num"><code>642.90</code> (<code>642.85</code>)</td>
+        <td class="num"><strong><code>646.50</code></strong> (<code>645.86</code>)</td>
+        <td class="num"><strong><code>+3.60 W</code> (<code>+5.57, p=0.00084</code>)</strong></td>
+        <td><strong><code>+0.92 pJ/B</code></strong> shipped (<code>3.90 TB/s</code>); <code>EngW +3.01 W</code>*</td>
+      </tr>
+      <tr>
+        <td><code>AB_norm50</code> (matched <code>N = 256</code> · <code>64</code> SMs)</td>
+        <td class="num"><code>3</code></td>
+        <td class="num"><code>980.66</code> (<code>976.80</code>)</td>
+        <td class="num"><code>985.16</code> (<code>982.62</code>)</td>
+        <td class="num"><code>+4.50 W</code> (<code>p = 0.0540</code>)</td>
+        <td><code>EngW +5.82 W</code> (<code>p=0.066</code>); zero <code>2CTA</code> savings at <code>N=256</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>AB_norm50</code> (vs half-<code>N</code> <code>1CTA 128×128</code> · <code>64</code> SMs)</strong></td>
+        <td class="num"><strong><code>3</code></strong></td>
+        <td class="num"><code>994.63</code> (<code>990.73</code>)</td>
+        <td class="num"><strong><code>987.63</code></strong> (<code>988.61</code>)</td>
+        <td class="num"><strong><code>−7.00 W</code> (<code>−10.19, p=0.00949</code>)</strong></td>
+        <td><strong>ONLY real <code>2CTA</code> win</strong> (also <code>+0.51%</code> TF @ <code>1,100 W</code> TDP!)</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <em>*Pair-Bus Energy &amp; <code>EngW</code> Quantization Nuance:</em> In <code>B_only</code>, <code>cta_group::2</code> ships <code>32 pairs × 2 dirs × 4 KiB / 128c × 1.905 GHz = 3.90 TB/s</code> of <code>B</code>-operand traffic across the TPC pair bus (<code>7.80 TB/s</code> counting TX+RX) and burns <strong><code>+3.60 W</code> (<code>+0.92 pJ/B</code> shipped / <code>+0.46 pJ/B</code> TX+RX, <code>8/8</code> pairs positive including every reversed <code>BA</code> round where <code>2CTA</code> ran colder!)</strong>. Hardware <code>EngW</code> agrees in mean magnitude (<code>+3.01 W</code> pooled / <code>+4.09 W</code> flat, <code>6/8</code> positive), while B300's <code>~1 Hz</code> <code>TotalEnergyConsumption</code> boundary quantization (<code>±5 W</code> at <code>7 s</code>) inflates <code>EngW</code> variance (<code>p = 0.147</code>). Furthermore, <code>cta_group::2</code> fully preserves Blackwell's A-Stationary / B-Streaming datapath law (<a href="blackwell-a-stationary-b-streaming-transpose-and-special-value-physics.html">Note #029</a>): <code>ΔP_B = +251.10 W</code> vs <code>ΔP_A = +10.45 W</code> → <strong><code>24.0×</code> <code>PollW</code> (<code>26.7×</code> <code>EngW</code>) asymmetry</strong>!
+  </p>
+
+  <h3>Sustained Full-Entropy <code>1,100 W</code> TDP Precision Cliff &amp; Corrected <code>15/16</code> Stretcher Knee</h3>
+  <table>
+    <thead>
+      <tr>
+        <th>B300 Precision &amp; Regime (<code>δ_XOR = 0.500</code>, <code>n = 3</code> AB/BA)</th>
+        <th class="num"><code>1CTA / 2CTA</code> <code>EngW</code></th>
+        <th class="num"><strong><code>1CTA</code> TFLOPS (vs Peak)</strong></th>
+        <th class="num"><code>2CTA</code> TFLOPS (<code>p_t</code>)</th>
+        <th class="num"><strong><code>1CTA / 2CTA</code> <code>pJ/F</code></strong></th>
+        <th><strong>NVML / <code>f_eff</code> MHz (<code>clk_ratio r</code>)</strong></th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Iso-Clock <code>64</code> SMs · <code>BF16 / FP8 / NVFP4</code> (<code>N=256</code>)</td>
+        <td class="num"><code>977–983</code> / <code>1008–1010</code> / <code>768–777 W</code></td>
+        <td class="num"><code>997.7</code> / <code>1,995.2</code> / <code>3,993.5</code></td>
+        <td class="num"><code>997.7</code> / <code>1,995.4</code> / <code>3,993.8</code></td>
+        <td class="num"><code>0.98</code> / <code>0.51</code> / <code>0.19</code></td>
+        <td><code>2,032.0 / 1,904.5 MHz</code> (<strong><code>r = 0.9372–0.9374</code> ON</strong>)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>TDP <code>148</code> SMs · <code>BF16 N=256</code></strong></td>
+        <td class="num"><code>1,089.7 / 1,088.8 W</code></td>
+        <td class="num"><strong><code>1,684.1</code> (<code>−24.6%</code>)</strong></td>
+        <td class="num"><code>1,684.5</code> (<code>p = 0.792</code>)</td>
+        <td class="num"><code>0.647 / 0.646</code></td>
+        <td><code>1,417.2 / 1,402.4 MHz</code> (<strong><code>r = 0.9895</code> OFF</strong>)</td>
+      </tr>
+      <tr>
+        <td>TDP <code>148</code> SMs · <code>BF16 1CTA N=128 vs 2CTA N=256</code> (<code>n=2</code>)</td>
+        <td class="num"><code>1,089.6 / 1,081.0 W</code></td>
+        <td class="num"><code>1,673.3</code></td>
+        <td class="num"><strong><code>1,681.9</code> (<code>+0.51%, p=0.050</code>)</strong></td>
+        <td class="num"><code>0.651 / 0.643</code></td>
+        <td><code>1,404.6 / 1,390.2 MHz</code> (<code>r = 0.9897</code> OFF)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>TDP <code>148</code> SMs · <code>FP8 E4M3 N=256</code></strong></td>
+        <td class="num"><code>1,094.3 / 1,091.4 W</code></td>
+        <td class="num"><strong><code>3,311.5</code> (<code>−25.7%</code>)</strong></td>
+        <td class="num"><code>3,305.8</code> (<code>p = 0.293</code>)</td>
+        <td class="num"><code>0.330 / 0.330</code></td>
+        <td><code>1,376.9 / 1,369.4 MHz</code> (<strong><code>r = 0.9946</code> OFF</strong>)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>TDP <code>148</code> SMs · <code>NVFP4 N=256</code></strong></td>
+        <td class="num"><code>1,087.5 / 1,083.1 W</code></td>
+        <td class="num"><strong><code>8,002.1</code> (<code>−10.2%</code>)</strong></td>
+        <td class="num"><code>7,982.1</code> (<code>p = 0.137</code>)</td>
+        <td class="num"><strong><code>0.136 / 0.136</code></strong></td>
+        <td><code>1,682.7 / 1,653.9 MHz</code> (<strong><code>r = 0.9829</code> OFF!</strong>)</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    Under true full-bit <code>δ_XOR = 0.500</code> entropy at <code>1,100 W</code> TDP, <code>1CTA</code> and <code>2CTA</code> are strictly neutral at matched <code>N = 256</code> (<code>≤ 0.25%</code> TFLOPS, <code>≤ 0.16%</code> <code>pJ/F</code>, all <code>p ≥ 0.14</code>), while the sustained precision cliff widens dramatically relative to burst peaks (<code>2,234 / 4,457 / 8,910 TF</code>): <strong>FP8 collapses <code>−25.7%</code></strong> and <strong>BF16 collapses <code>−24.6%</code></strong>, whereas <strong>NVFP4 drops only <code>−10.2%</code> to <code>8,002.1 TFLOPS</code> (<code>0.1359 pJ/F</code>) — delivering <code>2.42×</code> sustained TFLOPS over FP8 (<code>2.43×</code> lower <code>pJ/F</code>) and <code>4.75×</code> over BF16 (<code>4.76×</code> lower <code>pJ/F</code>)!</strong> Crucially, this run also <strong>corrects B300's <code>15/16</code> clock-stretcher disengagement knee</strong> (<a href="b300-15-16-gpc-clock-stretcher-ce-l2-and-vmm.html">Note #016</a>, <a href="b300-tcgen05-ur-up-latency-y1-s12-collapse-and-physopt-superopt.html">Note #032</a>): at <code>2,032 MHz</code> iso-clock all three lock to <code>r = 0.9372–0.9374</code>, whereas under full-entropy TDP <strong>ALL THREE — including NVFP4 at <code>1,683 MHz</code> (<code>r = 0.9829</code>) — disengage</strong>, tightly bracketing B300's stretcher DVFS knee at <strong><code>~1,690–1,790 MHz</code></strong> (higher than earlier <code>~1,600 MHz</code> estimates from lower-entropy <code>1,791 MHz</code> runs where NVFP4 stayed engaged at <code>r = 0.944</code>).
+  </p>
+
+  <div class="callout amber">
+    <div class="callout-title">P0 Hazard — <code>cta_group::2</code> Peer-<code>sB</code> WAR Heisenbug (<code>200/200</code> Bare-Metal, <code>0/200</code> Under <code>memcheck</code>!)</div>
+    <p>
+      Because CTA 0 issues <code>tcgen05.mma.cta_group::2</code> asynchronously while hardware reads CTA 1's shared-memory <code>sB1</code> tile across the TPC pair bus, overwriting <code>sB1</code> on CTA 1 without a <code>tcgen05.commit.cta_group::2.multicast</code> completion barrier triggers a textbook <strong>P0 WAR Heisenbug</strong>. On an 8-MMA <code>256×256</code> BF16 probe, unsynchronized Rank-1 <code>sB1</code> zeroing silently corrupts <strong><code>200 / 200</code> trials</strong> on bare metal (<code>D[0, 128] = 0.0</code> vs expected <code>48.0</code>), yet <strong>vanishes completely to <code>0 / 200</code> corrupt (<code>0</code> errors) under <code>compute-sanitizer --tool memcheck</code></strong> due to instrumentation timing perturbation! Legal <code>tcgen05.commit.cta_group::2.multicast</code> yields <code>0 / 200</code> errors on bare metal (<code>D[0, 128] = 48.0, D[0, 0] = 32.0</code>).
+    </p>
+  </div>
+
+  <h2><span class="idx">04</span> <code>UMEMSETS.64</code> (Exact <code>64.000 B/cy</code>, Arbiter Masking &amp; Trap <code>715</code>) and <code>STAS.128</code> Cross-SKU Split</h2>
+  <p>
+    Blackwell adds dedicated uniform asynchronous SMEM-zeroing (<code>st.bulk.weak.shared::cta</code> → <code>UMEMSETS.64</code>, opcode <code>0x3cb</code>) and cluster async stores (<code>st.async.shared::cluster</code> → <code>STAS.{32,64,128}</code>). Blind differential auditing on both GPUs caught two subtle throughput artifacts, an unexpected hardware SMEM-arbiter locking behavior, and a sharp architectural divergence between B300 and SM120:
+  </p>
+  <ul>
+    <li><strong><code>UMEMSETS.64</code> Throughput Corrected to Exact <code>64.000 B/cy/SM</code> (+ B300 <code>16</code>-Op Async FIFO):</strong> Unrolled differential sweeps prove exact <strong><code>64.000 B/cy/SM</code></strong> (<code>64 KiB = 1,024.000c</code>, <code>32 KiB = 511.984c</code>, <code>16 KiB = 256.000c</code>, <code>4 KiB = 63.984c</code>) on BOTH SM120 (<strong><code>34.42 TB/s</code></strong> chip-wide across <code>188</code> SMs) and B300 (<strong><code>19.22 TB/s</code></strong> across <code>148</code> SMs). Prior <code>66.6 / 66.3 B/cy</code> figures were undrained async-tail artifacts (<code>24/25 × 1,024 = 983.04c</code> on SM120; on B300, a newly discovered <strong><code>~16–18</code>-entry hardware async FIFO</strong> issuing at <code>28.00c/op</code> flat for <code>reps = 1..16</code> inflated short-rep <code>reps = 25</code> timing to <code>22/25 × 1,024</code>!).</li>
+    <li><strong>P0 Cross-Warp Torn Reads &amp; Crucial <code>BAR.SYNC</code> Arbiter-Masking Qualification:</strong> In unsynchronized cross-warp races, <strong>B300 consumer <code>LDS</code> never stalls (<code>102–103c</code>)</strong> and captures <strong><code>100 / 100</code> deterministic torn reads across the entire <code>1,024c</code> sweep</strong> (<code>[0AAAAAAA] → [00000AAA]</code>), whereas <strong>SM120</strong> exposes a narrow pre-arbiter torn window (<strong><code>99 / 100</code></strong> torn <code>[0AAAAAAA]</code>, <code>lds = 71c</code> zero stall at <code>skew = +31c</code>) before acquiring SM120's SMEM arbiter at <code>t ≈ 45–60c</code>. Crucially, on <strong>BOTH</strong> chips, <strong><code>__syncthreads()</code> alone (<code>BAR.SYNC</code>) does NOT drain <code>UMEMSETS.64</code></strong> (<code>skew = +54..+93c</code> SM120, <code>+160.0c</code> for both <code>64K</code> and <code>128K</code> on B300), yet arms the hardware SMEM arbiter to stall ALL post-<code>BAR.SYNC</code> <code>LDS</code> — stalling even <strong>disjoint SMEM outside <code>[0..64K)</code> at <code>64K+68B</code> by <code>1,035c</code> (SM120) / <code>1,015c</code> (B300)!</strong> That hardware arbiter lock masks <code>0/3,000</code> (SM120) and <code>0/2,000</code> (B300) torn <code>LDS</code>, WAW <code>STS</code> (<code>0/200</code>), and TMA stores (<code>0/100</code>) by stalling consumers; <strong><code>fence.proxy.async.shared::cta</code> (<code>FENCE.VIEW.ASYNC.S</code>) + <code>__syncthreads()</code> remains strictly mandatory</strong> for PTX legality and shifts the <code>~1,024c</code> wait cleanly onto the producer warp (<code>skew = +1,130c</code>, consumer <code>lds = 96–125c</code>).</li>
+    <li><strong>Universal NVML Energy Inversion &amp; Raw-SASS Trap <code>715</code>:</strong> Across <code>≥ 7.20 s</code> interleaved AB/BA windows, <code>UMEMSETS.64</code> cuts power dramatically (<strong><code>−71.2 to −117.1 W</code></strong> on SM120, <code>p ≤ 0.00072</code>; <strong><code>−40.20 W</code></strong> on B300, <code>p = 0.00090</code>) and wins dynamic energy per byte (<strong><code>2.729</code> vs <code>2.997 pJ_dyn/B</code> <code>[−8.95%, p=0.0083]</code></strong> SM120; <strong><code>1.746</code> vs <code>2.001 pJ_dyn/B</code> <code>[−12.74%, p=0.0154]</code></strong> B300), while 8-warp <code>STS.128</code> runs <code>2×</code> faster and wins synchronous <strong><code>pJ_total/B</code> by <code>−19.1%..−23.8%</code></strong> on SM120 (<code>5.323 / 5.014</code> vs <code>6.582 pJ/B</code>) and <strong><code>−40.4%</code></strong> on B300 (<code>8.696</code> vs <code>14.584 pJ/B</code>, <code>p = 2.93e-5</code>). Using <code>fork()</code>-isolated <code>cubit</code>-patched cubins with live observable local-<code>UMOV</code> positive controls passing on both chips, we proved unconditional <strong><code>CUDA_ERROR_ILLEGAL_INSTRUCTION (715)</code></strong> for remote-CTA DSMEM (<code>0x01000400</code>, 1-bit delta), non-<code>URZ</code> nonzero (<code>UR5 ≠ 0</code>), AND <strong>non-<code>URZ</code> zero (<code>UR6 = 0x0</code>)</strong> — proving a hardwired decode-time trap on <code>bits[39:32] != 0xff</code>!</li>
+  </ul>
+
+  <h3><code>STAS.{32,64,128}</code> Cross-SKU Divergence: B300 Real Win vs SM120 NULL <code>pJ/B</code> &amp; <code>11.4 B/cy</code> GPC Cap</h3>
+  <table>
+    <thead>
+      <tr>
+        <th><code>STAS</code> vs Optimal <code>SYNC_STS</code> Metric (<code>bad = 0</code>)</th>
+        <th class="num"><strong>HGX B300 (<code>74</code> <code>C=2</code> pairs, <code>148</code> SMs)</strong></th>
+        <th class="num"><strong>RTX PRO 6000 SM120 (<code>94</code> <code>C=2</code> pairs, <code>188</code> SMs)</strong></th>
+        <th>Cross-SKU Hardware Law</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl2">
+        <td><strong>One-Way Latency <code>STAS.{32,64,128}</code></strong></td>
+        <td class="num"><strong><code>279.60 / 287.09 / 292.99c</code></strong> (<code>26c</code> span)</td>
+        <td class="num"><strong><code>247.95 / 252.55 / 257.66c</code></strong> (<code>39–48c</code> span)</td>
+        <td><strong><code>1.88–1.94×</code></strong> (B300) / <strong><code>2.20–2.24×</code></strong> (SM120) vs opt <code>SYNC_STS</code>!</td>
+      </tr>
+      <tr>
+        <td>One-Way Optimal <code>SYNC_STS.{32,64,128}</code> (no extra fence)</td>
+        <td class="num"><code>541.09 / 543.43 / 549.33c</code> (<code>48c</code> span)</td>
+        <td class="num"><code>555.09 / 559.09 / 565.51c</code> (<code>117c</code> span)</td>
+        <td>Strawman <code>+fence.sc.cluster</code>: <code>822.3c</code> B300 / <code>838.7c</code> SM120</td>
+      </tr>
+      <tr>
+        <td>Isolated <code>1</code>-Pair Unidir / Bidir BW (<code>STAS.128</code> vs <code>SYNC</code>)</td>
+        <td class="num">— (full-chip <code>15.635</code> vs <code>14.955 B/cy</code>)</td>
+        <td class="num"><code>2.12 == 2.12 B/cy</code> (<code>4.24</code> bidir, <code>1w..8w</code> flat)</td>
+        <td>SM120 chip-wide drops <code>−31.0%</code> → <code>1.462 B/cy</code> (<strong><code>11.4 B/cy/GPC</code> cap</strong>)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>Chip-Wide Sustained <code>STAS.128</code> vs Opt <code>SYNC_STS.128</code></strong></td>
+        <td class="num"><strong><code>2.351</code> vs <code>2.249 TB/s</code> (<code>+4.55%, p=0.00019</code>)</strong></td>
+        <td class="num"><code>0.385</code> vs <code>0.385 TB/s</code> (<code>6.0×</code> below B300!)</td>
+        <td>Anti-strawman B300 win (<code>+4.55%</code>, correcting <code>+11.4%</code>!)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>NVML Total Energy (<code>pJ_total / B</code> · <code>pJ_dyn / B</code>)</strong></td>
+        <td class="num"><strong><code>135.91</code> vs <code>139.98</code> (<code>−2.91%, p=0.00108</code>)</strong></td>
+        <td class="num"><strong><code>440.93</code> vs <code>436.84</code> (<code>+0.94%, p=0.095</code> NULL!)</strong></td>
+        <td><strong>B300 wins <code>−2.91% pJ_tot</code></strong> (<code>pJ_dyn +2.33%</code>); <strong>SM120 is NULL!</strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2><span class="idx">05</span> TMEM Async Engines (<code>UTCCP</code>, <code>UTCSHIFT</code>, <code>UTCATOMSWS</code>), <code>UBLKPF.L2</code> 10-Op FIFO &amp; <code>UCGABAR.relaxed</code></h2>
+  <p>
+    Completing our untouched async ISA atlas across B300's Tensor Memory engines (<code>UTCCP</code>, <code>UTCSHIFT.DOWN</code>, <code>UTCATOMSWS</code>), L2 bulk prefetch (<code>UBLKPF.L2</code>), and hardware cluster barriers (<code>UCGABAR_ARV/WAIT</code>) exposed three major Red-Team corrections alongside certified throughput and energy crowns:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Async ISA Engine / Kernel (<code>148</code> SMs B300 · <code>188</code> SMs SM120)</th>
+        <th class="num">Diff. Rate / Latency</th>
+        <th class="num"><strong>Chip BW (<code>TB/s</code>)</strong></th>
+        <th class="num"><code>EngW</code></th>
+        <th class="num"><strong><code>pJ_tot / B</code></strong></th>
+        <th class="num"><strong><code>pJ_dyn / B</code></strong></th>
+        <th>Certified Silicon Law &amp; Red-Team Correction</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl2">
+        <td><strong>B300 4-Warp <code>STTM.32x32b.x4</code></strong></td>
+        <td class="num"><code>2.63c</code> iso / <code>667.8 B/cy</code></td>
+        <td class="num"><strong><code>200.784</code></strong></td>
+        <td class="num"><code>507.7 W</code></td>
+        <td class="num"><strong><code>2.529</code></strong></td>
+        <td class="num"><code>1.299</code></td>
+        <td><strong><code>6.73×</code> cheaper</strong> than <code>UTCCP.128x256b</code> (<code>p=6.84e-6</code>)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>B300 <code>UTCSHIFT.DOWN</code> (<code>1CTA</code> / <code>2CTA</code>)</strong></td>
+        <td class="num"><code>11.96c / 11.95c</code> (<code>340.9 B/cy</code>)</td>
+        <td class="num"><strong><code>102.517</code></strong></td>
+        <td class="num"><code>344.2 W</code></td>
+        <td class="num"><strong><code>3.358</code></strong></td>
+        <td class="num"><strong><code>0.950</code></strong></td>
+        <td><strong>Lowest <code>pJ_dyn/B</code> on Blackwell!</strong> (cf. <a href="b300-ozaki-fp64-collapse-stripped-engines-and-mufu.html">Note #018</a>)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>B300 <code>UTCCP.32x128b.wx4</code></strong></td>
+        <td class="num"><code>8.01c</code> (<code>255.7 B/cy</code>)</td>
+        <td class="num"><strong><code>76.874</code></strong></td>
+        <td class="num"><code>461.2 W</code></td>
+        <td class="num"><strong><code>5.999</code></strong></td>
+        <td class="num"><code>2.789</code></td>
+        <td><strong>Exact <code>4.00×</code> BW &amp; <code>2.84×</code> cheaper</strong> vs <code>.128x256b</code> (<code>p=4.04e-6</code>)</td>
+      </tr>
+      <tr>
+        <td>B300 <code>UTCCP.128x256b</code> (<code>1CTA</code> / <code>2CTA</code>)</td>
+        <td class="num"><code>64.02c / 63.95c</code> (<code>63.9 B/cy</code>)</td>
+        <td class="num"><code>19.222</code></td>
+        <td class="num"><code>326.9 W</code></td>
+        <td class="num"><code>17.007</code></td>
+        <td class="num"><code>4.168</code></td>
+        <td><strong><code>50.0%</code> <code>UTCHMMA</code> overlap @ <code>N=256</code>!</strong> (<code>0%</code> @ <code>N=64,128</code>) · P0 RAW</td>
+      </tr>
+      <tr>
+        <td>B300 <code>UMEMSETS.64</code> vs 8w <code>STS.128</code> (sync)</td>
+        <td class="num"><code>1,024.0c</code> (<strong><code>64.000 B/cy</code></strong>)</td>
+        <td class="num"><code>19.223</code> vs <code>36.860</code></td>
+        <td class="num"><code>280.4</code> vs <code>320.6</code></td>
+        <td class="num"><code>14.584</code> vs <code>8.696</code></td>
+        <td class="num"><strong><code>1.746</code></strong> vs <code>2.001</code></td>
+        <td><code>16</code>-op B300 FIFO (<code>28c/op</code>); <code>−12.7% pJ_dyn</code> / <code>+67.7% pJ_tot</code></td>
+      </tr>
+      <tr>
+        <td>SM120 <code>UMEMSETS.64</code> vs 8w <code>STS.128</code> (pure)</td>
+        <td class="num"><code>1,024.0c</code> (<strong><code>64.000 B/cy</code></strong>)</td>
+        <td class="num"><code>34.421</code> vs <code>68.536</code></td>
+        <td class="num"><code>226.6</code> vs <code>343.6</code></td>
+        <td class="num"><code>6.582</code> vs <code>5.014</code></td>
+        <td class="num"><strong><code>2.729</code></strong> vs <code>2.997</code></td>
+        <td><code>−117.1 W</code> (<code>p=0.00042</code>); <code>−8.95% pJ_dyn</code> / <code>+31.3% pJ_tot</code></td>
+      </tr>
+      <tr>
+        <td>B300 <code>UTCATOMSWS</code> (<code>1CTA</code> 1w→8w · <code>2CTA</code>)</td>
+        <td class="num"><code>488.1→62.38c</code> · <code>643/725c</code></td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td><code>1CTA</code> <strong><code>7.83×</code></strong> scaling; <code>2CTA</code> <code>+32..48%</code>; <strong>P0 <code>2CTA</code> multi-warp Trap <code>719</code></strong>; SM120 <strong>Trap <code>715</code></strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <ul>
+    <li><strong><code>UTCCP</code> Overlap Correction &amp; P0 RAW Corruption:</strong> Concurrent <code>UTCCP(w4) + LDTM/STTM(w0..3)</code> achieves <strong><code>91.9%–100.2%</code> overlap</strong> (<code>+2.17c / −0.08c</code>), and <code>UTCCP.128x256b + UTCHMMA</code> has <code>0.0%</code> overlap at <code>N = 64</code> (<code>112.02c</code>) and <code>N = 128</code> (<code>128.02c</code>) — <strong>but achieves exact <code>50.0%</code> overlap (<code>−32.0c</code>: <code>160.02c</code> vs <code>192.03c</code>) at <code>N = 256</code> (<code>128×256×16</code> BF16)!</strong> Missing <code>tcgen05.commit</code> (<code>UTCBAR</code>) between <code>4× UTCCP</code> and <code>LDTM</code> (using only <code>__syncthreads()</code>) causes <strong><code>200 / 200</code> silent RAW corruption</strong> (<code>first_bad_tid = 32: got 0xdead0020 vs exp 0xcafe0000</code>; <code>0/200</code> with <code>commit</code>).</li>
+    <li><strong><code>UBLKPF.L2</code> <code>14.9×</code> Sustained Speedup FALSIFIED — <code>10</code>-Op Burst FIFO + Exact <code>128.000 B/cy</code> (<code>1.00×</code>) Drain &amp; Home-Die-Only L2 Law:</strong> Sweeping isolated back-to-back <code>64 KiB</code> <code>UBLKPF.L2</code> ops across <code>reps = 1..128</code> proves B300 has a <strong><code>10</code>-entry hardware burst FIFO</strong> (<code>27.00c/op</code> flat for <code>reps = 1..10</code>, vs SM120's <code>~1</code>-entry FIFO), but fills at <code>reps = 12</code> (<code>1,177c</code>) and <strong>backpressures to exact <code>128.000 B/cy</code> (<code>512.000c/op</code> @ <code>64 KiB</code>, <code>128.000c</code> @ <code>16 KiB</code>, <code>32.000c</code> @ <code>4 KiB</code>) — <code>1.00×</code> identical sustained drain to SM120</strong> (which stays invariant to <code>0.00c</code> under SM clock drop <code>2,862 → 2,798 MHz</code>, proving SM-clock pacing at 1× <code>128 B</code> line/cycle)! Per-line (<code>512 × 128 B</code>) dual-die classification confirms B300's <strong>Home-Die-Only L2 Allocation Law</strong> (compare <code>UTMAPF</code> in <a href="blackwell-tma-oob-bypass-home-die-utmapf-and-swizzle-traps.html">Note #022</a>): on a <code>4 KiB</code>-striped <code>64 KiB</code> buffer (<code>256</code> Die-0 + <code>256</code> Die-1 lines), a Die-0 SM warms Die-0 lines to local L2 (<code>639.8 → 293.9c</code>, <code>−54.1%</code>) while Die-1 lines land strictly in <em>remote</em> Die-1 L2 (<code>1,045.7 → 681.6c</code>, ZERO local L2 allocation; symmetric on Die-1 SM: <code>661.9 → 302.6c</code> local, <code>1,043.7 → 690.4c</code> remote; SM120 Cold-DRAM→L2 drops <code>867.52 → 369.95c</code>, <code>−57.4%</code>).</li>
+    <li><strong><code>UCGABAR_ARV/WAIT</code> vs <code>.relaxed</code> (<code>3.08–3.67×</code>) &amp; Identical Dual-Arch SASS Correction:</strong> Hardware cluster barriers scale <code>O(1)</code> across <code>C = 2..16</code>: B300 drops from <code>381.1 / 363.1 / 386.1 / 391.1c</code> to <strong><code>117.0 / 99.0 / 122.0 / 127.0c</code></strong> (<strong><code>3.26× / 3.67× / 3.17× / 3.08×</code></strong>, exact <strong><code>−264.14c</code></strong> drop, <strong><code>45.42×</code> faster than SW DSMEM mbarrier <code>5,768.9c</code></strong> @ <code>C = 16</code>), hiding <code>100%</code> of <code>~48–68c</code> (<code>10–15</code> dependent <code>FFMA</code>s) between <code>arrive.relaxed</code> and <code>wait</code>! SM120 drops from <code>408.7–417.6c</code> to <strong><code>123.28c</code> (<code>C = 2,4,8</code>) / <code>126.29c</code> (<code>C = 16</code>)</strong> — <strong><code>3.31–3.32×</code> faster</strong> (<code>−285.5..−291.3c</code>, <strong><code>43.10×</code> faster than SW mbarrier <code>5,443.1c</code></strong>, hiding <code>~67c</code> = <code>15</code> <code>FFMA</code>s). Critically, <code>cuobjdump -sass</code> on BOTH <code>sm_103a</code> (CUDA 13.3) and <code>sm_120a</code> (CUDA 13.2) disproves the claim that <code>.relaxed</code> skips <code>CCTL.IVALL</code>:</li>
+  </ul>
+
+<pre><span class="cm">// Exact cuobjdump -sass on BOTH B300 (sm_103a, CUDA 13.3) &amp; SM120 (sm_120a, CUDA 13.2):</span>
+<span class="kw">/* Full barrier.cluster.arrive.aligned + wait.aligned (363–391c B300 | 409–418c SM120): */</span>
+  <span class="rd">ERRBAR ;</span>
+  <span class="rd">CGAERRBAR ;</span>
+  UCGABAR_ARV ;
+  ...
+  UCGABAR_WAIT ;
+  <span class="am">CCTL.IVALL ;</span>
+
+<span class="kw">/* Relaxed barrier.cluster.arrive.relaxed.aligned + wait.aligned (99–127c B300 | 123–126c SM120): */</span>
+  <span class="hi">UCGABAR_ARV ;</span>        <span class="cm">/* Skips ERRBAR + CGAERRBAR ONLY (-264.1c B300 | -286..-291c SM120) */</span>
+  ...                  <span class="cm">/* 100% hidden split-phase FFMA window: ~48-68c B300 | ~67c SM120    */</span>
+  <span class="hi">UCGABAR_WAIT ;</span>
+  <span class="am">CCTL.IVALL ;</span>         <span class="cm">/* STILL UNCONDITIONALLY EMITTED after UCGABAR_WAIT!                 */</span></pre>
+
+  <figure>
+    <img src="../assets/figs/fig2_cta_group2_tdp_cliff_and_untouched_async_isa.png" alt="Panel A1: cta_group::2 B_only +3.60 W pair-bus tax and matched-N=256 neutrality vs half-N -7.00 W win. Panel A2: Sustained 1,100 W TDP precision cliff showing NVFP4 8,002 TF (2.42x FP8) and corrected 1,690-1,790 MHz stretcher knee. Panel B1: Untouched async ISA throughput and NVML energy scoreboard. Panel B2a: UCGABAR.relaxed 3.08-3.67x and STAS latency speedups with CCTL.IVALL SASS fix. Panel B2b: UBLKPF.L2 10-op B300 burst FIFO backpressuring to identical 128.000 B/cy sustained drain">
+    <figcaption><strong>Figure 2.</strong> <em>Left (A1 &amp; A2):</em> B300 <code>cta_group::2</code> paired power deltas proving the <code>+3.60 W</code> (<code>p = 0.00084</code>, <code>8/8</code> positive) <code>B_only</code> TPC pair-bus tax, <code>24.0×</code> <code>B/A</code> asymmetry, matched-<code>N = 256</code> neutrality, and the sole <code>−7.00 W</code> advantage vs half-<code>N</code> <code>1CTA</code>; beneath it, the sustained full-entropy <code>1,100 W</code> TDP precision cliff (<code>NVFP4 8,002 TF / 0.136 pJ/F = 2.42×</code> FP8 &amp; <code>4.75×</code> BF16) where ALL three precisions disengage from <code>15/16</code> stretching (tightening the DVFS knee to <code>~1,690–1,790 MHz</code>). <em>Right (B1, B2a, B2b):</em> Master async ISA throughput &amp; NVML <code>pJ/B</code> scoreboard (<code>STTM 200.8 TB/s</code>, <code>UTCSHIFT 102.5 TB/s / 0.950 pJ_dyn/B</code>, <code>UTCCP.wx4 76.9 TB/s</code>, <code>UMEMSETS.64</code> energy inversion, B300 <code>−2.91%</code> vs SM120 NULL <code>STAS.128</code>), <code>UCGABAR.relaxed</code> <code>3.08–3.67×</code> speedup (retaining <code>CCTL.IVALL</code>!), and <code>UBLKPF.L2</code>'s <code>10</code>-op B300 burst FIFO collapsing to exact <code>128.000 B/cy</code> (<code>1.00×</code> sustained vs SM120).</figcaption>
+  </figure>
+
+  <h2><span class="idx">06</span> Certified Production Kernel &amp; P0 Soundness Checklist</h2>
+
+<pre><span class="cm">// Certified Front-X Production Engineering Rules (B300 sm_103a &amp; SM120 sm_120a):</span>
+<span class="kw">1. Cluster Grid Sizing &amp; tcgen05 Residency:</span>
+   • Query <span class="hi">MaxActiveClusters(C, B)</span> — NEVER size persistent grids as ⌊SM/C⌋ (B300 C=4/8/16 spill 4/3/2 cl!).
+   • On B300 tcgen05 kernels using ≤256 TMEM cols, emit <span class="hi">tcgen05.relinquish_alloc_permit</span> immediately after
+     alloc to unlock <span class="hi">⌊512/NCOLS⌋ CTAs/SM</span> (up to 16/SM non-cl, 8/SM clustered 1CTA &amp; 2CTA); ignore static API=1!
+   • On SM120, NEVER attach clusterDim=(1,1,1) unless DSMEM/multicast is required (<span class="rd">12× residency cliff 24→2/SM</span>).
+
+<span class="kw">2. cta_group::2 Safety &amp; Precision Selection:</span>
+   • Always guard CTA-1 sB1 reuse with <span class="hi">tcgen05.commit.cta_group::2.multicast</span> (<span class="rd">P0 200/200 WAR Heisenbug</span>
+     that vanishes 0/200 under memcheck!). Keep 2CTA <span class="hi">UTCATOMSWS</span> single-warp (<span class="rd">multi-warp traps 719</span>).
+   • Prefer NVFP4 over FP8 under sustained 1,100 W TDP (<span class="hi">2.42× TFLOPS, 2.43× lower pJ/F</span>).
+
+<span class="kw">3. UMEMSETS.64, STAS.128, UTCCP, UBLKPF.L2 &amp; UCGABAR.relaxed:</span>
+   • <span class="hi">UMEMSETS.64</span>: strictly <span class="rd">local SMEM + URZ</span> (bits[39:32]!=0xff traps 715 even UR=0); emit <span class="hi">FENCE.VIEW.ASYNC.S</span>
+     + __syncthreads() (BAR.SYNC alone stalls disjoint SMEM 1,015–1,035c without draining DMA). Use for idle/low-power
+     zeroing (-40..-117 W), NOT peak-BW synchronous clears (8w STS.128 wins pJ_tot/B by 19–40%).
+   • <span class="hi">UTCCP</span>: always use <span class="hi">.32x128b.wx4</span> (4.00× BW, 2.84× cheaper pJ/B) &amp; <span class="hi">tcgen05.commit</span> before LDTM (<span class="rd">P0 200/200 RAW</span>).
+   • <span class="hi">STAS.128</span>: latency win on both (1.9–2.2×); modest BW/pJ_tot win on B300 (+4.55% / -2.91%), NULL on SM120.
+   • <span class="hi">UBLKPF.L2</span>: issue ≤10 burst ops/wave on B300 (beyond 10 ops = 128 B/cy = SM120); target home-die slices only.
+   • <span class="hi">UCGABAR.relaxed</span>: free 3.1–3.7× speedup + ~67c hidden compute, but remember <span class="am">CCTL.IVALL still flushes L1D</span>!</pre>
+
+  <h2><span class="idx">07</span> Blind Adversarial Verification Hygiene, Kill/Correction Ledger &amp; Scope Boundaries</h2>
+  <div class="callout">
+    <div class="callout-title">Independent Verification Matrix &amp; Complete Red-Team Fix-or-Kill Disclosure</div>
+    <p>
+      <strong>1. Hardware, Metrology &amp; Sanitizer Certification:</strong> Every B300 measurement ran 100% solo on <code>cold-face</code> HGX B300 SXM6 AC (<code>sm_103a</code>, <code>105/105</code> certified NVML windows with <code>dur_s ≥ 6.951 s</code> and <code>max |PollW − EngW| = 1.339% ≤ 1.5%</code>, exact full-bit PRNG <code>δ_XOR = 0.4985–0.5007</code>, exact two-sided Student's <code>t</code>, <code>0 LDL/STL</code> spills, <strong><code>compute-sanitizer --tool memcheck = 0 errors</code></strong> across all 4 flagship binaries, remote idle exit <code>0 MiB / 0% / 30°C</code>). Every SM120 measurement ran on physically distinct local <strong>GPU 4</strong> (<code>sm_120a</code>, <code>19/19</code> certified NVML windows with <code>dur_s ≥ 7.596 s</code>, <code>max |PollW − EngW| = 1.11%</code>, <code>MemUtil = 0.0%</code>, <code>0 LDL/STL</code> spills, clean idle exit <code>1 MiB / 0%</code>).<br>
+      <strong>2. Transparent Fix-or-Kill Ledger (1 Kill · 2 Downgrades · 9 Corrections):</strong> Compared to raw exploration, blind verification (a) <strong>KILLED</strong> the universal <code>tcgen05</code> <code>1 CTA/SM</code> silicon cap via <code>tcgen05.relinquish_alloc_permit</code> (<code>1 → 16</code> non-cluster / <code>8</code> clustered CTAs/SM); (b) <strong>DOWNGRADED</strong> B300 <code>UBLKPF.L2</code> from <code>14.9×</code> sustained to a <code>10</code>-op burst FIFO draining at <code>1.00×</code> (<code>128.000 B/cy</code>) and SM120 <code>STAS.128</code> <code>pJ/B</code> to statistically NULL (<code>p = 0.095</code>); and (c) <strong>CORRECTED</strong> <code>UMEMSETS.64</code> to exact <code>64.000 B/cy</code> (both chips) with <code>BAR.SYNC</code> arbiter-masking details, <code>UCGABAR.relaxed</code> SASS on both chips (skips <code>ERRBAR + CGAERRBAR</code> only, retains <code>CCTL.IVALL</code>!), <code>UTCCP + UTCHMMA</code> overlap at <code>N = 256</code> (<code>0% → 50.0%</code>), B300 <code>STAS.128</code> anti-strawman delta (<code>+4.55% BW / −2.91% pJ_tot</code>), SM120 <code>STAS</code> absolute latencies (<code>248–258c</code>, <code>2.20–2.24×</code>), and B300's <code>15/16</code> stretcher DVFS knee (<code>~1,690–1,790 MHz</code>).<br>
+      <strong>3. Prior-Art Continuity:</strong> Extends <a href="b300-15-16-gpc-clock-stretcher-ce-l2-and-vmm.html">Note #016</a> (B300 GPC map &amp; <code>15/16</code> stretcher), <a href="b300-ozaki-fp64-collapse-stripped-engines-and-mufu.html">Note #018</a> (<code>UTCSHIFT.DOWN</code>), <a href="blackwell-tma-oob-bypass-home-die-utmapf-and-swizzle-traps.html">Note #022</a> (Home-Die-Only <code>UTMAPF</code>), <a href="blackwell-async-proxy-fences-litmus-dsmem-and-atomic-resonance.html">Note #025</a> (async proxy fences &amp; DSMEM), <a href="blackwell-gigathread-pileup-tmem-cilp-and-prefill-decode-isolation.html">Note #026</a> (cluster ceilings &amp; GigaThread), <a href="blackwell-a-stationary-b-streaming-transpose-and-special-value-physics.html">Note #029</a> (<code>B/A</code> datapath asymmetry), and <a href="b300-tcgen05-ur-up-latency-y1-s12-collapse-and-physopt-superopt.html">Note #032</a> (<code>tcgen05</code> SASS soundness &amp; B300 TDP metrology).
+    </p>
+  </div>
+
+  <div class="post-nav">
+    <a href="../index.html">← all notes</a>
+    <a href="b300-tcgen05-ur-up-latency-y1-s12-collapse-and-physopt-superopt.html">#032 b300 tcgen05 ur/up, [y=1,s12] trap &amp; physopt →</a>
+  </div>
+</article>
+
+<footer class="footer">
+  <div class="footer-inner">
+    <div>blackwellsmatter.com · #034 · 2026-12-22</div>
+    <div class="footer-links">
+      <a href="../index.html">notes</a>
+      <a href="../card.html?card=32">x-card</a>
+      <a href="https://github.com/kacper-daftcode/cubit">cubit</a>
+      <a href="https://github.com/kacper-daftcode/blackwell-isa">blackwell-isa</a>
+      <a href="https://github.com/kacper-daftcode/vLLM-Moet">vLLM-Moet</a>
+      <a href="mailto:kacper@daftcode.com">kacper@daftcode.com</a>
+    </div>
+  </div>
+</footer>
+<!--/email_off-->
+</body>
+</html>

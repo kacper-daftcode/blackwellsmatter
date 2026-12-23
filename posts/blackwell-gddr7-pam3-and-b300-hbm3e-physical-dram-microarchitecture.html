@@ -1,0 +1,676 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>#036 Blackwell Physical DRAM Microarchitecture: GDDR7 PAM3 &amp; HGX B300 HBM3e — CCTL.E.RML2 Dirty Obliteration, PA Hashing, RDA Cliffs, Refresh Oscilloscopes &amp; 32 B ECC RMW Wall — blackwellsmatter.com</title>
+<meta name="description" content="Blind cross-card SM120 (RTX PRO 6000 Blackwell GPU 7, GDDR7 PAM3, 512-bit, 400 W) and SOLO HGX B300 (sm_103a, 7680-bit harvested HBM3e ECC=ON, 1,100 W, compute-sanitizer memcheck = 0 errors, 0 LDL/STL spills across 23 SASS dumps) physical DRAM forensics: P0 silent 100% dirty-write obliteration by CCTL.E.RML2 (discard.global.L2) across ALL 11 write modes including st.wt, st.release.sys, atomicAdd, cross-kernel committed stores, and BOTH b8=0/1 &amp; local/remote dies (plus L1D invalidation without membar.gl); PA-vs-VA proof recovering SM120's true b21..b31 GF(2) syndromes (b21=0x32..b31=0x30) &amp; b21-only cross-page bank XOR 0x277c00, 2:1 channel pairing (s^0x35), and B300's exact Die(PA) = parity(PA &amp; 0x03ad3ef000) across 5,679/5,679 probes (b34..b37=0) plus 50/50 HBM3e symmetry (60+60 PCs) exposing NVML's undocumented Die_B-only MemUtil=0.0% telemetry bug; 1.00 KiB row buffers (2,048 SM120 / 3,840 B300 banks), warm-L2-corrected tCCD_L/tCCD_S (3.05x SM120 / 2.1-3.0x B300), razor-sharp eager RDA auto-precharge cliffs (5.2-6.9 ns SM120 vs 12.35-14.33 ns B300), and iso-clock ACT+PRE energy (+46.4% pJ_dyn / -276.7 MHz TDP theft SM120; +10.79%..3.43x B300); B300-exclusive 15x2^17 harvested-bus cliff (-23.5% HBM3e / -34.4% L2) and root-cause proof that Trans32x8 is a 19.33 Greq/s L2-miss cap on SM120 vs dual-factor 50.9 Greq/s + -37.6% HBM3e row-miss on B300; B300's exact 32 B ECC codeword RMW cliff (33.15x BW, 20.52x pJ/B, smoking-gun NVML MemUtil upward jump 37.0%-&gt;44.8%) &amp; 1R:1W turnaround (+29.2% pJ/B); and 27 MHz crystal-locked refresh oscilloscopes proving SM120's 1.8889 us is 1x cold/hot bimodal 125/198 ns (5xtREFI, 80.5% refresh-free, tREFI/8 killed) while B300 runs 2.11111 us (57/27 MHz) + +59.48 ns cross-die globaltimer skew + 558 ns disjoint Die_B/Die_A band (73.5% free) + per-MC FSM-locked 52x 109.778 us 465 ns super-stall (r=+0.9916).">
+<link rel="stylesheet" href="../assets/style.css?v=3">
+<script src="../assets/site.js?v=3" defer></script>
+</head>
+<body>
+<!--email_off-->
+
+<header class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="../index.html">blackwellsmatter<span>.com</span></a>
+    <div class="nav-right">
+      <nav class="nav-links">
+        <a href="../index.html#posts" class="active">notes</a>
+        <a href="../index.html#tools">tools</a>
+        <a href="../card.html">cards</a>
+      </nav>
+      <div class="measured-pill"><span class="dot-live"></span>MEASURED</div>
+    </div>
+  </div>
+</header>
+
+<article class="article">
+  <div class="article-crumb"><a href="../index.html">← blackwellsmatter.com</a> / #036 · 2026-12-22</div>
+
+  <header class="article-head">
+    <div class="article-kicker">
+      <span>note #036 · gddr7 pam3 vs hbm3e · cctl.e.rml2 p0 · pa hashing · eager rda · 32 b ecc rmw · 27 mhz refresh</span>
+      <span>sm120 gpu 7 (400 w, gddr7) &amp; solo hgx b300 sm_103a (1,100 w, hbm3e ecc=on, 0 memcheck err, 0 spills)</span>
+    </div>
+    <h1 class="article-title">Blackwell Physical DRAM Microarchitecture: GDDR7 PAM3 &amp; HGX B300 HBM3e — <code>CCTL.E.RML2</code> Dirty Obliteration, PA Hashing, <code>RDA</code> Cliffs, Refresh Oscilloscopes &amp; the <code>32 B</code> ECC RMW Wall</h1>
+    <p class="article-sub">Blind adversarial bare-metal DRAM forensics on cross-card <code>RTX PRO 6000 Blackwell</code> (<code>sm_120a</code> GPU 7, <code>96 GB</code> <code>512-bit</code> GDDR7 PAM3, <code>400 W</code>) and solo <code>HGX B300 SXM6 AC</code> (<code>sm_103a</code>, <code>288 GB</code> <code>7,680-bit</code> harvested HBM3e <code>ECC=ON</code>, <code>1,100 W</code>; <code>0 LDL/STL</code> across 23 SASS dumps, <code>compute-sanitizer memcheck = 0 errors</code>, settled NVML <code>max |PollW − EngW| ≤ 1.18%</code>, exact Student's <code>t</code>) · <strong>P0 Hazard:</strong> <code>discard.global.L2</code> (<code>CCTL.E.RML2</code>) silently obliterates <strong><code>100.0%</code></strong> of dirty L2 lines across ALL 11 store modes — including <code>st.wt</code> (<code>STG.STRONG.SYS</code>), <code>st.release.sys</code>, <code>atomicAdd</code>, cross-kernel committed writes, and BOTH <code>b8 = 0/1</code> &amp; local/remote dies — while invalidating L1D without <code>membar.gl</code> · <strong>PA-vs-VA Hashing:</strong> multi-allocation carry audits recover SM120's true physical <code>b21..b31</code> GF(2) syndromes (<code>b21=0x32..b31=0x30</code>), true cross-page bank XOR <code>0x277c00</code>, &amp; <code>2:1</code> channel pairing (<code>s ↔ s ^ 0x35</code>), and certify B300's exact <code>Die(PA) = parity(PA &amp; 0x03ad3ef000)</code> across <code>5,679/5,679</code> probes (<code>b34..b37 = 0</code>), symmetric <code>60 + 60</code> PCs despite <code>72 + 76</code> SMs, and NVML's undocumented <code>Die_B</code>-only <code>MemUtil = 0.0%</code> blind spot · <strong>DRAM Timing &amp; Energy:</strong> both GPUs use <code>1.00 KiB</code> row buffers (<code>2,048</code> / <code>3,840</code> banks), warm-L2-corrected <code>tCCD_L / tCCD_S = 3.05×</code> (SM120) and <code>2.1–3.0×</code> (B300), razor-sharp eager <code>RDA</code> auto-precharge cliffs (<code>5.2–6.9 ns</code> vs <code>12.35–14.33 ns</code>), and iso-clock <code>ACT+PRE</code> penalties (<code>+46.4% pJ_dyn / −276.7 MHz</code> TDP theft on SM120; <code>+10.79%..3.43×</code> on B300) · <strong>Throughput Walls:</strong> B300's harvested <code>15 × 2¹⁷</code> stride cliff (<code>−23.5%</code> HBM3e / <code>−34.4%</code> L2), true root causes of <code>Trans32x8</code> (<code>19.33 Greq/s</code> L2-miss cap on SM120 vs dual-factor <code>50.9 Greq/s</code> + <code>−37.6%</code> HBM3e row-miss on B300), and B300's exact <code>32 B</code> ECC codeword RMW cliff (<code>33.15×</code> BW, <code>20.52× pJ/B</code>, smoking-gun NVML <code>MemUtil</code> upward jump <code>37.0% → 44.8%</code>) · <strong><code>27 MHz</code> Refresh Oscilloscopes:</strong> SM120 runs baseline <code>1×</code> cold/hot <code>1.8889 µs</code> bimodal <code>125/198 ns</code> (<code>5×tREFI</code>) inside a <code>350–373 ns</code> all-16-MC band (<code>~80.5%</code> free; <code>tREFI/8</code> killed), while B300 runs <code>2.11111 µs</code> (<code>57/27 MHz</code>) + <code>+59.48 ns</code> cross-die <code>%globaltimer</code> skew + disjoint <code>558 ns</code> Die_B/Die_A band (<code>73.5%</code> free) + per-MC FSM-locked <code>52×</code> <code>109.778 µs</code> <code>465 ns</code> super-stall (<code>r = +0.9916</code>)</p>
+    <div class="telemetry-grid">
+      <div><div class="t-val em">100% Loss · Die(PA)</div><div class="t-lbl">CCTL.E.RML2 P0 &amp; PA HASHING</div><div class="t-sub">5,632/5,632 dirty drop (b8=0/1) · PA&amp;0x03ad3ef000 · SM120 b21..b31 PA</div></div>
+      <div><div class="t-val">5.2–6.9 · 12.4–14.3 ns</div><div class="t-lbl">EAGER RDA &amp; tCCD_L/S (2.1–3.0×)</div><div class="t-sub">1 KiB row (2,048/3,840 banks) · +46.4% / +10.8% iso ACT+PRE · 19.3/50.9 Greq/s</div></div>
+      <div><div class="t-val">33.15× · 20.52× pJ/B</div><div class="t-lbl">B300 32 B ECC RMW &amp; 15×2¹⁷</div><div class="t-sub">MemU ↑ 37→44.8% (&lt;32B) · 15×2¹⁷ −23.5%/−34.4% · NVML Die_B-only bug</div></div>
+      <div><div class="t-val">1.889 · 2.111 µs</div><div class="t-lbl">27 MHz REFRESH OSCILLOSCOPES</div><div class="t-sub">SM120 1× bimodal 125/198 ns (80.5% free) · B300 52× 465 ns FSM-lock (73.5% free)</div></div>
+    </div>
+  </header>
+
+  <h2><span class="idx">01</span> <code>CCTL.E.RML2</code> (<code>discard.global.L2</code>): The P0 Silent Dirty-Write Obliteration Hazard</h2>
+  <p>
+    Every bare-metal DRAM timing probe — row-buffer conflicts, <code>tRC</code>/<code>tCCD</code> sweeps, and live refresh oscilloscopes — needs a surgical way to evict a single <code>128 B</code> cache line out of Blackwell's <code>128 MiB</code> (SM120) or <code>126.5 MiB</code> (B300) L2 cache without thrashing hundreds of megabytes between samples. PTX's <code>discard.global.L2 [ptr], 128;</code> compiles cleanly to a single SASS instruction, <strong><code>CCTL.E.RML2 [R4]</code></strong>, and on clean read-only lines already backed by DRAM it reloads cold physical memory bit-for-bit: <strong><code>512 / 512</code> (<code>100.0%</code>)</strong> on SM120 (<code>863–878 cyc @ 2.895 GHz = 298–303 ns</code>) and <strong><code>1,024 / 1,024</code> (<code>100.0%</code>)</strong> on B300 (<code>646–653 cyc</code> local die, <code>1,029–1,033 cyc</code> remote die).
+  </p>
+  <p>
+    <strong>That clean-line behavior hides a lethal P0 trap.</strong> Per PTX ISA semantics, <code>discard.global.L2</code> authorizes L2 to invalidate cache lines <em>without writing dirty state back to DRAM</em>. Testing <code>512</code> distinct <code>128 B</code> SplitMix64 PRNG lines per scenario on physical SM120 GPU 7 and <code>512</code> lines per cell across 11 dirty modes on SOLO HGX B300 proves that <strong><code>CCTL.E.RML2</code> silently obliterates <code>100.0%</code> of dirty L2 lines across EVERY store qualifier, memory scope, atomic, partial-line write, and even prior completed CUDA kernels</strong> — reverting silently to stale pre-write DRAM bits (<code>OLD</code>) with zero hardware exception:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Dirty-Write Scenario Before <code>CCTL.E.RML2</code> (<code>N = 512</code> <code>128 B</code> Lines Each)</th>
+        <th class="num">SM120 Match <code>NEW</code></th>
+        <th class="num">SM120 Silent <code>OLD</code></th>
+        <th class="num">B300 Match <code>NEW</code> (<code>b8=0/1</code>, Loc/Rem)</th>
+        <th class="num"><strong>B300 Silent <code>OLD</code></strong></th>
+        <th class="num">Post Lat (SM120 / B300 Loc)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl2">
+        <td><strong>Clean Read-Only / Post-Thrash Flushed Controls</strong></td>
+        <td class="num"><strong><code>1,024 / 1,024</code></strong></td>
+        <td class="num"><code>0 (0.0%)</code></td>
+        <td class="num"><strong><code>1,024 / 1,024</code></strong></td>
+        <td class="num"><code>0 (0.0%)</code></td>
+        <td class="num"><code>863–878c</code> / <code>646–653c</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>st.wb</code> (<code>STG.STRONG.SM</code>), <code>st.cg</code> (<code>GPU</code>), <code>st.cs</code> (<code>EF</code>)</strong></td>
+        <td class="num"><code>0 / 1,536</code></td>
+        <td class="num"><strong><code>1,536 (100%)</code></strong></td>
+        <td class="num"><code>0 / 1,536</code></td>
+        <td class="num"><strong><code>1,536 (100%)</code></strong></td>
+        <td class="num"><code>870–876c</code> / <code>~642c</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>st.wt</code> (<code>STG.STRONG.SYS</code> — write-through!)</strong></td>
+        <td class="num"><code>0 / 512</code></td>
+        <td class="num"><strong><code>512 (100%)</code></strong></td>
+        <td class="num"><code>0 / 512</code></td>
+        <td class="num"><strong><code>512 (100%)</code></strong></td>
+        <td class="num"><code>867.3c</code> / <code>~642c</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>st.release.gpu + membar.gl</code> &amp; <code>st.release.sys + membar.sys</code></strong></td>
+        <td class="num"><code>0 / 1,024</code></td>
+        <td class="num"><strong><code>1,024 (100%)</code></strong></td>
+        <td class="num"><code>0 / 1,024</code></td>
+        <td class="num"><strong><code>1,024 (100%)</code></strong></td>
+        <td class="num"><code>871–872c</code> / <code>~642c</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>atomicAdd</code> &amp; Partial-Line Word-7 <code>st.wb</code> (8 B in 128 B)</strong></td>
+        <td class="num"><code>0 / 1,024</code></td>
+        <td class="num"><strong><code>1,024 (100%)</code></strong></td>
+        <td class="num"><code>0 / 1,024</code></td>
+        <td class="num"><strong><code>1,024 (100%)</code></strong></td>
+        <td class="num"><code>872–874c</code> / <code>~642c</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong>Cross-Kernel Committed <code>st.wb</code> (after <code>cudaDeviceSynchronize()</code>!)</strong></td>
+        <td class="num"><code>0 / 512</code></td>
+        <td class="num"><strong><code>512 (100%)</code></strong></td>
+        <td class="num"><code>0 / 512</code></td>
+        <td class="num"><strong><code>512 (100%)</code></strong></td>
+        <td class="num"><code>885.3c</code> / <code>~642c</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong>L1-Warm Without <code>membar.gl</code> (L1D Co-Invalidation Proof!)</strong></td>
+        <td class="num"><code>0 / 512</code></td>
+        <td class="num"><strong><code>512 (100%)</code></strong></td>
+        <td class="num"><code>0 / 512</code></td>
+        <td class="num"><strong><code>512 (100%)</code></strong></td>
+        <td class="num"><code>58→873c</code> / <code>73→637c</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong>B300 <code>1 MiB</code> 100%-L2-Resident Full-128B Dirty (<code>b8=0</code> &amp; <code>b8=1</code>)</strong></td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td class="num"><code>0 / 512</code> (<code>0/256 b8=1</code>)</td>
+        <td class="num"><strong><code>512 (100%)</code></strong></td>
+        <td class="num">— / <code>641–642c</code> (<code>1,003c</code> rem)</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="callout amber">
+    <div class="callout-title">P0 Silicon Rule &amp; Falsification of B300's <code>b8 = 1</code> Resident-L2 Claim</div>
+    <p>
+      <strong>1. Even <code>st.wt</code> &amp; Completed Kernels Stay Dirty in Blackwell L2:</strong> Neither <code>st.global.wt</code> (<code>STG.E.64.STRONG.SYS</code>), <code>st.release.sys + membar.sys</code>, committed <code>atomicAdd</code>, nor a full <code>cudaDeviceSynchronize()</code> between Kernel 1 and Kernel 2 forces dirty L2 lines out to GDDR7/HBM3e. Issuing <code>CCTL.E.RML2</code> drops all <code>128 B</code> unconditionally — wiping untouched neighbor words in partial-line writes and silently reverting data to stale pre-write DRAM bits.<br>
+      <strong>2. B300 <code>b8 = 1</code> Dirty-Line Survival Is FALSIFIED:</strong> Earlier probes saw some dirty lines survive when writing a <code>64 MiB</code> buffer without flushing — solely because <code>64 MiB</code> slightly overflows B300's <code>63.25 MiB/die</code> L2 capacity, spilling lines to HBM3e before <code>CCTL.E.RML2</code> fired. Shrinking the dirty working set to <code>1 MiB</code> (<code>&lt; 1%</code> of L2) produced <strong><code>512 / 512 (100.0%)</code> silent drops</strong> across ALL 4 <code>(b8 ∈ {0, 1}) × (local / remote die)</code> cells (<code>0 / 256</code> <code>b8 = 1</code> resident hits; total <code>5,632 / 5,632</code> dirty obliteration across all 11 modes).<br>
+      <strong>3. Bonus Hardware Fact — L1D Co-Invalidation:</strong> Executing <code>CCTL.E.RML2 [R4]</code> on an L1-warm line (<code>58c</code> SM120 / <code>73c</code> B300) <em>without</em> <code>membar.gl</code> (<code>CCTL.IVALL</code>) still forced the immediately following <code>LDG.E.64.STRONG.SM</code> to miss both L1 and L2 (<code>873c</code> / <code>637c</code> loc / <code>1,031c</code> rem) and load stale DRAM <code>OLD</code>. <strong>Rule:</strong> Use <code>discard.global.L2</code> <em>exclusively</em> on guaranteed-dead scratch/padding aligned to whole <code>128 B</code> lines or lines proven clean/flushed to DRAM.
+    </p>
+  </div>
+
+<pre><span class="cm">// Verified SASS from rt_probe1_discard_hazard (SM120 GPU 7, 0 LDL/STL) &amp; rt_b300_probe1 (B300, 0 LDL/STL):</span>
+<span class="kw">/*02b0*/</span> CS2R R6, SR_CLOCKLO ;                       <span class="cm">// L1-warm read = 58c (SM120) / 73c (B300)</span>
+<span class="kw">/*02c0*/</span> <span class="rd">CCTL.E.RML2 [R4] ;</span>                          <span class="cm">// drops 100% dirty L2 lines + invalidates issuing SM L1D!</span>
+<span class="kw">/*02f0*/</span> LDG.E.64.STRONG.SM R8, desc[UR10][R4.64] ;  <span class="cm">// misses L1+L2 (873c / 637c) -&gt; silently loads stale DRAM OLD!</span></pre>
+
+  <h2><span class="idx">02</span> Physical-Address L2 &amp; Die Hashing (<code>PA</code> vs <code>VA</code>), <code>2:1</code> Pairing &amp; NVML's Single-Die Bug</h2>
+  <p>
+    A recurring mistake in GPU memory reverse-engineering is solving L2 slice or dual-die hash tables on Virtual Address (<code>VA</code>) deltas from a single <code>cudaMalloc</code> pointer and treating high-bit syndromes (<code>b21..b31</code>) as hardware constants. Because CUDA physical allocators align <code>cudaMalloc</code> regions to <code>2 MiB</code> superpages (<code>b0..b20</code> match between VA and PA), intra-<code>2 MiB</code> hash bits are invariant across runs — <strong>but bit <code>b21</code> and above experience binary addition carry against the allocation's unaligned <code>base_PA</code>!</strong>
+  </p>
+
+  <h3>2.1 SM120 6-Bit (<code>64</code>-Slice) L2 GF(2) Hash: Intra-<code>2 MiB</code> Confirmed, <code>b21..b31</code> PA-Corrected &amp; <code>2:1</code> Pairing</h3>
+  <p>
+    An independent 1D latency scan (<code>k = 0..4,095</code>, <code>512 KiB</code>) pinned across 3 explicit SM120 SMs (<code>SM 0, 94, 187</code>) on GPU 7 solved the closed rank-6 GF(2) kernel (<code>64</code> masks; <code>#0..#63 max err = 0.338c</code> vs <code>#64 = 2.674c</code>) and confirmed <strong><code>100%</code> bit-for-bit identity</strong> with GPU 6 across all 5 allocations for intra-<code>2 MiB</code> bits <code>b7..b20</code> (including <code>b7 = b9 = 0x00</code>, <code>b8 = 0x35</code>, <code>b19 = 0x38</code>, <code>b20 = 0x39</code>). However, measuring 3 distinct <code>2 GiB</code> <code>cudaMalloc</code> allocations separated by <code>+6 MiB</code> and <code>+14 MiB</code> odd spacers exposed that <code>b21, b22, b24, b25, b26</code> shifted from allocation to allocation — proving SM120's L2 hash operates strictly on <strong>Physical Address (<code>PA</code>)</strong> and correcting 5 of 10 previously carry-corrupted high-bit VA syndromes:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>PA Bit</th>
+        <th class="num"><code>b19</code></th>
+        <th class="num"><code>b20</code></th>
+        <th class="num"><strong><code>b21</code></strong></th>
+        <th class="num"><strong><code>b22</code></strong></th>
+        <th class="num"><strong><code>b23</code></strong></th>
+        <th class="num"><code>b24</code></th>
+        <th class="num"><code>b25</code></th>
+        <th class="num"><code>b26</code></th>
+        <th class="num"><code>b27</code></th>
+        <th class="num"><strong><code>b28</code></strong></th>
+        <th class="num"><strong><code>b29</code></strong></th>
+        <th class="num"><code>b30</code></th>
+        <th class="num"><strong><code>b31</code> (new)</strong></th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>GPU 7 <code>alloc0</code> VA-delta (<code>PA≡0x030M</code>)</td>
+        <td class="num"><code>0x38</code></td>
+        <td class="num"><code>0x39</code></td>
+        <td class="num"><code>0x32</code></td>
+        <td class="num"><code>0x3d</code></td>
+        <td class="num"><code>0x2a</code></td>
+        <td class="num"><code>0x05</code></td>
+        <td class="num"><code>0x1e</code></td>
+        <td class="num"><code>0x06</code></td>
+        <td class="num"><code>0x21</code></td>
+        <td class="num"><code>0x0f</code></td>
+        <td class="num"><code>0x31</code></td>
+        <td class="num"><code>0x02</code></td>
+        <td class="num"><em>(p768)</em></td>
+      </tr>
+      <tr>
+        <td>GPU 7 <code>alloc1</code> (<code>+6 MiB</code>, <code>PA≡0x036M</code>)</td>
+        <td class="num"><code>0x38</code></td>
+        <td class="num"><code>0x39</code></td>
+        <td class="num"><code>0x25</code></td>
+        <td class="num"><code>0x17</code></td>
+        <td class="num"><code>0x2a</code></td>
+        <td class="num"><code>0x05</code></td>
+        <td class="num"><code>0x1e</code></td>
+        <td class="num"><code>0x06</code></td>
+        <td class="num"><code>0x21</code></td>
+        <td class="num"><code>0x0f</code></td>
+        <td class="num"><code>0x31</code></td>
+        <td class="num"><code>0x02</code></td>
+        <td class="num">—</td>
+      </tr>
+      <tr>
+        <td>GPU 7 <code>alloc2</code> (<code>+14 MiB</code>, <code>PA≡0x044M</code>)</td>
+        <td class="num"><code>0x38</code></td>
+        <td class="num"><code>0x39</code></td>
+        <td class="num"><code>0x32</code></td>
+        <td class="num"><code>0x17</code></td>
+        <td class="num"><code>0x2a</code></td>
+        <td class="num"><code>0x1b</code></td>
+        <td class="num"><code>0x18</code></td>
+        <td class="num"><code>0x27</code></td>
+        <td class="num"><code>0x21</code></td>
+        <td class="num"><code>0x0f</code></td>
+        <td class="num"><code>0x31</code></td>
+        <td class="num"><code>0x02</code></td>
+        <td class="num">—</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>True Hardware PA <code>S_PA(b)</code> (<code>0/168</code> err!)</strong></td>
+        <td class="num"><strong><code>0x38</code></strong></td>
+        <td class="num"><strong><code>0x39</code></strong></td>
+        <td class="num"><strong><code>0x32</code></strong></td>
+        <td class="num"><strong><code>0x3d</code></strong></td>
+        <td class="num"><strong><code>0x2a</code></strong></td>
+        <td class="num"><strong><code>0x1b</code></strong></td>
+        <td class="num"><strong><code>0x18</code></strong></td>
+        <td class="num"><strong><code>0x06</code></strong></td>
+        <td class="num"><strong><code>0x21</code></strong></td>
+        <td class="num"><strong><code>0x0f</code></strong></td>
+        <td class="num"><strong><code>0x31</code></strong></td>
+        <td class="num"><strong><code>0x02</code></strong></td>
+        <td class="num"><strong><code>0x30</code></strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    Using <code>S_PA(b)</code> algebraically reconstructs all 4 GPU 7 allocations (<code>page 24, 27, 34, 100</code>) <em>and</em> GPU 6's unaligned physical base (<code>base_PA ≡ 0x30e00000 mod 1 GiB</code>, <code>page 391</code>, explaining all 5 carry flips <code>21→24</code> and <code>28→30</code>) with <strong><code>0</code> mismatches across <code>168</code> observations on both cards</strong>. With dynamically PA-calibrated <code>512</code>-page pools (<code>16 MiB/slice = 8×</code> L2 slice), exhaustive 2-slice bandwidth sweeps across 3 base slices (<code>s0 ∈ {0, 1, 7}</code>, solo <code>66.21–66.29 GB/s</code>) confirm universal <strong><code>2:1</code> L2-slice-to-16-bit GDDR7 channel pairing</strong>:
+  </p>
+  <ul>
+    <li><strong>Primary Channel Mate <code>s1 = s0 ^ 0x35</code>:</strong> saturates the shared 16-bit GDDR7 channel at <strong><code>63.60–63.67 GB/s</code> (<code>0.96×</code> solo)</strong> for every tested base (<code>0 ^ 0x35 = 0x35</code>, <code>1 ^ 0x35 = 0x34</code>, <code>7 ^ 0x35 = 0x32</code>).</li>
+    <li><strong>Secondary Contention Partner <code>s1 = s0 ^ 0x18</code>:</strong> shares the 4-slice MC coset <code>{s, s^0x35, s^0x18, s^0x2d}</code> at <strong><code>81.65–81.81 GB/s</code> (<code>1.23×</code> solo)</strong>.</li>
+    <li><strong>All Other 61 Slices:</strong> scale cleanly to <strong><code>126.4–126.9 GB/s</code> (<code>1.92×</code> solo)</strong>, and <code>1 → 2 → 4 → 8 → 16</code> non-partner slices scale linearly <code>65.4 → 125.9 → 245.6 → 477.8 → 945.9 GB/s</code> (<code>59.1–62.9 GB/s/ch</code>).</li>
+  </ul>
+
+  <h3>2.2 HGX B300 Exact Dual-Die Equation <code>Die(PA)</code>, <code>XOR 0x014c00</code> Mirror Twin &amp; NVML's <code>0.0%</code> Telemetry Blind Spot</h3>
+  <p>
+    On dual-die HGX B300 (<code>sm_103a</code>, <code>148 SMs</code>), a spinlock-free cooperative single-address <code>ATOMG.E.ADD</code> scan partitions all <strong><code>148 / 148</code> SMs</strong> cleanly into <strong><code>Die_A</code> (<code>72</code> SMs, <code>max_med = 445c</code>)</strong> and <strong><code>Die_B</code> (<code>76</code> SMs, <code>min_med = 779c</code>, <code>+334c</code> min gap; cold HBM3e <code>+385c</code> NV-HBI tax)</strong>. Sweeping 3 distinct <code>40 GiB</code> <code>cudaMalloc</code> allocations separated by <code>+6 MiB</code> and <code>+14 MiB</code> odd spacers (where raw VA deltas shift by binary carry on <code>b22, b23, b26, b30</code>!) plus <code>4,096</code> intra-<code>2 MiB</code> offsets and a <code>160 GiB</code> high-bit extension certifies the exact closed-form physical die-interleave equation across <strong><code>5,679 / 5,679</code> probes (<code>100.000%</code>, <code>0</code> mismatches)</strong>:
+  </p>
+
+<pre><span class="cm">// Certified HGX B300 Dual-Die Physical Address Interleave Law (5,679 / 5,679 exact, 0 mismatches):</span>
+<span class="kw">Die(PA) = parity(PA &amp; 0x03ad3ef000ULL)</span>    <span class="cm">// b12 = 4 KiB finest interleave; b34 = b35 = b36 (64G) = b37 (128G) = 0</span>
+  • Unified PA bases mod 16 GiB (flip=0): alloc0=<span class="hi">0x247600000</span> | alloc1(+40G+6M)=<span class="hi">0x047c00000</span> | alloc2(+40G+14M)=<span class="hi">0x248a00000</span>
+  • Mirror-Die L2 Twin : <span class="hi">XOR 0x014c00</span> (+6.15..+6.20c remote-home L2 tag tax; med=+6.00c, IQR=1.00c across 8 SMs)
+  • Half-Die L2 Kernel : {0x0, 0x100, 0xe400, 0x14c00, 0x1a800} (100.00% invariant on 2,048/2,048 split)
+  • Local-L2 Caching   : warm .cg read of remote-die line = <span class="hi">319c == 319c</span> local (vs 634c local / 1,019c remote cold miss)</pre>
+
+  <p>
+    Building <code>64/64</code> <code>ATOMG</code>-verified single-die streams over <code>16 GiB</code> on BOTH dies then uncovered two first-order datacenter B300 architecture facts: (1) despite B300's asymmetric <code>72 + 76</code> SM count, <strong>physical HBM3e bandwidth is strictly <code>50 / 50</code> symmetric (<code>60 + 60</code> pseudo-channels, <code>1,920 + 1,920 = 3,840</code> banks)</strong>; and (2) <strong>NVML <code>utilization.memory</code> has an undocumented single-die blind spot — it polls strictly the <code>76</code>-SM die (<code>Die_B</code>) and reports <code>0.0%</code> while the <code>72</code>-SM die (<code>Die_A</code>) is <code>100%</code> saturated at <code>3.61 TB/s</code>!</strong>
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>B300 <code>16 GiB</code> Stream Pattern (<code>64/64</code> <code>ATOMG</code>-Verified Purity)</th>
+        <th class="num">Sustained BW</th>
+        <th class="num">Share of Peak</th>
+        <th class="num">Power (<code>W</code>)</th>
+        <th class="num"><strong>NVML <code>MemUtil</code> (Mean / Max)</strong></th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl2">
+        <td><strong><code>Balanced_2Die</code> (All 120 HBM3e PCs)</strong></td>
+        <td class="num"><strong><code>7,222.6 GB/s</code></strong></td>
+        <td class="num"><code>100.00%</code></td>
+        <td class="num"><code>1,084.5 W</code></td>
+        <td class="num"><code>100.0% / 100.0%</code></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>Camp_DieA_72SM</code> (<code>SMIDs {0-1, 10-17, …, 130-143}</code>)</strong></td>
+        <td class="num"><strong><code>3,609.0 GB/s</code></strong></td>
+        <td class="num"><code>49.97%</code> (<code>−50.03%</code>)</td>
+        <td class="num"><code>666.6 W</code></td>
+        <td class="num"><strong><code>0.0% / 0.0%</code> (BLIND!)</strong></td>
+      </tr>
+      <tr>
+        <td><strong><code>Camp_DieB_76SM</code> (<code>SMIDs {2-9, 18-25, …, 144-147}</code>)</strong></td>
+        <td class="num"><strong><code>3,633.9 GB/s</code></strong></td>
+        <td class="num"><code>50.31%</code> (<code>−49.69%</code>)</td>
+        <td class="num"><code>668.3 W</code></td>
+        <td class="num"><strong><code>100.0% / 100.0%</code></strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2><span class="idx">03</span> Physical DRAM Geometry (<code>1 KiB</code> Rows), Warm-L2-Corrected <code>tCCD_L/S</code>, Eager <code>RDA</code> Cliffs &amp; Iso-Clock <code>ACT+PRE</code></h2>
+  <p>
+    Using DVFS-free and refresh-immune <code>|lat1 − lat0|</code> pairwise conflict matrices (<code>0 LDL/STL</code>), we mapped the exact bank geometry, row-buffer size, column-to-column timing, and page-close policy of both Blackwell DRAM subsystems side-by-side:
+  </p>
+  <ul>
+    <li><strong>Exact <code>1.00 KiB</code> Row Buffer &amp; Bank Counts:</strong> On SM120 GDDR7, the <code>64 × 64</code> cross-page matrix yielded exactly <code>128 / 4,096</code> conflicting pairs with a razor-clean <strong><code>+111.6c</code> separation</strong> (<code>10.1c</code> max non-conflict vs <code>121.7c</code> min conflict), proving <strong><code>8</code> cache lines = <code>1,024 B</code></strong> (<code>{0x000000..0x10ce80}</code>) and <strong><code>32</code> banks/slice = <code>2,048</code> GDDR7 banks</strong> sharing intra-row XOR <code>0x10cc00</code> and true <code>b21</code>-only PA cross-page XOR <strong><code>0x277c00</code></strong> (correcting the earlier carry-polluted <code>0x216100</code>). On B300 HBM3e, sub-<code>4 KiB</code> conflict scans and a <code>12 × 12</code> matrix proved <strong><code>1.00 KiB</code> rows split into <code>2 × 512 B</code> halves</strong> (<code>+0x000, +0x080, +0x200, +0x280</code>; <code>2–6c</code> intra-row vs <code>92–111c</code> cross-row) spaced by <strong>byte-identical half-row offsets (<code>+0x1c3c00 = 1.765 MiB</code>, <code>+0x1df400 = 1.872 MiB</code>) on BOTH Die_A and Die_B</strong> across <strong><code>3,840</code> physical banks</strong> (<code>120 PCs × 32 banks</code>). <em>Honest downgrade:</em> 101-rep disjoint 32-sector bursts on SM120 confirmed Bank-0 self-conflict (<code>409.33 ns, +28.8 ns</code>) but downgraded Bank-Group-0 siblings to only <strong><code>+1.35 ns</code></strong> (tied by non-BG0 banks) and Clamshell Rank-1 (<code>b19 = 1</code>) to only <strong><code>+0.32 ns</code></strong>.</li>
+    <li><strong><code>tRC</code> Confirmed &amp; <code>tCCD_L / tCCD_S</code> Corrected to <code>2.1–3.0×</code> via Warm-L2 Controls:</strong> Both GPUs match physical DRAM <code>tRC</code> (SM120 GDDR7: <strong><code>42.95–43.33 ns</code></strong> [<code>124.3–125.4c @ 2.895 GHz</code>]; B300 HBM3e: <strong><code>46.60–48.37 ns</code></strong> [<code>94.6–98.2c @ 2.030 GHz</code>], matching JEDEC HBM3e <code>48.0 ns</code> within <code>1–2%</code>). Crucially, inserting matched <strong>Warm-L2 Hit Controls (<code>0</code> DRAM accesses)</strong> exposed why naive <code>32 B</code> sweeps dramatically under-reported <code>tCCD_L / tCCD_S</code> (<code>1.52×</code> SM120 / <code>1.43×</code> B300):
+      <ul>
+        <li>On <strong>SM120</strong>, a warm L2 hit already serialized at <strong><code>3.64–3.67 cyc/req (1.26–1.27 ns)</code></strong> — meaning <strong><code>86%</code></strong> of naive <code>32 B</code> <code>tCCD_S</code> (<code>1.46–1.54 ns</code>) was SM/L2-port floor! Full <code>128 B</code> (<code>4</code>-sector) cold sweeps clear the L2 ceiling and expose true <strong><code>tCCD_L = 1.97 ns/32B-sector</code></strong> (<code>22.82c / 4</code>) vs <strong><code>tCCD_S = 0.65 ns/32B-sector</code></strong> (<code>7.49c / 4</code>) — a <strong><code>3.05×</code> ratio</strong>!</li>
+        <li>On <strong>B300</strong>, the Warm-L2 floor is <code>1.20–1.36 cyc/req (0.59–0.67 ns)</code> (~38–42% of naive <code>tCCD_S</code>), while naive <code>32 B</code> Same-Row coalesced pairs inside a <code>64 B</code> BL8 burst (<code>1.29 ns</code>). Removing BL8 coalescing across 3 independent sweeps (<code>16×32B@64Bstep</code>, <code>16×64B</code>, <code>8×128B</code> on <code>16/16</code> ATOMG-verified local same-slice banks) converges tightly to true <strong><code>tCCD_L = 3.07–3.44 ns</code> (<code>6.23–6.98c</code>) per <code>64 B</code> BL8</strong> (<code>2.00×</code> at <code>128 B</code>: <code>6.48–6.88 ns</code>) vs <strong><code>tCCD_S = 1.54–1.55 ns</code> (<code>64 B</code>) / <code>~1.0–1.14 ns/BL8</code> (<code>128 B</code> p25)</strong> — a true <strong><code>2.1×–3.0×</code> ratio</strong>!</li>
+      </ul>
+    </li>
+    <li><strong>Razor-Sharp Eager Auto-Precharge (<code>RDA</code>) Cliffs:</strong> Zero-jitter single-thread 2-load ILP sweeps (<code>0 LDL/STL</code>) prove that BOTH Blackwell memory controllers use an aggressive short-window open-page → eager <code>RDA</code> policy: on <strong>SM120</strong> (<code>2.895 GHz</code>), same-row <code>Hit+128B (853c)</code> &amp; <code>Hit+512B (835c)</code> match <code>DiffBank (852c)</code> at <code>Δt = 5.18 ns (15c)</code>, then jump abruptly by <strong><code>+102..+119c</code> (full <code>tRC</code>) between <code>5.2 ns</code> and <code>6.9 ns (15–20c)</code></strong> and track <code>RowCnf</code> within <code>±1c</code> through <code>85 ns</code>. On <strong>B300</strong> (<code>2.024 GHz</code>), <code>Hit+128B</code> &amp; <code>Hit+512B</code> stay flat at <code>632–639c</code> through <code>12.35 ns (25c)</code>, then jump <strong><code>+66..+71c</code> (<code>703–710c</code>) between <code>12.35 ns</code> and <code>14.33 ns (25–29c)</code></strong> (a <code>1.98 ns</code> razor edge!) before clearing at <code>46 ns</code> (<code>≈ tRC</code>).</li>
+  </ul>
+
+  <figure>
+    <img src="../assets/figs/fig1_dram_geometry_rda_and_ecc_rmw_wall.png" alt="Four-panel obsidian engineering figure: A1 SM120 5.2-6.9 ns vs B300 12.35-14.33 ns eager RDA auto-precharge cliffs; A2 Iso-clock ACT+PRE row-miss pJ/B energy tax on SM120 (+46.4% pJ_dyn, -277 MHz full-chip) and B300 (+10.8% to 3.43x); B1 B300-exclusive 15x2^17 harvested-bus stride cliff (-23.5% HBM3e / -34.4% L2); B2 B300 32 B HBM3e ECC codeword RMW wall (33.15x BW collapse, 20.52x pJ/B, and smoking-gun NVML MemUtil upward jump 37.0% to 44.8%)">
+    <figcaption><strong>Figure 1.</strong> <em>Panel A1:</em> Single-thread 2-load ILP <code>RDA</code> auto-precharge step cliffs on <code>1 KiB</code> row buffers — SM120 GDDR7 closes its coalescing window at <strong><code>5.2–6.9 ns (15–20c)</code></strong> while B300 HBM3e holds pages open to <strong><code>12.35–14.33 ns (25–29c)</code></strong> before snapping onto the <code>tRC</code> ceiling. <em>Panel A2:</em> Settled iso-clock <code>ACT+PRE</code> row-miss energy (Rule #19/#20/#21 exact Student's <code>t</code>, zero TDP-throttling confound) — <code>8×</code> row activates burn <strong><code>+46.4% pJ/B_dyn</code> (<code>+38.5 W</code>, <code>p = 6.05e-5</code>)</strong> on SM120 (stealing <code>−276.7 MHz</code> at full-chip TDP) and <strong><code>+10.8% / +88.0% / 3.43× pJ/B_tot</code></strong> at <code>128/64/32 B</code> on B300. <em>Panel B1:</em> B300's harvested <code>7,680-bit</code> (<code>15 × 512-bit</code>) bus creates a unique <strong><code>15 × 2¹⁷ (1.875 MiB)</code></strong> stride cliff (<code>−23.5%</code> HBM3e, <code>−34.4%</code> L2) while all powers of 2 and <code>23 × 2¹⁷</code> stay flat. <em>Panel B2:</em> B300's <strong><code>32 B</code> HBM3e ECC codeword RMW wall</strong> collapses <code>4B/128B</code> payload bandwidth <strong><code>33.15×</code></strong> and spikes energy <strong><code>20.52×</code> (<code>3,205 pJ/B</code>)</strong>, while driving NVML <code>MemUtil</code> <em>upward</em> <strong><code>37.0% → 44.8%</code> (<code>p = 0.0173</code>)</strong> at <code>32 B → 16 B</code> despite <code>3.28×</code> lower payload throughput.</figcaption>
+  </figure>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Settled Iso-Clock &amp; Full-Chip Energy Suite (Exact Student's <code>t</code>)</th>
+        <th class="num">BW (<code>GB/s</code>)</th>
+        <th class="num"><code>EngW</code> (<code>W</code>)</th>
+        <th class="num"><code>pJ/B_tot</code></th>
+        <th class="num"><strong><code>pJ/B_dyn</code></strong></th>
+        <th class="num">SM Clock / <code>MemU%</code></th>
+        <th>Paired Contrast &amp; Exact <code>p_t</code></th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>SM120 <code>ISOCLK48</code>: <code>NOP_T</code> / <code>RowHit_1KiB</code> (<code>n=4</code>)</td>
+        <td class="num"><code>0</code> / <code>530.4</code></td>
+        <td class="num"><code>192.7</code> / <code>255.4</code></td>
+        <td class="num">— / <code>481.5</code></td>
+        <td class="num">— / <strong><code>118.3</code></strong></td>
+        <td class="num"><code>2,861 MHz</code> / <code>28.0%</code></td>
+        <td>Baseline (<code>ΔSM = −1.85 MHz, p=0.39</code>)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>SM120 <code>ISOCLK48</code>: <code>RowMiss_128B</code> (<code>8× ACT</code>)</strong></td>
+        <td class="num"><code>584.8</code></td>
+        <td class="num"><strong><code>293.9</code></strong></td>
+        <td class="num"><code>502.6</code></td>
+        <td class="num"><strong><code>173.2</code></strong></td>
+        <td class="num"><code>2,859 MHz</code> / <code>29.9%</code></td>
+        <td><strong><code>+38.5 W</code> (<code>4.1e-5</code>), <code>+46.4% pJ_dyn</code> (<code>6.1e-5</code>)</strong></td>
+      </tr>
+      <tr>
+        <td>SM120 <code>FULLCHIP</code>: <code>RowHit</code> vs <code>RowMiss_128B</code> (<code>n=3</code>)</td>
+        <td class="num"><code>1,930</code> / <code>1,961</code></td>
+        <td class="num"><code>399.1</code> / <code>399.9</code></td>
+        <td class="num"><code>206.8</code> / <code>203.9</code></td>
+        <td class="num"><em>(TDP cap)</em></td>
+        <td class="num"><strong><code>2,609 → 2,332 MHz</code></strong></td>
+        <td><strong><code>−276.7 ± 29.6 MHz</code> TDP theft (<code>p=0.0038</code>)</strong></td>
+      </tr>
+      <tr>
+        <td>B300 <code>Iso296</code>: <code>NOP_T</code> / <code>RowHit_1024B</code> (<code>n=4</code>)</td>
+        <td class="num"><code>0</code> / <code>~6,300</code></td>
+        <td class="num"><code>505.3</code> / <code>~1,014</code></td>
+        <td class="num">— / <code>161.0</code></td>
+        <td class="num">— / <strong><code>82.7</code></strong></td>
+        <td class="num"><code>2,032 MHz</code> / <code>thr=0x0</code></td>
+        <td>Baseline (<code>max|Poll−Eng| ≤ 0.95%</code>)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>B300 <code>Iso296</code>: <code>RowCnf_128B</code> (<code>8× ACT</code>)</strong></td>
+        <td class="num"><em>(matched)</em></td>
+        <td class="num"><em>(iso)</em></td>
+        <td class="num"><strong><code>178.4</code></strong></td>
+        <td class="num"><strong><code>88.0</code></strong></td>
+        <td class="num"><code>2,032 MHz</code> / <code>thr=0x0</code></td>
+        <td><strong><code>+10.79% pJ_tot</code> (<code>8.9e-6</code>), <code>+6.51% dyn</code> (<code>3.0e-4</code>)</strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong>B300 <code>Iso296</code>: <code>RowCnf_64B</code> &amp; <code>RowCnf_32B</code></strong></td>
+        <td class="num"><code>—</code> / <code>1,620</code></td>
+        <td class="num"><code>—</code> / <code>893.9</code></td>
+        <td class="num"><strong><code>303.0</code> / <code>551.7</code></strong></td>
+        <td class="num"><strong><code>145.4</code></strong> / —</td>
+        <td class="num"><code>2,032 MHz</code> / <code>100% / 98.4%</code></td>
+        <td><strong><code>+88.0%</code> (<code>1.9e-6</code>, <code>+75.4% dyn</code>) &amp; <code>3.43×</code></strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2><span class="idx">04</span> Stride Physics, <code>15 × 2¹⁷</code> Harvested-Bus Cliff &amp; Decomposing the <code>Trans32x8</code> L2-Miss Rate Wall</h2>
+  <p>
+    Both Blackwell chips completely eliminate classic power-of-2 stride camping thanks to their physical-address XOR hashes: SM120 holds <strong><code>1,925.2–1,950.2 GB/s</code></strong> across every power of 2 from <code>4 KiB</code> to <code>512 MiB</code> (where adding naive padding actively <em>hurts</em> by <code>−1.0% to −3.5%</code>, dropping <code>64 KiB + 4 KiB</code> to <code>1,877.4 GB/s</code>), and B300 holds <strong><code>6,836.4–6,971.6 GB/s</code> (<code>±0.9%</code>)</strong> across all 10 powers of 2 from <code>4 KiB</code> to <code>4 GiB</code>. However, two non-power-of-2 / narrow-access cliffs dominate real kernels:
+  </p>
+  <ol>
+    <li><strong>B300-Exclusive <code>15 × 2¹⁷</code> (<code>1.875 MiB</code>) Harvested-Bus Cliff:</strong> Because B300 harvests one 512-bit controller out of 16 (leaving a <code>7,680-bit = 15 × 512-bit = 120 × 64-bit PC</code> HBM3e bus), striding by <strong><code>15 × 2¹⁷ (1.875 MiB)</code></strong> aliases across the modulo-15 channel map and drops cold <code>16 GiB Stream512</code> bandwidth by <strong><code>−23.5%</code> (<code>6,867 → 5,253.8 GB/s</code>)</strong> and <code>128 GiB</code> L2-only <code>ld.cg</code> by <strong><code>−34.4%</code> (<code>16,185.8 → 10,619.9 GB/s</code>)</strong>, whereas non-dividing prime control <code>23 × 2^k</code> stays completely clean (<code>6,817–6,824 GB/s</code> HBM3e; <code>13,065 GB/s ≈ 4 MiB</code> L2). On SM120, adversarial 1-slice camping via the solved GF(2) hash (<code>GF2_1Slice_Camp</code>) collapses bandwidth <strong><code>−96.8%</code> (<code>61.8 GB/s</code>)</strong> and explodes energy <strong><code>13.26×</code> (<code>2,741.3 ± 40.6 pJ/B</code>, <code>p = 8.71e-5</code>)</strong>.</li>
+    <li><strong>Root-Cause Correction of the <code>Trans32x8</code> Cliff (<code>−67.9%</code> SM120 / <code>−83.1%</code> B300):</strong> Naive 32-byte transposed strided loads (<code>Trans32x8</code>) collapse to <strong><code>619.2 GB/s</code> (<code>593.2 ± 2.5 pJ/B = 2.87×</code>, <code>p = 2.06e-5</code>)</strong> on SM120 and <strong><code>1,192–1,203 GB/s</code> (<code>575.4 pJ/B = 3.57×</code>)</strong> on B300. It is tempting to blame DRAM <code>1 KiB</code> row-buffer thrashing — <strong>and on SM120 that mechanism is <code>100%</code> FALSIFIED!</strong> A surgical factorial decomposition separating LSU replay, L2 residency, request width (<code>32 B</code> vs <code>64 B</code> vs <code>128 B</code>), intra-warp fill coalescing (<code>PrivateContig</code>), and 100% Row-Hit vs 100% Row-Miss exposes a critical architectural divergence between SM120 and B300:</li>
+  </ol>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Factorial Decomposition Condition (<code>0 LDL/STL</code>, Settled NVML)</th>
+        <th class="num">SM120 BW (<code>MemU%</code>)</th>
+        <th class="num">B300 BW (<code>MemU%</code> / <code>W</code>)</th>
+        <th>Definitive Physical Diagnosis</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>L2-Resident <code>Trans32x8</code> (<code>ILP4</code>, <code>0% MemU</code>)</strong></td>
+        <td class="num"><strong><code>4,497.3 GB/s</code></strong> (<code>0.0%</code>)</td>
+        <td class="num"><strong><code>9,156 GB/s</code></strong> (<code>0.0%</code> / <code>231 W</code>)</td>
+        <td><strong>ZERO L1/LSU-replay cliff</strong> on both chips (exceeds DRAM peak!)</td>
+      </tr>
+      <tr>
+        <td>Cold Baseline <code>RowPar_128B</code></td>
+        <td class="num"><code>1,949.8 GB/s</code> (<code>100%</code>)</td>
+        <td class="num"><code>6,992.7 GB/s</code> (<code>100%</code> / <code>1,108 W</code>)</td>
+        <td>Full GDDR7 / HBM3e pin saturation</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>Cold <code>Trans32x8_4KiB / 4MiB</code> (<code>ILP1</code> &amp; <code>ILP4</code>)</strong></td>
+        <td class="num"><strong><code>618.7–621.6</code></strong> (<code>33.0%</code>)</td>
+        <td class="num"><strong><code>1,192–1,203</code></strong> (<code>60.5%</code> / <code>722 W</code>)</td>
+        <td>Exact <code>−67.9%</code> (SM120) &amp; <code>−83.1%</code> (B300) cliff confirmed</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>NoReplay_32B_RowHit_Interl</code> (<code>32×u8</code>, 100% Row-Hit!)</strong></td>
+        <td class="num"><strong><code>620.2 GB/s</code></strong> (<strong><code>36.0%</code></strong>)</td>
+        <td class="num"><strong><code>1,628.5 GB/s</code></strong> (<strong><code>27.0%</code></strong> / <code>671 W</code>)</td>
+        <td><strong>Hard L2-miss rate cap: <code>19.33 Greq/s</code> SM120 / <code>50.89 Greq/s</code> B300 (DRAM 64–73% IDLE!)</strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>NoReplay_64B_RowHit_Interl</code> (<code>32×u16</code>, 100% Row-Hit!)</strong></td>
+        <td class="num"><strong><code>1,235.7 GB/s</code></strong> (<code>65.0%</code>)</td>
+        <td class="num"><strong><code>3,101.0 GB/s</code></strong> (<code>51.0%</code> / <code>844 W</code>)</td>
+        <td><strong>Exact <code>2.00×</code> (SM120) &amp; <code>1.90×</code> (B300)</strong> at identical <code>19.3 / 48.5 Greq/s</code>!</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>NoReplay_32B_RowMiss</code> (<code>32×u8</code>, 100% Row-Miss!)</strong></td>
+        <td class="num"><strong><code>616.2 GB/s</code></strong> (<code>33–36%</code>)</td>
+        <td class="num"><strong><code>1,016.0 GB/s</code></strong> (<strong><code>37.4% ↑</code></strong> / <strong><code>733 W ↑</code></strong>)</td>
+        <td><strong>SM120: <code>0.6%</code> diff (0 DRAM thrash!) · B300: <code>−37.6%</code> extra HBM3e row-miss (<code>+62.5 W</code>)!</strong></td>
+      </tr>
+      <tr>
+        <td><code>NoReplay_64B_RowMiss</code> (<code>32×u16</code>, 100% Row-Miss!)</td>
+        <td class="num">—</td>
+        <td class="num"><strong><code>2,284.5 GB/s</code></strong> (<code>54.5% ↑</code> / <strong><code>962 W ↑</code></strong>)</td>
+        <td>B300 secondary HBM3e row-miss tax confirmed (<code>−26.3%</code>, <code>+118.0 W</code>)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>NoReplay_32B_PrivContig</code> (identical <code>32 B</code> <code>LDG.u8</code>!)</strong></td>
+        <td class="num"><strong><code>1,849–1,888</code></strong> (<code>96–97%</code>)</td>
+        <td class="num"><strong><code>2,696.2 GB/s</code></strong> (<code>41.4%</code> / <code>837 W</code>)</td>
+        <td><strong><code>3.00×</code> (SM120) / <code>1.66×</code> (B300) rescue</strong> via intra-warp <code>128 B</code> L2-fill coalescing!</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <em>Steady-state recovery boundaries:</em> On SM120, single-pass <code>256 MiB</code> <code>Trans32x8</code> looked fast only due to transient L2 sharing — in steady state it collapses right back to <strong><code>619–663 GB/s</code></strong>. On B300, steady-state <code>2 GiB</code> <code>Trans32x8</code> genuinely recovers <code>4.78×</code> to <strong><code>5,751 GB/s</code></strong>, while the previously reported <code>1 GiB</code> pad cliff did <em>not</em> reproduce at full occupancy (<code>5,650</code> vs <code>5,597 GB/s</code>). The actionable law for both architectures is identical: keep cold warp misses coalesced to <code>128 B</code> lines (or consecutive <code>32 B</code> sectors per warp) to escape the <code>19.33 / 50.9 Greq/s</code> L2-miss issue ceiling.
+  </p>
+
+  <h2><span class="idx">05</span> B300's Exact <code>32 B</code> HBM3e ECC Codeword RMW Wall (<code>33.15×</code> BW, <code>20.52× pJ/B</code>) &amp; <code>1R:1W</code> Turnaround</h2>
+  <p>
+    With hardware <code>ECC = Enabled</code> on HGX B300, HBM3e protects memory at an exact <strong><code>32 B</code> ECC codeword granule</strong>. Writing any sub-<code>32 B</code> partial store to a cold line forces the HBM3e memory controller to execute an internal <strong>Read-Modify-Write (RMW)</strong> — reading the existing <code>32 B</code> codeword from DRAM, merging the new bytes, recomputing ECC syndrome bits, and writing the codeword back. Verifying bit-exactness across <code>131,072</code> lines and <strong><code>4,063,232</code> untouched <code>4 B</code> neighbors</strong> produced <strong><code>0</code> written errors, <code>0</code> neighbor corruptions, and <code>compute-sanitizer --tool memcheck = 0 errors</code></strong> — while exposing one of the steepest hardware cliffs on Blackwell:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>B300 Store / Mix Pattern (<code>0</code> Neighbor Err, <code>0</code> Memcheck Err)</th>
+        <th class="num">Full-Chip BW</th>
+        <th class="num">Iso-Clock BW (<code>GRID=296</code>)</th>
+        <th class="num">Iso <code>EngW</code></th>
+        <th class="num"><strong>Iso <code>pJ/B</code></strong></th>
+        <th class="num"><strong>NVML <code>MemUtil</code></strong></th>
+        <th>Paired Contrast &amp; Exact <code>p_t</code> (<code>df=2</code>)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>100% Read</code> (<code>u4</code> / <code>128 B</code>)</td>
+        <td class="num"><code>6,966.7 GB/s</code></td>
+        <td class="num"><code>~6,385 GB/s</code></td>
+        <td class="num"><code>1,046.9 W</code></td>
+        <td class="num"><code>163.96</code></td>
+        <td class="num"><code>99.9%</code></td>
+        <td>Read baseline (<code>max|Poll−Eng| ≤ 1.18%</code>)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>100% Write</code> (<code>128B/128B</code> / <code>u4</code> <code>6,276 GB/s</code>)</strong></td>
+        <td class="num"><code>5,688.6 GB/s</code></td>
+        <td class="num"><code>~6,328 GB/s</code></td>
+        <td class="num"><strong><code>988.4 W</code></strong></td>
+        <td class="num"><strong><code>156.19</code></strong></td>
+        <td class="num"><code>88.8%</code></td>
+        <td><strong><code>−58.5 W</code> (<code>p=0.0155</code>), <code>−4.74% pJ/B</code> (<code>0.0157</code>) vs R!</strong></td>
+      </tr>
+      <tr>
+        <td><code>32B/32B</code> Contiguous Write (<code>0</code> RMW)</td>
+        <td class="num"><strong><code>5,471.7 GB/s</code></strong></td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td>Matches <code>64B/64B</code> (<code>5,508</code>) — <strong>ZERO ECC RMW at 32 B!</strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>16B/32B</code> Contiguous Write (<code>2×</code> ECC RMW!)</strong></td>
+        <td class="num"><strong><code>1,523.1 GB/s</code></strong></td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td><code>3,046 GB/s</code> 32B-eq = <strong>exact <code>2×</code> RMW cliff</strong> (<code>8B</code>: <code>776</code>, <code>4B</code>: <code>384</code>)</td>
+      </tr>
+      <tr class="hl2">
+        <td><code>W_32B_in_128B</code> (<code>.cs/.wb/.wt</code> identical)</td>
+        <td class="num"><code>2,472.5 GB/s</code></td>
+        <td class="num"><code>2,258.5 GB/s</code></td>
+        <td class="num"><code>695.1 W</code></td>
+        <td class="num"><strong><code>307.79</code></strong></td>
+        <td class="num"><strong><code>37.01%</code></strong></td>
+        <td>Last RMW-free granule (<code>1.97×</code> vs <code>100% W</code>)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>W_16B_in_128B</code> (Sub-Codeword RMW!)</strong></td>
+        <td class="num"><code>678.1 GB/s</code></td>
+        <td class="num"><code>689.1 GB/s</code></td>
+        <td class="num"><code>580.6 W</code></td>
+        <td class="num"><strong><code>843.08</code></strong></td>
+        <td class="num"><strong><code>44.76% ↑</code></strong></td>
+        <td><strong><code>+173.9% pJ/B</code> (<code>3.47e-4</code>) &amp; <code>MemU +7.75% ↑</code> (<code>p=0.0173</code>)!</strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>W_4B_in_128B</code> (<code>.cs/.wb/.wt</code> identical)</strong></td>
+        <td class="num"><strong><code>171.6–172.9</code></strong></td>
+        <td class="num"><code>169.8 GB/s</code></td>
+        <td class="num"><code>544.3 W</code></td>
+        <td class="num"><strong><code>3,205.22</code></strong></td>
+        <td class="num"><strong><code>44.55%</code></strong></td>
+        <td><strong><code>33.15×</code> BW collapse &amp; <code>20.52× pJ/B</code> (<code>+284%</code> vs 16B, <code>6.3e-5</code>)!</strong></td>
+      </tr>
+      <tr>
+        <td><code>1R:1W</code> Turnaround (<code>128 B</code> sync / <code>512 B u4</code>)</td>
+        <td class="num"><code>3,782.5</code> (<code>−45.7%</code>)</td>
+        <td class="num"><code>3,363.5 GB/s</code></td>
+        <td class="num"><code>678.8 W</code></td>
+        <td class="num"><strong><code>201.82</code></strong></td>
+        <td class="num"><code>55.0%</code></td>
+        <td><strong><code>+29.19% pJ/B</code> vs W (<code>p=1.52e-6</code>)</strong>; <code>4R:4W</code> recovers <code>6,503 GB/s</code></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <strong>The Smoking-Gun Hardware Proof:</strong> Crossing the <code>32 B → 16 B</code> boundary slashes delivered payload bandwidth by <strong><code>3.28×</code></strong> (<code>2,258.5 → 689.1 GB/s</code>) — yet NVML <code>utilization.memory</code> simultaneously <strong>JUMPS UPWARD from <code>37.01% → 44.76%</code> (<code>+7.75%</code>, <code>t(2) = +7.50, exact p = 0.0173</code>)</strong> and stays pinned at <code>44.55%</code> all the way down to <code>4B/128B</code>! Only physical HBM3e bus RMW traffic (extra DRAM reads + read-to-write bus turnarounds per store) can drive physical pin utilization <em>up</em> while payload throughput plunges <code>3.28×</code>. Equally important for sparse gradient updates and scatter kernels: <code>.cs</code>, <code>.wb</code>, and <code>.wt</code> all suffer the exact same <code>33.15×</code> cliff — the only cure is coalescing or padding writes to full <code>≥ 32 B</code> aligned sectors.
+  </p>
+
+  <h2><span class="idx">06</span> <code>27 MHz</code> Crystal-Locked Refresh Oscilloscopes: SM120 Bimodal <code>5×tREFI</code> &amp; B300 <code>52×</code> Per-MC FSM Super-Stall</h2>
+  <p>
+    By streaming single-bank cold reads (validated with <strong>both</strong> <code>CCTL.E.RML2</code> traces and <strong>zero-discard rolling cold-buffer Trace B</strong> so no cache-control artifact can confound the spectrum!) and folding exact <code>uint64</code> <code>%globaltimer</code> timestamps, we built live sub-nanosecond hardware refresh oscilloscopes across all <code>16</code> GDDR7 controllers (<code>64</code> slices) on SM120 and all <code>15</code> HBM3e controllers (<code>128</code> channels across both dies) on B300. Every single refresh engine on both architectures locks directly to exact integer dividers of NVIDIA's <strong><code>27.000 MHz</code> reference crystal</strong> — and completely overturns two folklore assumptions about GPU DRAM refresh:
+  </p>
+
+  <figure>
+    <img src="../assets/figs/fig2_gddr7_and_hbm3e_refresh_oscilloscopes.png" alt="Four-panel obsidian refresh oscilloscope figure: A1 SM120 GDDR7 bimodal tRFCab showing 4/5 slots at 125 ns vs every 5th slot (9.4444 us) at 198 ns, identical at 33C cold and 61C hot; A2 SM120 all-16-MC 64-slice clustered refresh band spanning 350-373 ns (80.5% refresh-free, tREFI/8 killed); B1 B300 HBM3e 2.11111 us REFab (262 ns) plus 52x 109.778 us 465 ns super-stall firing +1,141 ns later inside the SAME 52nd slot; B2 B300 all-15-MC 128-channel skew-corrected non-overlapping Die_B/Die_A 558 ns band (73.5% refresh-free) plus +59.48 ns globaltimer hardware skew">
+    <figcaption><strong>Figure 2.</strong> <em>Panel A1:</em> SM120 GDDR7 PAM3 runs crystal-locked <strong><code>tREFI = 51 / 27 MHz = 1.888889 µs</code> (<code>+0.04 ppm</code>)</strong> identically at <strong><code>33°C</code> ice-cold and <code>61°C</code> hot</strong> with ZERO <code>3.778 µs</code> subharmonic (falsifying "2× high-temp refresh"), exhibiting a bimodal sawtooth: <code>4/5</code> of slots cap at <strong><code>122–128 ns</code></strong> while every 5th slot (<strong><code>9.4444 µs = 255 / 27 MHz</code>, <code>SNR = 5,434–10,248×</code></strong>) reaches <strong><code>194–201 ns</code></strong>. <em>Panel A2:</em> Simultaneous all-64-slice capture proves all <code>16</code> SM120 MCs refresh inside a narrow <strong><code>350.3–373.2 ns</code></strong> cluster (<code>18.5–19.8%</code> of <code>tREFI</code>), killing uniform <code>tREFI/8</code> staggering and leaving <strong><code>~80.5% (1,516 ns)</code></strong> refresh-free chip-wide. <em>Panel B1:</em> B300 HBM3e locks to <strong><code>tREFI = 57 / 27 MHz = 2.111111 µs</code> (<code>+0.00 ppm</code> across 2 OS processes <code>4.3 s</code> apart)</strong> with <code>tRFCab = 262–265 ns</code>, AND fires an undocumented <strong><code>52× (109.778 µs = 2,964 / 27 MHz)</code> <code>464–469 ns</code> super-stall</strong> <code>+1,141 ± 19 ns</code> after <code>REFab</code> inside the <em>same</em> 52nd slot (reproduced in zero-discard Trace B, <code>r = +0.9916</code>). <em>Panel B2:</em> After correcting the newly discovered constant <strong><code>+59.48 ± 0.07 ns</code> cross-die <code>%globaltimer</code> skew</strong> (<code>Die_B</code> leads <code>Die_A</code>), all <code>15</code> B300 MCs cluster inside <strong><code>558 ns (26.5%)</code></strong> with <strong>disjoint <code>Die_B [217–525 ns]</code> and <code>Die_A [533–779 ns]</code></strong> (<code>+252.0 ns ≈ 1× tRFCab</code> stagger, <code>+8.4..+11.5 ns</code> gap) and <strong><code>73.5% (1,552 ns)</code></strong> refresh-free chip-wide.</figcaption>
+  </figure>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Refresh Oscilloscope Property (Zero-Discard &amp; Discard Verified)</th>
+        <th><strong>SM120 GDDR7 PAM3 (GPU 7, <code>32–61°C</code>)</strong></th>
+        <th><strong>HGX B300 HBM3e (<code>cold-face</code>, <code>29°C</code>, 2 OS Procs)</strong></th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl2">
+        <td><strong>Exact <code>27 MHz</code> Crystal Lock (<code>tREFI</code>)</strong></td>
+        <td><strong><code>51 / 27 MHz = 1.888889 µs</code></strong> (<code>529.411788 kHz, +0.04 ppm</code>)</td>
+        <td><strong><code>57 / 27 MHz = 19/9 µs = 2.111111 µs</code></strong> (<code>473,684.211 Hz, +0.00 ppm</code>)</td>
+      </tr>
+      <tr>
+        <td>Cold-Temperature Baseline Proof</td>
+        <td><strong><code>33°C == 61°C</code></strong> (<code>R=0.9929/0.9944</code>, <code>SNR 30.8k–41.8k×</code>, <code>0</code> <code>3.778 µs</code>) → <strong><code>1×</code> normal-temp</strong> (<code>16K/32ms − 3.29%</code>)</td>
+        <td><strong><code>29°C</code> across 2 OS procs <code>4.3 s</code> apart</strong> (<code>Δφ = 0.25 ns</code>, <code>R=0.916</code>, <code>0</code> <code>3.9 µs</code> [<code>R=0.006</code>]; L2-hit <code>0/200,000</code>)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>Normal <code>REFab</code> Stall &amp; Periodic Super-Stall</strong></td>
+        <td><strong>Bimodal <code>5×tREFI</code> (<code>9.4444 µs = 255/27 MHz</code>, <code>SNR 5.4k–10.2k×</code>):</strong> <code>4/5</code> at <strong><code>122–128 ns</code></strong> vs <code>1/5</code> at <strong><code>194–201 ns</code></strong> (<code>+70–80 ns</code>)</td>
+        <td><strong><code>REFab = 262–265 ns</code></strong> (<code>p95=264.4 ns</code>) + <strong><code>52×</code> (<code>109.778 µs = 2,964/27 MHz</code>)</strong> extra <strong><code>464–469 ns</code></strong> super-stall (both fire in same slot!)</td>
+      </tr>
+      <tr>
+        <td>Bank / Rank / Per-MC Lock</td>
+        <td><code>REFab</code> diff-bank = <strong><code>97.8%</code></strong> (<code>+4.93 ns</code>); Clamshell Rank-0/1 = <strong><code>99.6%</code></strong> (<code>−9.89 ns</code>); <code>s ↔ s^0x35</code> mates lock <code>0–25 ns</code></td>
+        <td><code>REFab</code> diff-bank = <code>+1.15/+2.03 ns</code>; <strong><code>52×</code> super-stall <code>1:1</code> per-MC FSM-locked</strong> (<strong><code>r = +0.9916, slope = 0.978</code></strong>) at <strong><code>+1,141 ± 19 ns</code></strong> after <code>REFab</code>!</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>Chip-Wide All-MC Phase Band &amp; Refresh-Free Duty</strong></td>
+        <td><strong>All 16 MCs inside <code>350.3–373.2 ns</code> (<code>18.5–19.8%</code>)</strong> · <strong><code>~80.5% (1,516 ns)</code> refresh-free</strong> (<code>tREFI/8</code> <strong>KILLED</strong>; <code>0/350k</code> spikes in <code>1,023 ns</code>)</td>
+        <td><strong>All 15 MCs inside <code>557.3–560.8 ns</code> (<code>26.5%</code>)</strong> · <strong><code>73.5% (1,552 ns)</code> refresh-free</strong> · <strong>Disjoint <code>Die_B [217–525 ns]</code> &amp; <code>Die_A [533–779 ns]</code></strong> (<code>+252.0 ns ≈ 1× tRFCab</code>, <code>+8.4..+11.5 ns</code> gap)</td>
+      </tr>
+      <tr>
+        <td>Cross-Die Clock / HBI Forensics</td>
+        <td>Single monolithic GB202 die</td>
+        <td><strong>NEW: Constant <code>+59.48 ± 0.07 ns</code> <code>%globaltimer</code> skew</strong> (<code>Die_B</code> leads <code>Die_A</code>); direct 1-way HBI = <strong><code>94.3–96.2 ns</code></strong> (<code>RTT/2 = 94.5 ns</code>)</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="callout">
+    <div class="callout-title">Two Subtle Oscilloscope Traps Resolved: Why SM120 Killed <code>tREFI/8</code> &amp; Why B300's <code>52×</code> Slot Is Per-MC FSM-Locked</div>
+    <p>
+      <strong>1. SM120 Narrow-Band Clustering (<code>tREFI / 8</code> KILLED):</strong> Extrapolating uniform <code>tREFI / 8</code> (<code>236 ns × 8</code>) controller staggering from a single probe pair (<code>0x000000</code> vs <code>0x001000 = Slice 0x36</code>, which happens to sit at <code>+261.7 ns</code> near the top edge of the <code>373 ns</code> cluster) fails completely when all <code>64</code> slices are captured simultaneously: every single one of SM120's <code>16</code> GDDR7 controllers fires inside <code>−82..+293 ns</code> (<code>MC-mean −72.9..+277.6 ns = 350.5 ns</code>), leaving <strong><code>~80.5%</code></strong> of every period completely refresh-free — mirroring B300's narrow-band <code>558 ns</code> (<code>26.5%</code>) architecture, where Die_B and Die_A stagger by exactly <code>1× tRFCab</code> (<code>+252.0 ns</code>) rather than spreading uniformly across <code>tREFI</code>.<br>
+      <strong>2. B300's <code>52×</code> (<code>109.778 µs</code>) Super-Stall Solved:</strong> Capturing two independent OS processes <code>4.3 s</code> apart proved the <code>52×</code> pulse runs on a continuous hardware crystal counter (<code>Δ = 0.7 ns</code> across <code>4.3 s</code>; any "Slot 37" vs "Slot 4" label is purely <code>t0</code> epoch-relative), survives 100% in <strong>zero-discard rolling Trace B</strong> (<code>242/242</code> &amp; <code>208/208</code>, <code>R = 0.99999</code>), does <em>not</em> suppress that slot's normal <code>262 ns</code> <code>REFab</code>, and tracks each of the <code>128</code> channels' individual <code>REFab</code> phase <code>1:1</code> (<code>Pearson r = +0.9916</code>, <code>Die_A − Die_B = +250.4 ns</code>) at <code>+1,141 ± 19 ns</code> — proving it is an in-MC per-controller periodic HBM3e maintenance command (<code>~1.77× tRFCab</code>, e.g., periodic ZQ/DQS-retrain or <code>RFMab</code>) triggered by each MC's local refresh counter every 52nd <code>REFab</code>.
+    </p>
+  </div>
+
+  <h2><span class="idx">07</span> Certified Production Rules, Verification Hygiene &amp; Honest Scope Boundaries</h2>
+
+<pre><span class="cm">// Certified Front-Z Physical DRAM Engineering Rules for SM120 (GDDR7) &amp; HGX B300 (HBM3e):</span>
+<span class="kw">1. P0 CCTL.E.RML2 (discard.global.L2) Rule:</span>
+   • <span class="rd">NEVER issue on dirty or recently written memory</span> (even st.wt, st.release.sys, atomicAdd, or prior completed kernels!)
+     -&gt; 100.0% silent data loss on BOTH b8=0/1 &amp; local/remote dies + invalidates issuing SM L1D without membar.gl.
+   • Safe ONLY on guaranteed-dead whole-128B-aligned scratch/padding or lines proven clean/already evicted to DRAM.
+
+<span class="kw">2. Physical-Address Hashing &amp; NVML Telemetry Caveats:</span>
+   • SM120 L2 GF(2) hash (<span class="hi">b21..b31 = 0x32,0x3d,0x2a,0x1b,0x18,0x06,0x21,0x0f,0x31,0x02,0x30</span>; cross-page bank <span class="hi">0x277c00</span>)
+     &amp; B300 <span class="hi">Die(PA) = parity(PA &amp; 0x03ad3ef000ULL)</span> hash strictly on PA -&gt; calibrate base_PA dynamically per cudaMalloc.
+   • <span class="am">B300 NVML utilization.memory polls Die_B (76 SMs) ONLY</span>: Die_A-heavy kernels read 0.0% at 3,609 GB/s!
+
+<span class="kw">3. Bandwidth, ECC &amp; Refresh Laws:</span>
+   • Avoid B300 <span class="rd">15 * 2^17 (1.875 MiB)</span> tensor/KV strides (-23.5% HBM3e / -34.4% L2); NEVER add Po2 stride padding (-1..-3.5%).
+   • Coalesce cold warp reads to 128 B lines (or warp-private contiguous 32 B sectors) to clear <span class="hi">19.33 / 50.9 Greq/s</span> L2-miss caps.
+   • Align ALL cold B300 ECC writes to <span class="rd">&gt;= 32 B sectors</span> (sub-32 B triggers RMW: 33.15x BW / 20.52x pJ/B cliff, MemU jumps UP!)
+     and batch R/W transitions to &gt;= 4R:4W (1R:1W costs -45.7% BW / +29.2% pJ/B).
+   • Budget deterministic tail stalls: SM120 <span class="hi">125/198 ns</span> every 1.889/9.444 us (80.5% free); B300 <span class="hi">265/465 ns</span> every 2.111/109.78 us (73.5% free).</pre>
+
+  <div class="callout">
+    <div class="callout-title">Independent Verification Matrix, Prior-Art Links &amp; Honest Scope Boundaries</div>
+    <p>
+      <strong>1. Hardware, SASS &amp; Sanitizer Certification:</strong> Every SM120 claim was blindly cross-card verified on idle <code>RTX PRO 6000 Blackwell</code> <strong>GPU 7</strong> (<code>sm_120a</code>, PCI <code>0000:F1:00.0</code>, <code>188 SMs</code>, <code>400 W</code>, driver <code>610.43.02</code>, CUDA <code>13.2</code>, <code>32–35°C</code> cold &amp; <code>60–64°C</code> hot; clean exit <code>1 MiB / 0%</code>), and every B300 claim ran 100% solo on remote <code>cold-face</code> <strong>HGX B300 SXM6 AC</strong> (<code>sm_103a</code>, <code>148 SMs</code>, <code>1,100 W</code>, driver <code>580.126.09</code>, CUDA <code>13.3</code>, <code>29°C</code> cold; clean exit <code>0 MiB / 0%</code>). All <strong>23 archived production SASS dumps</strong> (<code>12</code> SM120 + <code>11</code> B300) passed <code>cuobjdump -sass</code> with <strong><code>0 LDL/STL</code> spills</strong>; two flagship legal B300 binaries (<code>rt_b300_p5a_ecc_bw</code> and <code>rt_b300_memcheck2</code>) passed <strong><code>compute-sanitizer --tool memcheck --error-exitcode=1</code> with <code>0 errors</code></strong>; and all Rule #19/#20 NVML energy suites satisfied settled <code>≥ 6.9–8.6 s</code> windows (<code>max |PollW − EngW| ≤ 1.18%</code>, exact two-sided Student's <code>t(df = n − 1)</code>).<br>
+      <strong>2. Prior-Art Continuity:</strong> Extends <a href="zero-plane-bf16-hardware-compression.html">Note #006</a> &amp; <a href="gb202-vs-gb300-l2-ts-mode-setmaxnreg-and-tma-p2p.html">Note #014</a> (GDDR7/HBM3e L2-ROP &amp; compression walls), <a href="b300-sm103a-execution-map.html">Note #007</a> &amp; <a href="b300-rf-ports-tmem-dualdie-and-pcie-tma.html">Note #011</a> (dual-die B300 L2/NV-HBI fabric), <a href="blackwell-l1d-l2-replacement-na-rescue-and-ltc64b-power.html">Note #021</a> (B300 <code>L2::64B</code> vs <code>128 B</code> HBM3e power &amp; cache policies), <a href="blackwell-sass-pj-atlas-nvhbi-write-tax-and-tdp-inversions.html">Note #027</a> (dual-die NV-HBI write tax), and <a href="blackwell-pcie-one-aperture-egress-asym-allreduce-and-nvdec-preemption.html">Note #031</a> (SM120 vs B300 DRAM QoS arbitration) down to physical DRAM banks, row buffers, ECC codewords, and crystal-locked refresh FSMs.<br>
+      <strong>3. Honest Scope Boundaries:</strong> (a) Static VA-based hash tables above <code>b20</code> are invalid across allocations — runtime PA base calibration is mandatory; (b) SM120 Bank-Group-0 (<code>+1.35 ns</code>) and Clamshell Rank-1 <code>tRTRS</code> (<code>+0.32 ns</code>) timing deltas are minor and should not be treated as major cliffs; and (c) while the exact periodicities, amplitudes, and per-MC <code>1:1</code> FSM phase locks of SM120's <code>5×tREFI</code> (<code>198 ns</code>) and B300's <code>52×</code> (<code>465 ns</code>) super-stalls are proven directly on live silicon, their exact DRAM command-bus opcodes (e.g., <code>RFMab</code> vs periodic ZQ/DQS/PAM3 training) cannot be observed without an interposer logic analyzer.
+    </p>
+  </div>
+
+  <div class="post-nav">
+    <a href="../index.html">← all notes</a>
+    <a href="blackwell-l1d-l2-replacement-na-rescue-and-ltc64b-power.html">#021 cache replacement, na rescue &amp; b300 l2::64b −154 w →</a>
+  </div>
+</article>
+
+<footer class="footer">
+  <div class="footer-inner">
+    <div>blackwellsmatter.com · #036 · 2026-12-22</div>
+    <div class="footer-links">
+      <a href="../index.html">notes</a>
+      <a href="../card.html?card=34">x-card</a>
+      <a href="https://github.com/kacper-daftcode/cubit">cubit</a>
+      <a href="https://github.com/kacper-daftcode/blackwell-isa">blackwell-isa</a>
+      <a href="https://github.com/kacper-daftcode/sasskit">sasskit</a>
+      <a href="https://github.com/kacper-daftcode/vLLM-Moet">vLLM-Moet</a>
+      <a href="mailto:kacper@daftcode.com">kacper@daftcode.com</a>
+    </div>
+  </div>
+</footer>
+<!--/email_off-->
+</body>
+</html>

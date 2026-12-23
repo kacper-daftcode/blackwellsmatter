@@ -79,6 +79,14 @@
     <button class="tab-btn" data-card="28" onclick="setCard(28, this)">#030 · PDL Carveout Piling, SWITCH &amp; Dispatch</button>
     <button class="tab-btn" data-card="29" onclick="setCard(29, this)">#031 · PCIe Egress, Asym AllReduce &amp; NVDEC CILP</button>
     <button class="tab-btn" data-card="30" onclick="setCard(30, this)">#032 · B300 tcgen05 UR/UP, [Y=1,S12] &amp; physopt</button>
+    <button class="tab-btn" data-card="31" onclick="setCard(31, this)">#033 · GMMUv3 TLB/PDC, 104.8× VA &amp; UVM</button>
+    <button class="tab-btn" data-card="32" onclick="setCard(32, this)">#034 · Cluster Stranding, Relinquish 1→16 &amp; Async ISA</button>
+    <button class="tab-btn" data-card="33" onclick="setCard(33, this)">#035 · 128b Quad URF, UFPU, CREDUX &amp; STL Wall</button>
+    <button class="tab-btn" data-card="34" onclick="setCard(34, this)">#036 · GDDR7 PAM3 &amp; B300 HBM3e DRAM</button>
+    <button class="tab-btn" data-card="35" onclick="setCard(35, this)">#037 · L2 Inversion, 54-SB, RFC &amp; BRA≥S04</button>
+    <button class="tab-btn" data-card="36" onclick="setCard(36, this)">#038 · MUFU Atlas, 12 Half Ops &amp; B300 cvt.rs</button>
+    <button class="tab-btn" data-card="37" onclick="setCard(37, this)">#039 · GreenCtx Escape, TMEM CILP, MPS UVM &amp; WHILE</button>
+    <button class="tab-btn" data-card="38" onclick="setCard(38, this)">#040 · Dual-Half SMEM, POPC &amp; 4-GPU PCIe</button>
   </div>
   <div style="color: var(--dim);">Tip: append <code>?clean=1</code> for chrome-free 16:9 X screenshot</div>
 </div>
@@ -491,6 +499,102 @@ const CARDS = [
       ["3.97% → 2.45%", "HYBRID RETRAIN HOLD & G4 KILL", "0.00% Sealed Top-1 · G4 0.80 killed · revives 6/21 TC feats", false],
     ],
     foot: "SOLO HGX B300 sm_103a (148 SMs, 1,100 W TDP, 0 memcheck err, 0 spills) · 2026-12-15"
+  },
+  {
+    credit: "note #033 · gmmuv3 3-tier tlb & pde0 pdc · 104.8× sparse-va cliff · 32→16 mib vmm step · uvm two-layer isolation",
+    title: "Blackwell GMMUv3 TLB/PDC, 104.8× VA & UVM Cure",
+    sub: "L1 corrected to 16 MiB (256M, +10c) · B300 16×8 GiB PDE0 PDC (+415c) · 1T VA 104.8×↓ (25.2× J) · 224G 32→16M VMM −33.84% · 2-proc HMMA 47–57% · Prefetch+Graph 14,598×↓",
+    cols: [
+      ["16 MiB · 16×8 GiB", "L1 GRANULE &amp; B300 PDE0 PDC", "L1 16×16M=256M (SM120 TPC / B300 SM) · PDC L=16→17 +415.3c", true],
+      ["104.8× · 25.2× J", "B300 1 TiB SPARSE-VA CLIFF", "512 B: 6,933→66.2 GB/s (3,944 pJ/B) · 4 KiB: 17.64× (5.19× J)", false],
+      ["−33.84% · 32→16M", "224 GiB BINARY VMM STEP", "3,605→2,385 GB/s (+21.7% J, +2.8c L3→L2) · 4 KiB +0.01% null", false],
+      ["0% vs 55.8% · Cure", "UVM 2-LAYER &amp; PREFETCH+GRAPH", "GreenCtx 0 vs 2-proc HMMA 47–57% · +Graph cuts gaps 14,598×↓", false],
+    ],
+    foot: "RTX PRO 6000 sm_120a (GPU 5, Gen5 x16, drv 610.43) · SOLO HGX B300 sm_103a (drv 580.126, 0 memcheck err) · 2026-12-22"
+  },
+  {
+    credit: "note #034 · 11-domain stranding · relinquish_alloc_permit 1→16/sm · 0.000c dsmem star · 2cta +3.60 w · untouched async isa",
+    title: "B300 Cluster Stranding, Relinquish Unlock & Async ISA",
+    sub: "Kills tcgen05 1 CTA/SM cap (16/SM & 8/SM cl) · 0.000c DSMEM star (SM120 78c = 1.63×) · 2CTA +3.60 W & NVFP4 2.42× TDP · UCGABAR.rel 3.1–3.7× (keeps IVALL) · UBLKPF 10-op→1.00×",
+    cols: [
+      ["1 → 16 / 8/SM", "RELINQUISH_ALLOC_PERMIT", "Kills X3 1 CTA/SM · 2,368/2,368 OK · 8/SM C=2..16 (1&amp;2CTA)", true],
+      ["0.000c · 78.0c", "DSMEM STAR &amp; BLACKLISTS", "0 TPC shortcut · SM120 1.63× B300 · SM 142..147 0 hits C≥3", false],
+      ["+3.60 W · 2.42×", "2CTA TAX &amp; 1,100 W CLIFF", "B_only p=0.00084 · NVFP4 8,002 TF · knee ~1,690–1,790 MHz", false],
+      ["3.67× · 102.5 TB/s", "UNTOUCHED ASYNC ISA", "UCGABAR keeps IVALL · UBLKPF 10-op→1.00× · B300 STAS −2.91%", false],
+    ],
+    foot: "SOLO HGX B300 sm_103a (148 SMs, 1,100 W, 105 win, memcheck=0) · RTX PRO 6000 sm_120a (GPU 4, 188 SMs, 400 W) · 2026-12-22"
+  },
+  {
+    credit: "note #035 · 128-bit quad urf · sm120 uffma_1q tdp reversal · b300 uf2fp & credux · match.any +11c/u · stl l2 wall",
+    title: "Blackwell 128b Quad URF, SM120 UFPU, B300 CREDUX & STL Wall",
+    sub: "T_SM120=max(1,#q) / T_B300=max(2,#q) · UFFMA_1Q 1.86× pJ_tot & +30.3% TDP · B300 UF2FP 0x2ba/8ba 11.34× pJ_dyn · CREDUX 8c/10c (8.13×) · MATCH.ANY +11c/U (22.7×) · STL 4.11 vs 8.71 TB/s",
+    cols: [
+      ["1.86× · +30.3%", "SM120 UFFMA_1Q TDP REVERSAL", "128b UR[4k..4k+3] · 156.5 vs 290.7 pJ · 1,787 vs 1,371 Gw/s (+631 MHz)", true],
+      ["11.34× · 8c/10c", "B300 UF2FP &amp; DEDICATED CREDUX", "UF2FP 0x2ba/8ba: 0.961× tput, 11.34× dyn · CREDUX 8c/10c, 8.13× dyn", false],
+      ["+11c/U · 22.7×", "UNIVERSAL MATCH.ANY(U) LAW", "Tput=1/(8·U) (32×) · U64 +13c/U · U=1==REDUX · 15–22.7× energy", false],
+      ["4.11 vs 8.71 TB/s", "STL.128 L2 WALL &amp; TRUE k*", "MemU=0% · 11.15×/9.12× J · LDL+LDS 1.01× · HMMA k*=1/3 · serFFMA k*=4", false],
+    ],
+    foot: "RTX PRO 6000 sm_120a (GPU 6, 188 SMs, 400 W) · SOLO HGX B300 sm_103a (148 SMs, 1,100 W, 0 memcheck err) · 2026-12-22"
+  },
+  {
+    credit: "note #036 · cctl.e.rml2 p0 · pa gf(2)/die hash · eager rda · 32 b ecc rmw · 27 mhz refresh oscilloscopes",
+    title: "Blackwell DRAM Physics: GDDR7 PAM3 & B300 HBM3e",
+    sub: "RML2 drops 100% dirty (b8=0/1) · Die(PA)=parity(PA&0x03ad3ef000) · RDA 5.2–6.9 / 12.4–14.3 ns · 32 B ECC RMW 33.15× BW / 20.52× pJ/B (MemU ↑) · 15×2¹⁷ −23.5% · SM120 1.889 µs 125/198 ns · B300 2.111 µs + 52× 465 ns",
+    cols: [
+      ["100% · Die(PA)", "RML2 P0 &amp; PA HASHING", "5,632/5,632 dirty drop · PA&amp;0x03ad3ef000 · NVML Die_B-only bug", true],
+      ["5.2 · 12.4 ns", "EAGER RDA &amp; tCCD_L/S", "1 KiB rows · tCCD 3.05×/2.1–3× · +46.4% pJ_dyn · 19.3/50.9 Greq/s", false],
+      ["33.15× · 20.52×", "B300 32 B ECC RMW &amp; 15×2¹⁷", "MemU ↑ 37→44.8% (&lt;32B) · 15×2¹⁷ −23.5%/−34.4% · 1R:1W +29.2% J", false],
+      ["1.889 · 2.111 µs", "27 MHz REFRESH OSCILLOSCOPES", "SM120 1× 125/198 ns (80.5% free) · B300 52× 465 ns (r=0.992, 73.5%)", false],
+    ],
+    foot: "RTX PRO 6000 sm_120a (GPU 7, GDDR7, 400 W) · SOLO HGX B300 sm_103a (HBM3e ECC=ON, 1,100 W, 0 memcheck err, 0 spills) · 2026-12-22"
+  },
+  {
+    credit: "note #037 · l2 promotion inversion · 54→55 sb cap · [98..113]k trap · yield rfc flush · bra [≥s04] · rf r%2 tdp",
+    title: "Blackwell L2 Inversion, 54-SB, yield RFC & BRA [≥S04]",
+    sub: "SM120 32 B↔B300 128 B (LTC64B +47.4%/1.50× J · SM120 open-row 55.0 Greq/s) · 54→55 SB (W4/W5 4.09×) · B300 [98..113]K trap & 128-slot TMA · 4 B WA & STG>STL · yield S01..S05 +99/+132 pJ · BRA≥S04 & BAR [S08]+MEMBAR · RF +208 MHz / −48 W",
+    cols: [
+      ["32 B ↔ 128 B", "L2 PROMOTION INVERSION", "SM120 L2::128B +200% vs −17% MoE · B300 LTC64B +47.4% / 1.50× J", true],
+      ["54 → 55 · [98..113]K", "SB CAP, CARVEOUT &amp; TMA_1D", "W4/W5=32 3.68×/4.09× · B300 98–113K trap · TMA 128 vs 8+7 · STG&gt;STL", false],
+      ["S01..S05 · BRA≥S04", "YIELD RFC FLUSH &amp; B300 BRA", "W=1 iso-IPC +99/+132 pJ · BRA≥S04 kills 0x40 &amp; 5,888 B · BAR [S08]", false],
+      ["+208 MHz · −48.0 W", "RF R % 2 2-BANK &amp; .REUSE", "−113..−115 pJ_dyn universal · SM120 +122.6% TF · B300 −8.1% W", false],
+    ],
+    foot: "RTX PRO 6000 sm_120a (GPUs 5 & 6, 400 W) · SOLO HGX B300 sm_103a (148 SMs, 1,100 W, 0 memcheck err, 0 spills) · 2026-12-22"
+  },
+  {
+    credit: "note #038 · mufu early-out atlas · 12 live scalar half ops · b300 cvt.rs bit-reversal & .rn kill · 1:1 symmetric hmma",
+    title: "Blackwell MUFU Atlas, 12 Half Ops & B300 cvt.rs",
+    sub: "12/12 scalar half LIVE (≤1 ULP) · B300 2× EX2-only & FA BF16x2 flip (−3.8%→+11.1%) · P0 NVFP4 +1.938e−3 & ρ=+1.000 · Opt .RN beats FP4 1.48× (RS 4.55× SW_SR) · B300 HMMA 1:1 (p=0.631)",
+    cols: [
+      ["12 Live · 2× EX2", "40-OP MUFU &amp; PRE-LUT FLOOR", "12 scalar half ≤1 ULP · EX2 ramp ~2.2 W/b · SIN/COS 2-step", true],
+      ["−3.8% → +11.1%", "FLASHATTN FLIP &amp; Y=1 CATCH", "B300 BF16x2_opt +11.1%/−7.6% nJ · SM120 PP +35.6% · Y=1≠fmalite", false],
+      ["ρ = +1.000 · 1.48×", "B300 CVT.RS &amp; .RN KILL", "P0 e2m1x4 +1.938e−3 · Opt .RN 1.48× FP4 · RS 4.55× SW_SR", false],
+      ["1:1 (p=0.631) · −88%", "SYMMETRIC HMMA &amp; FFMA2", "B300 HMMA 22 W/64b · FFMA2 6-port +54.5% · DMMA −75/−88%", false],
+    ],
+    foot: "RTX PRO 6000 sm_120a (GPU 7, 400 W) · SOLO HGX B300 sm_103a (1,100 W, 261 NVML win, memcheck = 0) · 2026-12-22"
+  },
+  {
+    credit: "note #039 · p0 greenctx escape · b300 0..512-col tmem preemption · mps uvm freeze cure · autonomous while/taillaunch",
+    title: "Blackwell GreenCtx Escape, TMEM Preempt & MPS/WHILE",
+    sub: "CDP2 +1,583% B300 / +925% SM120 / +200% tcgen05 (3 graph cures +0.00%) · TMEM 150 ns/col (11.9× REST>>SAVE, 6 proofs) · 0-freeze MPS UVM (80/10 vs 90/10 bleed) · WHILE 64–96 ns & 7,525× CPU↓",
+    cols: [
+      ["16.8× · 10.3×", "P0 GREENCTX CDP2 ESCAPE", "B300 +1,583% HMMA (+200% tcgen05) · SM120 +925–934% · 3 cures +0.00%", true],
+      ["150 ns/col · 11.9×", "B300 TMEM RESTORE &gt;&gt; SAVE", "0..512 cols (4.97×/11.88×) · 6 fals proofs · SM120 &gt;4K &amp; B300 1/N_w", false],
+      ["0 Freezes · 55.7 µs", "MPS UVM CURE &amp; 7-WAY QOS", "SM120 Stat 8/180 44.4× · B300 80/10 0 freeze vs 90/10 bleed · HBM −1.5%", false],
+      ["64–96 ns · 7,525×↓", "AUTONOMOUS WHILE / TAILLAUNCH", "13–18× &lt; Tail API · 3.3k–10.5k× CPU↓ · F=8 7.72–7.85× · 0 ns/n tax", false],
+    ],
+    foot: "SM120 GPU 4 (R610, PCIe Gen5 x8, 0 spills) · SOLO HGX B300 (R580, CUDA 13.3, memcheck = 0) · 2026-12-22"
+  },
+  {
+    credit: "note #040 · dual-half smem (bit 16 vs 17) · atoms.popc & bank gating · 4-gpu pcie asym3cycle & nccl rescue · real-kernel proofs",
+    title: "Blackwell Dual-Half SMEM, POPC & 4-GPU PCIe Asym3Cycle",
+    sub: "SM120 bit 16 (+47.1% async W+W) vs B300 bit 17 (191.6/217.4 B/cy) · STSM.x2 +14.3%/−5.6% J · POPC 1.00c (17.5–64× MoE, red.inc 0xffffffff no-cliff) · LDS.64 B32 254.5 B/cy · NCCL rescued (86.7 A2A / 27.4 AR), Asym3Cycle +37–41% / −40–42% J · IPC 14–21× · P0 RML2 53.1% corrupt",
+    cols: [
+      ["bit 16 · bit 17", "DUAL-HALF SMEM &amp; STSM.x2", "SM120 64K (+47.1% W+W) · B300 128K (191.6/217.4) · STSM.x2 −5.6% J", true],
+      ["16×/32× · 254.5", "ATOMS.POPC &amp; SUPER-BW", "17.5–64× MoE · R²=0.999 Gating · LDS.64 B32 254.5 / BCAST2..32 252", false],
+      ["38.64 · 110.8 GB/s", "4-GPU ASYM3CYCLE &amp; IPC", "+37–41% BW / −40–42% J vs Rescued NCCL · Latin 1.11–2.04× · 21.3× IPC", false],
+      ["130.9 KiB · +181%", "P0 RML2 &amp; COLD-GDDR7", "engram_ffn 53.1% corrupt · L2::128B +181%/−24% · W4/W5=32 +23.2%", false],
+    ],
+    foot: "1× & 4× RTX PRO 6000 sm_120a (NUMA-1, NCCL 2.30.7, 400 W) · SOLO HGX B300 sm_103a (1,100 W, memcheck = 0, 0 spills) · 2026-12-22"
   }
 ];
 

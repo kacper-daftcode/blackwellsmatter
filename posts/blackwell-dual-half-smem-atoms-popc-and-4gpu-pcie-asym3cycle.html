@@ -1,0 +1,548 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>#040 Blackwell Dual-Half SMEM TMA Arbiter (bit 16 vs bit 17), ATOMS.POPC.INC.32, Bank Clock-Gating, 4-GPU PCIe Asym3Cycle &amp; Real-Kernel Proofs — blackwellsmatter.com</title>
+<meta name="description" content="Blind adversarial bare-metal verification across RTX PRO 6000 Blackwell (sm_120a, single GPU 6 &amp; 4x NUMA-1 GPUs 4-7, 400 W, CUDA 13.2, NCCL 2.30.7) and SOLO HGX B300 SXM6 AC (sm_103a, 148 SMs, 1,100 W, CUDA 13.3, compute-sanitizer memcheck = 0, 0 LDL/STL spills): discovers Blackwell's physical dual-half TMA/LDGSTS SMEM arbiter split at bit 16 / 64 KiB on SM120 (curing same-direction collapse to 156.6 / 146.7 B/cy and +47.10% W+W / -31.63% pJ/B async real-kernel TDP) vs bit 17 / 128 KiB on B300 (where SM120's 64 KiB cure fails flat, while cross-128 KiB hits 157.7 / 191.6 B/cy and OPP 2x16K hits 217.4 B/cy G=1 / 58.4 TB/s G=148); certifies B300 STSM.x2 / STS.64 curing the 7/8 STSM.x4 throttle (+14.28% BW, -5.63%/-4.68% pJ_tot/B, +4c/op FIFO through M=24 vs Q_hw=14); proves ATOMS.POPC.INC.32 max(1|2, max_b U_b) (16x/32x speed cliff, live Rd 17.1x/33.2x vs RZ 9.1x/11.9x energy cliff, 8.7-32x SM120 / 17.5-64x B300 MoE win, correcting red.shared.inc [a],0xffffffff to 1.001c NO-cliff), instruction-matched pure RF WB (+7.06 / +9.50 pJ) and matched-FAIL CAS bitcell WB (~0.028 pJ/bit B300), active bank clock-gating (R^2 = 0.999), and B300 super-BW (LDS.64 BCAST32 = 254.5 B/cy, LDS.128 BCAST2..32 adjacent lane-pair merger = 252 B/cy); kills the NCCL 2.30.7 P2P=SYS Catch-22 as inescapable via 66-config audit (NCCL_P2P_READ_ENABLE=1 rescues A2A to 86.68 GB/s &amp; Tree to 25.32 GB/s; NCCL_P2P_USE_CUDA_MEMCPY=1+BUFFSIZE=16M hits 27.42 GB/s AR), against which LP-optimal Asym3Cycle still wins +36.8-40.9% BW (37.48/38.64 GB/s) &amp; -39.8-42.3% 4-GPU energy, Latin-Square MoE EP=4 wins 1.11-2.04x (110.81 GB/s unif / 98.08 1:2:2:2 / 82.02 64K), and 4-OS-process CUDA IPC TP=4 decode wins 14-21x latency &amp; energy (28.7/75.8 us); and verifies Front GG payoffs including the P0 engram_ffn_l2_tp4.py 130.9 KiB / 53.1% adjacent-tensor corruption bug, Cold-GDDR7 L2::128B bifurcation (+180.7% Transpose vs -24.0% zero-reuse MoE), and W4/W5=32 RMSNorm (+23.2% vs natural ptxas 13.2).">
+<link rel="stylesheet" href="../assets/style.css?v=3">
+<script src="../assets/site.js?v=3" defer></script>
+</head>
+<body>
+<!--email_off-->
+
+<header class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="../index.html">blackwellsmatter<span>.com</span></a>
+    <div class="nav-right">
+      <nav class="nav-links">
+        <a href="../index.html#posts" class="active">notes</a>
+        <a href="../index.html#tools">tools</a>
+        <a href="../card.html">cards</a>
+      </nav>
+      <div class="measured-pill"><span class="dot-live"></span>MEASURED</div>
+    </div>
+  </div>
+</header>
+
+<article class="article">
+  <div class="article-crumb"><a href="../index.html">← blackwellsmatter.com</a> / #040 · 2026-12-22</div>
+
+  <header class="article-head">
+    <div class="article-kicker">
+      <span>note #040 · dual-half smem arbiter (bit 16 vs bit 17) · atoms.popc.inc.32 &amp; bank gating · 4-gpu pcie asym3cycle &amp; nccl rescue · real-kernel proofs</span>
+      <span>rtx pro 6000 sm_120a (1× &amp; 4× numa-1, 400 w) · solo hgx b300 sm_103a (1,100 w, memcheck = 0) · 4 blind red-team audits</span>
+    </div>
+    <h1 class="article-title">Blackwell Dual-Half SMEM TMA Arbiter (<code>bit 16</code> vs <code>bit 17</code>), <code>ATOMS.POPC.INC.32</code>, Bank Clock-Gating, 4-GPU PCIe <code>Asym3Cycle</code> &amp; Real-Kernel Proofs</h1>
+    <p class="article-sub">Four independent blind adversarial verifications across cross-card SM120 GPU 6 (<code>147</code> NVML windows), SOLO HGX B300 (<code>174</code> NVML windows, <code>compute-sanitizer memcheck = 0</code>), 4× NUMA-1 SM120 GPUs <code>4–7</code> (<code>{x8, 3×x16}</code>, <code>66</code> live NCCL <code>2.30.7</code> configs), and Front GG real-kernel proofs (<code>0 LDL/STL</code>, <code>0</code> bit errors, exact Student's <code>t</code>) · discovers Blackwell's physical dual-half SMEM arbiter split at <strong><code>bit 16 / 64 KiB</code> (SM120)</strong> vs <strong><code>bit 17 / 128 KiB</code> (B300)</strong> — curing same-direction TMA+Warp collapse to <code>156.6 / 146.7 B/cy</code> SM120 (<strong><code>+47.10%</code> async <code>W+W</code> TDP, <code>−31.63% pJ/B</code></strong>; sync = NULL) and <code>157.7 / 191.6 B/cy</code> B300 (<code>OPP 2×16K = 217.4 B/cy G=1 / 58.4 TB/s G=148</code>), while proving SM120's <code>64 KiB</code> cure fails flat on B300 · certifies B300 <strong><code>STSM.x2 / STS.64</code></strong> curing <code>7/8 STSM.x4</code> (<code>+14.28%</code> BW, <code>−5.63% / −4.68% pJ_tot/B</code>, <code>+4c/op</code> FIFO through <code>M=24</code> vs <code>Q_hw=14</code>) · proves <strong><code>ATOMS.POPC.INC.32</code></strong> <code>max(1|2, max_b U_b)</code> (<code>16×/32×</code> speed cliff, <code>17.1×/33.2×</code> live <code>Rd</code> vs <code>9.1×/11.9×</code> <code>RZ</code> energy, <code>8.7–32×</code> SM120 / <code>17.5–64×</code> B300 MoE win, correcting <code>red.shared.inc [a], 0xffffffff</code> to <code>1.001c</code> NO-cliff), pure RF WB (<code>+7.06 / +9.50 pJ</code>), matched-<code>FAIL</code> CAS bitcell WB (<code>~0.028 pJ/bit</code> B300), active bank clock-gating (<code>R² = 0.999</code>), and B300 super-BW (<strong><code>LDS.64 BCAST32 = 254.5 B/cy</code></strong>, <strong><code>LDS.128 BCAST2..32</code> adjacent lane-pair merger = <code>252 B/cy</code></strong>) · <strong>kills</strong> NCCL <code>2.30.7</code> <code>P2P=SYS</code> Catch-22 as inescapable (<code>NCCL_P2P_READ_ENABLE=1</code> rescues A2A to <code>86.68 GB/s</code> &amp; Tree to <code>25.32 GB/s</code>; <code>USE_CUDA_MEMCPY=1+BUFFSIZE=16M</code> hits <code>27.42 GB/s</code> AR), against which <strong><code>Asym3Cycle</code></strong> wins <strong><code>+36.8–40.9%</code> BW (<code>37.48 / 38.64 GB/s</code>) &amp; <code>−39.8–42.3%</code> 4-GPU energy</strong>, <strong><code>LatinSquare</code></strong> wins <strong><code>1.11–2.04×</code></strong> (<code>110.81 / 98.08 / 82.02 GB/s</code>), and 4-OS-proc CUDA IPC TP=4 decode wins <strong><code>14.0–21.3×</code> latency &amp; <code>15.6–21.8×</code> energy</strong> · and certifies the P0 <code>engram_ffn_l2_tp4.py</code> <code>130.9 KiB / 53.1%</code> silent corruption bug, Cold-GDDR7 <code>L2::128B</code> bifurcation (<code>+180.7%</code> Transpose vs <code>−24.0%</code> Sparse MoE), and <code>W4/W5=32</code> RMSNorm (<code>+23.2%</code> vs natural <code>ptxas 13.2</code>)</p>
+    <div class="telemetry-grid">
+      <div><div class="t-val em">bit 16 / bit 17</div><div class="t-lbl">DUAL-HALF SMEM &amp; STSM.x2 CURE</div><div class="t-sub">SM120 64K (+47.1% W+W) · B300 128K (191.6/217.4 B/cy) · STSM.x2 +14.3% / −5.6% J</div></div>
+      <div><div class="t-val">16× / 32× · 254.5</div><div class="t-lbl">ATOMS.POPC &amp; SUPER-BW ENGINE</div><div class="t-sub">1.00c/2.00c POPC (17.5–64× MoE) · R²=0.999 Gating · LDS.64 B32 254.5 B/cy</div></div>
+      <div><div class="t-val">38.64 · 110.8 GB/s</div><div class="t-lbl">4×SM120 PCIe ASYM3CYCLE &amp; A2A</div><div class="t-sub">+37–41% BW / −40–42% J vs Rescued NCCL · Latin-Sq 1.11–2.04× · 21.3× IPC</div></div>
+      <div><div class="t-val">130.9 KiB · +181%</div><div class="t-lbl">P0 RML2 BUG &amp; REAL KERNELS</div><div class="t-sub">engram_ffn_l2_tp4 53.1% corrupt · L2::128B +181%/−24% · W4/W5=32 +23.2%</div></div>
+    </div>
+  </header>
+
+  <h2><span class="idx">01</span> Dual-Half SMEM TMA Arbiter (<code>bit 16</code> SM120 vs <code>bit 17</code> B300), Real-Kernel Async <code>+47.1%</code> Win &amp; B300 <code>STSM.x2</code> Cure</h2>
+  <p>
+    Overlap between asynchronous bulk transfers (<code>TMA</code> / <code>UBLKCP</code> / <code>LDGSTS</code>) and warp-level shared-memory vector/matrix instructions (<code>LDS.128</code>, <code>LDSM.x4</code>, <code>STS.128</code>, <code>STSM.x4</code>) determines whether warp-specialized Blackwell GEMM and FlashAttention pipelines stay above the <code>128 B/cy/SM</code> warp-port ceiling. Initial single-half probes suggested a blanket ban — <em>"NEVER overlap same-direction <code>UTMASTG + LDSM</code> or <code>UTMALDG + STSM</code>"</em> — because within a single SMEM half, opposite-direction traffic exceeds <code>128 B/cy</code> (<code>149.2–157.9 B/cy</code>) while same-direction traffic collapses <code>1.9–2.4×</code> (<code>87.8–100.4 B/cy</code>).
+  </p>
+  <p>
+    Blind adversarial verification on <strong>SM120 GPU 6 (<code>sm_120a</code>, <code>100 KiB</code> SMEM)</strong> and <strong>SOLO HGX B300 (<code>sm_103a</code>, <code>227 KiB</code> opt-in SMEM)</strong> — enforcing <code>100%</code> temporal overlap (<code>p_start &lt; c_start &lt; c_end &lt; p_end</code>), a single shared <code>clock64()</code> denominator, and <code>BITEXACT_PASS</code> validation on every transferred byte — <strong>refuted that blanket ban and uncovered Blackwell's physical dual-half SMEM arbiter geometry</strong>:
+  </p>
+  <ul>
+    <li><strong>SM120 (<code>sm_120a</code>) splits physically at <code>bit 16 / 64 KiB</code> (<code>0x10000</code>):</strong> Placing TMA and warp buffers inside the same half collapses identically inside both halves (<code>H0+H0 == H1+H1</code> to <code>0.00–0.03 B/cy</code>). Placing TMA in <code>[0..64 KiB)</code> and warp tiles in <code>[64..100 KiB)</code> (or exact reverse <code>H1/H0</code>, symmetric to <code>0.00–0.04 B/cy</code>) <strong>completely cures same-direction collapse</strong>: <code>SAME S2G + LDS/LDSM.x4</code> jumps to <strong><code>156.0 / 156.6 B/cy</code></strong> (steal drops <code>65×</code> to <code>0.03 B/B</code>), <code>SAME G2S + STS/STSM.x4</code> jumps to <strong><code>146.7 / 146.6 B/cy</code></strong> (steal drops <code>5.9×</code> to <code>0.41 B/B</code>), and <code>LDGSTS + STS.128</code> recovers from <code>108.6 → 127.2 B/cy</code>.</li>
+    <li><strong>B300 (<code>sm_103a</code>) splits physically at <code>bit 17 / 128 KiB</code> (<code>0x20000</code>) — SM120's <code>64 KiB</code> cure FAILS completely:</strong> Sweeping consumer offsets across two independent binaries with distinct static-SMEM bases (<code>dyn_base = 0x480</code> vs <code>0x860</code>) proved <code>{H0, H1}²</code> and <code>{H2, H3}²</code> collide identically (<code>c = 16..96 KiB</code> flat at <code>96.0 / 111.2 B/cy</code>; <code>H0/H1 == H0+H0</code> to <code>0.00 B/cy</code>!), while crossing physical CTA address <code>0x20000</code> to within <code>&lt; 1 KiB</code> (<code>c = 126 KiB [0x20060]</code> when <code>dyn_base = 0x860</code> vs <code>c = 127 KiB [0x20080]</code> when <code>dyn_base = 0x480</code>) achieves <code>100%</code> cure. Batching <code>2×16 KiB</code> per <code>mbarrier</code> (breaking B300's single-<code>16 KiB</code> mbarrier roundtrip cap of <code>63–77 B/cy</code>; <code>4×32 KiB</code> solo hits <code>126.38 B/cy</code>) pushes cross-<code>128 KiB</code> <code>SAME G2S + STS.128 / STSM.x4</code> to <strong><code>191.63 B/cy</code> (<code>G=1</code>) / <code>174.63 B/cy</code> (<code>G=148</code>)</strong> and <code>OPP G2S + LDS.128</code> to <strong><code>217.38 B/cy</code> (<code>G=1</code>) / <code>194.08 B/cy</code> (<code>58.4 TB/s</code> @ <code>G=148</code>)</strong>!</li>
+    <li><strong>Warp-only MIO/LSU stays single-ported across halves on both chips:</strong> Concurrent warp-only <code>4R + 4W</code> (<code>LDS.128 + STS.128</code> / <code>LDSM + STSM</code>) caps strictly at <code>≤ 128.0 B/cy</code> even across <code>bit 16</code> / <code>bit 17</code> (SM120 <code>119.91 == 119.94 B/cy</code>; B300 <code>124.0–127.8 B/cy</code>).</li>
+  </ul>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Architecture &amp; Buffer Placement (<code>100%</code> Overlap, <code>BITEXACT_PASS</code>)</th>
+        <th>Direction / Workload</th>
+        <th class="num">Prod (<code>B/cy</code>)</th>
+        <th class="num">Cons (<code>B/cy</code>)</th>
+        <th class="num"><strong>Total (<code>B/cy/SM</code>)</strong></th>
+        <th>Architectural Verdict</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>SM120 <code>H0+H0</code> == <code>H1+H1</code> (<code>4K</code> / <code>8K</code>)</td>
+        <td><code>SAME S2G+LDS128</code> / <code>G2S+STS128</code></td>
+        <td class="num"><code>27.3 / 28.8</code></td>
+        <td class="num"><code>73.1 / 59.0</code></td>
+        <td class="num"><code>100.4 / 87.8</code></td>
+        <td>Same-half collapse (<code>H0+H0 == H1+H1</code> to <code>0.03 B/cy</code>)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>SM120 <code>H0/H1</code> == <code>H1/H0</code> (<code>bit 16 / 64K</code>, <code>16K</code>)</strong></td>
+        <td><strong><code>SAME S2G+LDSM4</code> / <code>G2S+STSM4</code></strong></td>
+        <td class="num"><code>31.9 / 31.8</code></td>
+        <td class="num"><strong><code>124.7 / 114.9</code></strong></td>
+        <td class="num"><strong><code>156.6 / 146.6</code></strong></td>
+        <td><strong>CURED!</strong> (steal <code>0.03 / 0.41 B/B</code>; <code>65× / 5.9×</code>↓)</td>
+      </tr>
+      <tr>
+        <td>B300 <code>H0+H0</code> == <strong><code>H0/H1</code> (<code>64K</code>)</strong> (<code>8K</code>)</td>
+        <td><code>SAME S2G+LDS128</code> (SM120 cure test)</td>
+        <td class="num"><code>24.4</code></td>
+        <td class="num"><code>78.2</code></td>
+        <td class="num"><code>102.6</code></td>
+        <td><strong>SM120 <code>64 KiB</code> cure FAILS flat on B300!</strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>B300 <code>H0/H2</code> (<code>bit 17 / 128K</code>, <code>8K</code>, <code>G=1 / 148</code>)</strong></td>
+        <td><strong><code>SAME S2G+LDS128</code> / <code>LDSM4</code></strong></td>
+        <td class="num"><code>31.8 / 28.7</code></td>
+        <td class="num"><strong><code>125.9 / 126.2</code></strong></td>
+        <td class="num"><strong><code>157.7 / 154.8</code></strong></td>
+        <td><strong>CURED</strong> across physical <code>0x20000</code> (<code>LDSM4 = 156.8</code>)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>B300 <code>P0/P1</code> (<code>bit 17</code>, <code>2×16K</code> mbar <code>B2</code>, <code>G=1 / 148</code>)</strong></td>
+        <td><strong><code>SAME G2S+STS128</code> / <code>STSM4</code></strong></td>
+        <td class="num"><code>87.3 / 69.7</code></td>
+        <td class="num"><strong><code>104.3 / 105.0</code></strong></td>
+        <td class="num"><strong><code>191.6 / 174.6</code></strong></td>
+        <td><strong>CURED</strong> vs <code>P0+P0</code> <code>111.4 / 110.1 B/cy</code>!</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>B300 <code>OPP</code> (<code>2×16K</code> mbar <code>B2</code>, <code>G=1 / 148</code>)</strong></td>
+        <td><strong><code>OPP G2S+LDS128</code></strong> (peak ceiling)</td>
+        <td class="num"><code>92.8 / 69.6</code></td>
+        <td class="num"><strong><code>124.6 / 124.5</code></strong></td>
+        <td class="num"><strong><code>217.4 / 194.1</code></strong></td>
+        <td><strong><code>58.4 TB/s</code> @ <code>G=148</code></strong> (solo <code>4×32K = 126.4 B/cy</code>)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>SM120 Real Kernel <code>1C_ASYNC</code> (<code>96K</code>, <code>188 / 64 SM</code>)</strong></td>
+        <td><strong><code>W+W</code> Async <code>TMA_G2S + STS.128</code></strong></td>
+        <td class="num"><code>TMA +3.7%</code>*</td>
+        <td class="num"><code>28.8 → 42.4 TB/s</code></td>
+        <td class="num"><strong><code>+47.1% / +77.3%</code></strong></td>
+        <td><strong><code>−31.6% / −44.0% pJ/B</code></strong> (<code>p ≤ 1.4e-4</code>; Sync <code>1C = −0.01%</code> NULL!)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>SM120 Real Kernel <code>1B_ASYNC</code> (<code>96K</code>, <code>188 / 64 SM</code>)</strong></td>
+        <td><strong><code>R+R</code> Async <code>TMA_S2G + LDSM + HMMA</code></strong></td>
+        <td class="num"><code>TMA +4.0%</code>*</td>
+        <td class="num"><code>133.8 → 144.4 TF</code></td>
+        <td class="num"><strong><code>+7.94% / +11.1%</code></strong></td>
+        <td><strong><code>2,968.8 → 2,783.1 fJ/FLOP</code> (<code>−6.25%</code>)</strong> (<code>1A W+R = −0.09%</code> NULL)</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <em>*Real-Kernel Async &amp; Unit Audit (Front GG Payoff 1, GPU 6):</em> Instrumenting Warp 8's completed <code>16 KiB</code> TMA transfers proved <strong>zero TMA starvation</strong> (<code>+3.74% / +3.97%</code> at 64 SM, <code>+3.1%/cy</code> at 188 SM TDP). However, naive per-step <code>mbar_wait + __syncthreads()</code> (<code>1C_SYNC</code>) stalls on TMA latency and completely erases the <code>W+W</code> win (<strong><code>−0.01%</code> NULL, <code>p = 0.970</code></strong>) — <strong>async warp-specialization is mandatory</strong>. Also note the exact SI energy unit: <code>400 W / 144.4 TF/s = 2.783 pJ/FLOP = <strong>2,783.1 fJ/FLOP</strong></code> (correcting a <code>10⁶×</code> <code>pJ/GF</code> unit typo in raw draft logs).
+  </p>
+
+  <h3>B300's <code>7/8 STSM.x4 / STS.128</code> Throttle, <code>STSM.x2 / STS.64</code> Energy+BW Cure &amp; Exact <code>Q_hw = 14</code> MIO FIFO</h3>
+  <p>
+    Extending <a href="b300-sts128-7-8-throttle-quad-coalescer-and-yield-cure.html">Note #023</a> across all four B300 SMEM quadrants (<code>0K, 64K, 128K, 192K</code>) and <code>W = 4, 8, 16</code>: B300's <code>STS.128</code>, <code>STSM.x4</code>, and <code>STSM.x4.T</code> all lock identically at <strong><code>4.5725c = 111.97 B/cy/SM</code> (<code>7/8</code>)</strong> with an exact MIO store FIFO depth of <strong><code>Q_hw = 14</code></strong> (<code>M = 1..14</code> increments <code>+4c/op</code> from <code>2..54c</code>; <code>M = 15..24</code> jumps to <code>+10c/op</code>: <code>59, 69, ..., 149c</code>). Switching to <strong><code>STSM.x2</code> or <code>STS.64</code></strong> completely escapes the <code>7/8</code> throttle — hitting <strong><code>2.0007c = 127.96 B/cy</code> (<code>+14.28%</code> BW, <code>38.43 TB/s</code>)</strong>, staying <code>+4c/op</code> all the way through <code>M = 24</code> (<code>94.00c</code>), AND cutting total energy per byte on full-chip B300 (<strong><code>STSM.x2</code>: <code>11.801 vs 12.505 pJ_tot/B [−5.63%, p = 0.0073]</code></strong>; <strong><code>STS.64</code>: <code>11.993 vs 12.582 pJ_tot/B [−4.68%, p = 0.0045]</code></strong>)! A <code>1:1</code> <code>LDS + STS</code> warp interleave also hides the throttle (<code>126.97–127.99 B/cy</code>). Both chips exhibit <strong>zero <code>.T</code> transpose cost</strong> (B300 <code>LDSM4.T p = 0.990</code>, <code>STSM4.T p = 0.763</code>; SM120 <code>LDSM4 == LDSM4.T = 44.402c</code>, <code>STSM4 == STSM4.T = 61.041c</code>), <code>−3.000c</code> (B300) / <code>−6.00c</code> (SM120) <code>LDSM.x4</code> latency gain, and <strong><code>0.0000c</code> upper-<code>192 KiB</code> uniformity</strong> on B300 (while SM120 has zero <code>7/8</code> throttle: <code>STS.128 == STSM.x4 == 127.98 B/cy</code> at <code>4.000c</code>, with MIO FIFO cliff at <code>Q_hw = 5–6</code>).
+  </p>
+
+  <h2><span class="idx">02</span> <code>ATOMS.POPC.INC.32</code>, <code>red.shared.inc</code> Correction, Pure RF/Bitcell Energy, Bank Clock-Gating &amp; Super-BW</h2>
+  <p>
+    Blackwell implements a dedicated hardware warp-coalescing unit for <code>ATOMS.POPC.INC.32</code> that counts arbitrary subsets of colliding lanes <em>before</em> SMEM bank arbitration. Sweeping <code>B = 1..32</code> distinct addresses across both bank-disjoint (<code>DIFFB</code>) and single-bank (<code>SAMEB</code>) layouts — plus <code>31+1</code> skew and 16-lane half-warp divergence — proves the exact partial-warp throughput law across both SKUs:
+  </p>
+  <p>
+    <strong>SM120:</strong> <code>cyc/wop = max(2, max_b U_b)</code> (<code>2.000c</code> floor, <code>8.45 Tops/s</code>) &nbsp;·&nbsp; <strong>B300:</strong> <code>cyc/wop = max(1, max_b U_b)</code> (<code>1.0007c</code> floor, <code>9.61 Tops/s</code>, <code>7.87 pJ_dyn/op</code>), where <code>U_b</code> is the count of <strong>unique addresses</strong> hitting bank <code>b</code>. All four trigger-cliff violations — keeping a live return register <code>Rd</code>, adding <code>−1</code>, adding <code>+2</code>, or supplying runtime <code>+1</code> (<code>rt_one</code>) — collapse straight to <strong><code>32.00c</code></strong> (<strong><code>16.0×</code></strong> SM120 / <strong><code>32.0×</code></strong> B300 speed cliff). Crucially, the energy cliff splits sharply by destination register: keeping live <code>Rd</code> pays <strong><code>17.07× pJ_dyn</code></strong> (<code>317.4 vs 18.59 pJ/op</code>, SM120) / <strong><code>33.18×</code></strong> (<code>260.9 vs 7.87 pJ/op</code>, B300), whereas discarded-return <code>RZ</code> cliffs (<code>rt_one</code>, <code>−1</code>, <code>+2</code>) pay <strong><code>9.12×</code></strong> (<code>169.6 pJ</code>, SM120) / <strong><code>11.86×</code></strong> (<code>93.3 pJ</code>, B300), and same-bank distinct addresses (<code>SBDA32</code>) pay <code>8.10× / 9.42×</code>.
+  </p>
+
+  <figure>
+    <img src="../assets/figs/fig1_dual_half_smem_atoms_popc_and_bank_gating.png" alt="Blackwell SMEM physical engine across SM120 GPU 6 and SOLO HGX B300: Panel A1 dual-half TMA+Warp SMEM arbiter (SM120 bit 16 / 64 KiB vs B300 bit 17 / 128 KiB, real async W+W +47.1% TDP); Panel A2 B300 7/8 STSM.x4/STS.128 throttle cured by STSM.x2/STS.64 (+14.3% BW, -5.6%/-4.7% pJ_tot/B); Panel B1 ATOMS.POPC.INC.32 16x/32x cliff, red.shared.inc [a],0xffffffff no-cliff correction, and 17.5-64x MoE win; Panel B2a active SRAM bank clock-gating (R^2 = 0.999); Panel B2b broadcast super-BW (B300 LDS.64 BCAST32 = 254.5 B/cy, LDS.128 BCAST2..32 = 252 B/cy)">
+    <figcaption><strong>Figure 1.</strong> <em>Panel A1 (Top-Left):</em> Physical dual-half TMA+Warp SMEM arbiter split at <code>bit 16 / 64 KiB</code> (SM120) vs <code>bit 17 / 128 KiB</code> (B300, where SM120's <code>64 KiB</code> cure fails flat). Cross-partition placement cures same-direction collapse to <code>156.6 / 146.7 B/cy</code> (SM120, driving <code>+47.1%</code> async real-kernel <code>W+W</code> TDP) and <code>157.7 / 191.6 B/cy</code> (B300 <code>2×16K</code> batched; <code>OPP</code> peaks at <code>217.4 B/cy G=1</code> / <code>194.1 B/cy [58.4 TB/s] G=148</code>). <em>Panel A2 (Bottom-Left):</em> B300's <code>7/8</code> <code>STSM.x4 / STS.128</code> throttle (<code>112.0 B/cy, Q_hw=14</code>) cured by <code>STSM.x2 / STS.64</code> (<code>128.0 B/cy, +14.28% BW, −5.63% / −4.68% pJ_tot/B, +4c/op</code> through <code>M=24</code>). <em>Panel B1 (Top-Right):</em> <code>ATOMS.POPC.INC.32</code> <code>16×/32×</code> speed cliffs, our correction proving <code>red.shared.inc [a], 0xffffffff</code> lowers to <code>ATOMS.POPC.INC.32 RZ</code> (<code>1.001c</code>, NO cliff), and <code>17.5–64.0×</code> (B300) / <code>8.7–32.0×</code> (SM120) MoE histogram wins over lean <code>SW_MATCH</code>. <em>Panel B2a/b (Bottom-Right):</em> Active SRAM bank clock-gating (<code>R² = 0.998–0.999</code>) and B300's super-BW engine (<code>LDS.64 BCAST32 = 254.5 B/cy @ W=16</code>; <code>LDS.128 BCAST2..32</code> adjacent lane-pair merger <code>= 251.9–252.8 B/cy</code>).</figcaption>
+  </figure>
+
+  <div class="callout amber">
+    <div class="callout-title">Four Adversarial Corrections Enforced on Front EE SMEM Physics</div>
+    <p>
+      <strong>1. <code>red.shared.inc.u32 [a], 0xffffffff</code> Has ZERO Cliff (Corrected):</strong> Compile-time <code>UINT_MAX</code> lowers directly to <code>ATOMS.POPC.INC.32 RZ, [R4+URZ]</code> and executes at <strong><code>1.0010c</code> (<code>9.59 Tops/s</code>)</strong> on B300. The <code>31.9×</code> <code>ATOMS.INC RZ</code> cliff (<code>31.993c</code>) triggers ONLY when wrap-max <code>&lt; 0xffffffff</code> (<code>0xfffffffe</code>, <code>1023</code>), runtime-supplied, or live <code>Rd</code> (<code>atom.shared.inc.u32</code>, <code>32.003c</code>).<br>
+      <strong>2. Pure 32-Bit RF Writeback (<code>+7.06 / +9.50 pJ</code>) &amp; Matched-<code>FAIL</code> CAS SMEM Bitcell Energy (<code>~0.028 pJ/bit</code>):</strong> Uncorrected <code>ATOMS_K1 − REDS_K1</code> (<code>+12.55 / +15.44 pJ/op</code>) included <code>38.5–44%</code> (<code>+5.49 / +5.94 pJ</code>) of <code>0.5× LOP3.LUT</code> live-sink ALU tax; instruction-matched <code>REDS_K1_LOP3</code> isolates <strong>pure 32-bit RF writeback at <code>+7.06 ± 4.16 pJ/op</code> (SM120, <code>p = 0.0182</code>) and <code>+9.501 ± 0.415 pJ/op</code> (B300, <code>p = 0.00010</code>)</strong>. On identical-SASS <code>ATOMS.CAS</code>, SM120 pure SMEM bitcell WB at <code>δ_XOR = 0.50</code> is <strong><code>+0.92 ± 0.69 pJ/op</code> (<code>RZ</code>) / <code>+1.01 ± 0.37 pJ/op</code> (<code>LIVE</code>)</strong> (<code>6.7×</code> smaller than raw <code>6.75 pJ</code>); on B300, adding matched-operand <code>FAIL(δ)</code> controls removed a <code>+1.23–1.75 pJ/op</code> input operand-bus switching confounder (<code>~0.11–0.125 pJ/bit</code>), isolating <strong>pure 32-bit SMEM bitcell flip at <code>+0.426 pJ</code> (<code>δ=0.5</code>) → <code>+0.887 pJ</code> (<code>δ=1.0</code>, <code>PollW p = 0.018</code>) = <code>~0.028 pJ/bit</code></strong> (exact <code>2×</code> scaling; <code>δ=0.0</code> null <code>p = 0.491</code>), while RF return-bus switching is <code>~0.14–0.15 pJ/bit</code>.<br>
+      <strong>3. B300 Broadcast Super-BW Ceilings Raised &amp; Mechanism Solved:</strong> Clean zero-CSE <code>LDS.64 BCAST32</code> on B300 hits <code>232.3 B/cy</code> at <code>W = 8</code> and saturates the full <code>1.00c</code> issue pipe at <strong><code>254.51 B/cy/SM</code> (<code>1.0058c</code>, <code>76.31 TB/s</code>, <code>+31.8%</code> above prior <code>193.1 B/cy</code>) at <code>W = 16</code></strong>! Moreover, B300 <code>LDS.128</code>'s <code>252 B/cy</code> (<code>2.03c</code>) super-BW extends through <strong><code>BCAST8_DIFFB</code>, <code>BCAST4_DIFFB</code>, AND <code>BCAST2_DIFFB</code> (<code>(lane&gt;&gt;1)*16</code>)</strong> — all hitting <code>251.87 B/cy</code> — while non-adjacent <code>MOD8_DIFFB</code> drops to <code>4.0016c</code>, proving an <strong>adjacent lane-pair merger (<code>addr[2k] == addr[2k+1]</code>)</strong> rather than a <code>BCAST16</code>-only engine! (On SM120, <code>LDS.128 BCAST32/16</code> both hit <code>245.8 / 244.5 B/cy</code> [<code>128.9 TB/s</code>, <code>3.64 pJ_dyn/B</code>], while <code>BCAST8</code> drops to <code>4.001c</code>; <code>LDSM.x4 BCAST32</code> stays <code>4.00–4.03c</code> on both chips.)<br>
+      <strong>4. MoE Histogram &amp; CuTe XOR-Swizzle Baselines Sharpened:</strong> Against lean <code>red.shared.add.u32</code> <code>SW_MATCH</code> (<code>17.3–64.1c</code>), <code>POPC</code> beats <code>SW_MATCH</code> by <strong><code>8.67–32.00×</code> (SM120) / <code>17.5–64.0×</code> (B300)</strong> on <code>DIFFB</code>, <code>2.02–8.63× / 2.03–17.4×</code> on <code>SAMEB</code>, and <code>8.6–26.9× / 17.4–20.0×</code> on <code>HASH128</code>. Live CuTe XOR-swizzle (<code>SWIZ_XOR_LIVE</code>) breaks even at <strong><code>K_p ≥ 2</code></strong> for <code>pJ_tot</code>/BW (both chips) and dynamic-address <code>pJ_dyn</code> (B300), and <strong><code>K_p ≥ 4</code></strong> against static-address <code>LDS.128(K_p)</code> on both chips.
+    </p>
+  </div>
+
+  <table>
+    <thead>
+      <tr>
+        <th>SMEM Subsystem / Law (<code>0 LDL/STL</code>, Exact Student's <code>t</code>)</th>
+        <th>SM120 (GPU 6, <code>sm_120a</code>, <code>64-SM</code> iso)</th>
+        <th>SOLO HGX B300 (<code>sm_103a</code>, <code>148-SM</code>)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl2">
+        <td><strong><code>ATOMS.POPC.INC.32</code> / Real MoE Histogram (<code>GG-P2</code>)</strong></td>
+        <td><code>2.000c</code> (<code>8.45 Tops/s</code>); <strong>Real MoE (<code>E=128</code>):</strong> <code>RED == NVCC_INT1 == NVCC_UINT1</code> (<code>1.000×</code>), beats <code>LIVE_RET</code> <strong><code>1.67×</code> / <code>1.55×</code> NVML (<code>−31.7% J</code>)</strong>, <code>RT_INC</code> <code>1.39×</code>, <code>SW_MATCH</code> <strong><code>2.17–4.01×</code> / <code>1.80×</code> NVML (<code>−38.8% J</code>)</strong>; Fused Rank raw beats <code>MATCH</code> <strong><code>8.91× / 6.07× / 2.78×</code></strong></td>
+        <td><strong><code>1.0007c</code></strong> (<code>9.61 Tops/s</code>, <code>7.87 pJ_dyn/op</code>); <code>red.inc [a], 0xffffffff = 1.001c</code> (NO cliff); beats lean <code>SW_MATCH</code> <strong><code>17.5–64.0×</code> (<code>DIFFB</code>)</strong>, <code>17.4–20.0×</code> (<code>HASH128</code>); <code>32.0×</code> speed / <code>33.2×</code> (<code>Rd</code>) / <code>11.9×</code> (<code>RZ</code>) cliff</td>
+      </tr>
+      <tr>
+        <td><strong><code>ATOMS.CAST.SPIN[.64]</code> Cures (<code>F32</code> / <code>U32</code>)</strong></td>
+        <td><code>F32 SHFL</code>: <strong><code>10.89×</code> warp / <code>37.63×</code> CTA</strong> (<code>9.40× pJ_dyn</code>); <code>U32 REDUX</code> (<code>11.53c</code>): <code>2.78× / 3.54× pJ_dyn</code> vs <code>ATOMS</code>, <code>2.28× / 2.84×</code> vs <code>SHFL</code></td>
+        <td><code>F32 SHFL</code>: <strong><code>18.14×</code> warp / <code>35.7–46.0×</code> CTA</strong> (<code>16.90× pJ_dyn</code>); <code>U32 REDUX</code> (<code>11.43c</code>): <code>2.80× / 4.31× pJ_dyn</code> vs <code>ATOMS</code>, <code>2.01× / 3.05×</code> vs <code>SHFL</code></td>
+      </tr>
+      <tr>
+        <td><strong>Active SRAM Bank Clock-Gating (<code>R² = 0.998–0.999</code>)</strong></td>
+        <td><code>LDS.32 = 7.30 + 0.935·K</code> (<code>R²=0.9988, K32/K1=4.25×</code>); <code>LDS.128 = 5.89 + 0.911·K_p</code> (<code>1.96×</code>); <code>STS.32 K32/K1 = 5.69×</code>; SRAM R/W = <strong><code>2.29 / 1.55 pJ/B</code></strong></td>
+        <td><code>LDS.32 = 6.87 + 0.597·K</code> (<code>R²=0.9984, K32/K1=3.65×</code>); <code>LDS.128 = 5.56 + 0.654·K_p</code> (<code>1.75×</code>); <code>STS.32 K32/K1 = 5.45×</code>; SRAM R/W = <strong><code>1.27 / 1.54 pJ/B</code></strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>Broadcast Super-BW &amp; Partial Same-Addr <code>STS</code></strong></td>
+        <td><code>LDS.128 BCAST32/16 = 245.8 / 244.5 B/cy</code> (<code>3.64 pJ_dyn/B, 1.86×↓</code>); <code>STS.32 = max(2, max_b U_b)</code> (<code>lane 0</code>); <code>STS.128</code> 2/4-way phase coalescing</td>
+        <td><strong><code>LDS.64 BCAST32 = 254.5 B/cy</code></strong> (<code>W=16, 76.3 TB/s</code>); <strong><code>LDS.128 BCAST2..32 = 251.9–252.8 B/cy</code></strong> (<code>3.50 / 3.73 pJ_dyn/B</code>, <code>B16−B32 = +0.232 pJ/B</code>); <code>STS.32 = max(1, U_b)</code> (<code>lane 0</code>)</td>
+      </tr>
+      <tr>
+        <td><strong>Live CuTe XOR-Swizzle (<code>SWIZ_XOR_LIVE</code>)</strong></td>
+        <td><strong><code>−38.6% pJ_dyn</code></strong> (<code>3.89× pJ_tot</code> vs <code>K_p=8</code>), ALU tax <code>+0.59 pJ/B</code>; break-even <code>K_p ≥ 2</code> tot / <code>K_p ≥ 4</code> dyn</td>
+        <td><strong><code>−26.6% pJ_dyn</code></strong> (<code>4.31× pJ_tot</code>, <code>37.98 TB/s</code>), ALU tax <code>+0.456 pJ/B</code>; break-even <code>K_p ≥ 2</code> tot &amp; dyn-addr / <code>K_p ≥ 4</code> static</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2><span class="idx">03</span> 4× SM120 PCIe Gen5 Topology &amp; Killing the NCCL <code>2.30.7</code> <code>P2P=SYS</code> Catch-22 Trap (<code>66</code> Configs)</h2>
+  <p>
+    Scaling <a href="blackwell-pcie-one-aperture-egress-asym-allreduce-and-nvdec-preemption.html">Note #031</a>'s PCIe Gen5 fabric physics to a full <strong>4-GPU NUMA-1 asymmetric <code>{x8, x16, x16, x16}</code> workstation topology</strong> (<code>GPUs 4, 5, 6, 7</code>: <code>81:00.0</code> Gen5 x8; <code>91/E1/F1:00.0</code> Gen5 x16; EPYC 9555 NUMA-1; CUDA <code>13.2.86</code>; PyTorch <code>2.14.1+cu132</code>; NCCL <code>2.30.7</code>) established five clean hardware laws (<code>0 LDL/STL</code>, <code>0</code> byte errors after <code>0xDEADBEEF</code> poisoning):
+  </p>
+  <ul>
+    <li><strong>Zero EPYC 9555 NUMA-1 P2P IOD Bisection Wall:</strong> <code>3Way_x16_Ring (5→6→7→5)</code> hits <strong><code>167.11 GB/s</code> CE</strong> (<code>150.61</code> STG, <code>149.95</code> TMA); all three <code>2Pair_BiDir</code> matchings hit <code>166.63–166.64 GB/s</code>; and all three asymmetric <code>Asym3Cycle</code> permutations <code>π1/π2/π3</code> hit <strong><code>166.63–166.64 GB/s</code> CE — <code>+49.96%</code> above <code>4Way_Uniform_Ring</code> (<code>111.12 GB/s</code>, <code>p = 1.61×10⁻¹⁴</code>)</strong>!</li>
+    <li><strong>NUMA-1 DDR5 Write-Only Ceiling:</strong> With explicit <code>SYS_mbind</code> verification confirming <code>actual_numa_node = 1</code>, matched-duration <code>4GPU_D2H_CE</code> caps at <strong><code>175.76 ± 0.10 GB/s</code></strong> (<code>[28.3, 54.0, 46.7, 46.6]</code>, symmetric <code>e0/f0</code> throttle; <code>STG = 170.55 GB/s</code>), whereas our new <code>4GPU_H2D_CE</code> read control hits <strong><code>196.05 ± 0.49 GB/s</code> (<code>99.0%</code> wire rate)</strong> — proving a genuine DDR5 write ceiling, not a NUMA-0 bug.</li>
+    <li><strong><code>25.2×</code> 3-Peer Egress Collapse vs <code>100%</code> 3-to-1 Inbound Immunity:</strong> Simultaneous 3-peer posted writes from one GPU drop to <strong><code>2.03–2.56 GB/s</code> STG / <code>2.24 GB/s</code> TMA</strong> (Phased cure restores <strong><code>38.51 GB/s</code>, <code>+17.38×</code></strong>), and cross-engine <code>CE+SM+TMA</code> to 3 distinct peers collapses <strong><code>−93.7%</code> (<code>52.89 → 3.32 GB/s</code>)</strong>. By contrast, 3-to-1 inbound incast hits <strong><code>100.0–100.7%</code> wire rate</strong> (<code>51.42 / 56.56 GB/s</code> x16; <code>25.73 / 28.28 GB/s</code> x8), native peer BAR1 <code>TMA_Pull</code> hits <strong><code>50.94–51.09 GB/s</code></strong> (<code>x16↔x16</code>) and <strong><code>26.04 GB/s</code></strong> (<code>x16→x8</code>, beating <code>TMA_Push</code> <code>25.73</code>), and a 4-GPU 1-hop BAR1 barrier takes <strong><code>1.813 µs</code> mean (<code>1.792 µs</code> p50, <code>2.112 µs</code> p99)</strong>.</li>
+  </ul>
+
+  <div class="callout amber">
+    <div class="callout-title">KILLED Claim (Anti-Strawman Audit): NCCL 2.30.7 <code>P2P=SYS</code> Is NOT an Inescapable Catch-22 Trap!</div>
+    <p>
+      Bare <code>NCCL_P2P_LEVEL=SYS</code> really does trigger SM120's multi-peer egress collapse on Tree AllReduce (<code>2.26 GB/s</code>) and MoE <code>all_to_all_single</code> (<code>6.99–8.12 GB/s</code>). <strong>However, inspecting <code>libnccl.so.2</code> (<code>2.30.7</code>) and auditing <code>66</code> live production configurations completely kills the claim that NCCL 2.30.7 is trapped in a Catch-22:</strong><br>
+      • <strong>Rescue Knob #1 — <code>NCCL_P2P_READ_ENABLE=1</code> (<code>P2P/CUMEM/read</code>):</strong> Switches peer P2P from multi-aperture posted writes to inbound pulls (exploiting 3-to-1 inbound immunity!), rescuing Tree <strong><code>11.2×</code> (<code>2.26 → 25.32 GB/s</code> @ <code>CH=4</code>)</strong>, rescuing Uniform A2A <code>16/32M</code> <strong><code>10.6×</code> (<code>8.12 → 86.39 / 86.68 GB/s</code>, <code>+51%</code> ABOVE Default SHM!)</strong>, <code>64 KiB</code> A2A (<code>7.47 → 40.20 GB/s</code>), and <code>1:2:2:2</code> <strong><code>11.8×</code> (<code>6.99 → 82.80 GB/s</code> @ <code>CH=8</code>)</strong>!<br>
+      • <strong>Rescue Knob #2 — <code>NCCL_P2P_USE_CUDA_MEMCPY=1 + NCCL_BUFFSIZE=16M</code> (<code>P2P/CUMEM/CE</code>):</strong> Pushes <code>128 / 256 MiB</code> AllReduce to <strong><code>27.39 / 27.42 GB/s</code> (<code>98.7%</code> of symmetric Ring CE ceiling!)</strong>, rescues Tree <code>9.8–10.1×</code> (<code>22.22–22.78 GB/s</code>), and rescues A2A (<code>72.8–75.5 GB/s</code>; best NCCL on <code>Hot-G4 = 50.25 GB/s</code> @ <code>CH=4</code>). Even Default SHM + <code>MAX_NCHANNELS=16</code> lifts <code>Hot-G5</code> to <code>79.80 GB/s</code> and <code>1:2:2:2</code> to <code>81.73 GB/s</code> (while <code>NCCL_SHM_USE_CUDA_MEMCPY=1</code> is a removed no-op in <code>2.30.7</code>).<br>
+      • <strong>Two Real NCCL <code>2.30.7</code> Operational Bugs Discovered:</strong> (1) Setting <strong>both</strong> <code>USE_CUDA_MEMCPY=1</code> and <code>READ_ENABLE=1</code> crashes immediately with <code>ncclInternalError: Internal check failed</code>; (2) queueing <code>~2,000</code> un-synced async ARs under <code>USE_CUDA_MEMCPY=1 + BUFFSIZE=16M</code> stalls NCCL's CE proxy FIFO (<code>100%</code> GPU spin @ <code>133 W</code>; periodic <code>torch.cuda.synchronize()</code> every <code>16</code> iters clears it cleanly).<br>
+      • <strong>Hard Architectural Boundary Confirmed:</strong> Even after full 66-config knob rescue, <strong>ZERO</strong> production NCCL <code>2.30.7</code> configs can beat <code>Asym3Cycle</code> (<code>37.48 / 38.64</code> vs max NCCL <code>27.42 GB/s</code>) or <code>LatinSquare</code> (<code>110.81 / 98.08 / 82.02</code> vs max NCCL <code>86.68 / 82.80 / 40.20 GB/s</code>).
+    </p>
+  </div>
+
+  <table>
+    <thead>
+      <tr>
+        <th>NCCL <code>2.30.7</code> Production Config (<code>0</code> Errors)</th>
+        <th>Live Transport</th>
+        <th class="num"><code>AR128</code></th>
+        <th class="num"><code>AR256</code></th>
+        <th class="num"><code>A2A 16M</code></th>
+        <th class="num"><code>A2A 32M</code></th>
+        <th class="num"><code>A2A 64K</code></th>
+        <th class="num"><code>1:2:2:2</code></th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>DEF_AUTO</code> / <code>DEF_TREE</code> (Default SHM)</td>
+        <td><code>SHM/direct</code></td>
+        <td class="num"><code>18.81 / 22.87</code></td>
+        <td class="num">—</td>
+        <td class="num"><code>56.93</code></td>
+        <td class="num"><code>58.35*</code></td>
+        <td class="num"><code>34.83</code></td>
+        <td class="num"><code>69.33</code></td>
+      </tr>
+      <tr>
+        <td><code>DEF_CH16_AUTO</code> (<code>MAX=MIN_NCHANNELS=16</code>)</td>
+        <td><code>SHM/direct</code></td>
+        <td class="num"><code>19.39</code></td>
+        <td class="num">—</td>
+        <td class="num"><code>70.30</code></td>
+        <td class="num"><code>70.57</code></td>
+        <td class="num"><code>36.69</code></td>
+        <td class="num"><code>81.73</code> (<code>HotG5 79.8</code>)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>Bare <code>P2P_LEVEL=SYS</code> (<code>AUTO</code> / <code>Tree</code>)</strong></td>
+        <td><code>P2P/CUMEM</code></td>
+        <td class="num"><code>24.65 /</code> <strong><code>2.26</code></strong></td>
+        <td class="num">—</td>
+        <td class="num"><strong><code>8.12</code></strong></td>
+        <td class="num"><strong><code>8.23*</code></strong></td>
+        <td class="num"><strong><code>7.47</code></strong></td>
+        <td class="num"><strong><code>6.99</code></strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>READ_CH4 / CH8 / Tree</code> (<code>P2P_READ_ENABLE=1</code>)</strong></td>
+        <td><strong><code>P2P/CUMEM/read</code></strong></td>
+        <td class="num"><strong><code>25.32</code></strong> (Tree)</td>
+        <td class="num"><code>25.15</code></td>
+        <td class="num"><strong><code>86.39</code></strong></td>
+        <td class="num"><strong><code>86.68</code></strong></td>
+        <td class="num"><strong><code>40.20</code></strong></td>
+        <td class="num"><strong><code>82.80</code></strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>CE_BUFF16M_AUTO</code> (<code>USE_CUDA_MEMCPY=1, BUFF=16M</code>)</strong></td>
+        <td><strong><code>P2P/CUMEM/CE</code></strong></td>
+        <td class="num"><strong><code>27.39</code></strong></td>
+        <td class="num"><strong><code>27.42</code></strong></td>
+        <td class="num"><code>72.82</code></td>
+        <td class="num"><code>72.90</code></td>
+        <td class="num"><code>23.82</code></td>
+        <td class="num"><code>65.89</code> (<code>HotG4 50.3</code>)</td>
+      </tr>
+      <tr>
+        <td><code>USE_CUDA_MEMCPY=1 + READ_ENABLE=1</code></td>
+        <td><em>CRASH</em></td>
+        <td class="num" colspan="6"><strong><code>ncclInternalError: Internal check failed</code></strong> — NEVER combine both knobs!</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2><span class="idx">04</span> <code>Asym3Cycle</code> AllReduce, MoE <code>EP=4</code> Latin-Square &amp; 4-OS-Process CUDA IPC TP=4 Decode</h2>
+  <p>
+    Because GPU 4 sits on a Gen5 <code>x8</code> link (<code>28.28 GB/s</code>) while GPUs <code>5, 6, 7</code> sit on Gen5 <code>x16</code> links (<code>56.56 GB/s</code>), every symmetric Ring collective caps at <code>≤ 28.28 GB/s</code>. Scheduling three asymmetric directed cycles simultaneously across the 4 GPUs (<strong><code>Asym3Cycle_Handoff</code></strong>, CUDA Graph + paced handoff, <code>0 LDL/STL</code>, <code>0</code> bit errors across 4 consecutive distinct-input NaN-poisoned iterations including a fractional FP32 pass) breaks cleanly past the <code>x8</code> wall to <strong><code>37.48 ± 0.03 GB/s</code> (<code>128 MiB</code> FP32/BF16)</strong> and <strong><code>38.53 / 38.64 GB/s</code> (<code>256 MiB</code>, <code>92.7%</code> of the live <code>41.68 GB/s</code> bidirectional LP bound)</strong> — beating even <strong>Best Rescued Production NCCL (<code>CE_BUFF16M_BEST</code>, <code>27.39 / 27.42 GB/s</code>) by <code>+36.8% / +40.9%</code> BW</strong>!
+  </p>
+  <p>
+    The 4-GPU Rule #19 NVML energy gap is even wider: although <code>CE_BUFF16M_BEST</code> matches our <code>Ring_CE_Graph</code>'s <code>27.37 GB/s</code> throughput, NCCL's spin-waiting proxy kernels burn an extra <strong><code>+160–168 W</code></strong> across the 4 GPUs (<code>645.5–666.2 W</code> vs <code>485.4–498.2 W</code>), giving <code>Asym3Cycle_Handoff</code> (<code>516.3–527.1 W</code>) a certified <strong><code>−39.8%</code> (<code>64 MiB</code>: <code>1,430.9 vs 2,378.8 mJ/AR</code>) to <code>−42.3%</code> (<code>128 MiB</code>: <code>2,829.0 vs 4,901.5 mJ/AR</code>)</strong> 4-GPU energy win over Best Rescued NCCL — and <strong><code>−52.6% / −53.3%</code></strong> over Default SHM NCCL (<code>3,017.1 / 6,060.3 mJ/AR</code>)!
+  </p>
+
+  <figure>
+    <img src="../assets/figs/fig2_4gpu_pcie_nccl_rescue_asym3cycle_and_ipc_decode.png" alt="4x SM120 asymmetric {x8, 3x x16} PCIe Gen5 collectives: Panel A1a 128-256 MiB AllReduce BW (Asym3Cycle 37.48/38.64 GB/s vs Best Rescued NCCL CE+BUFF16M 27.39/27.42 vs Default SHM 18.81 vs Bare SYS Tree 2.26); Panel A1b 128 MiB 4-GPU NVML energy (2,829 vs 4,902 vs 6,060 mJ/AR, -42.3% / -53.3%); Panel A2 MoE EP=4 All-to-All (Latin-Square 110.81 / 98.08 / 82.02 / 55.99 GB/s vs Rescued NCCL READ_ENABLE=1 86.68 / 82.80 / 40.20 vs Bare SYS 6.99-8.23); Panel B1 4-OS-Proc CUDA IPC TP=4 Decode latency 4 KiB-1 MiB (14.0x-21.3x cure); Panel B2 4-GPU NVML energy (3.9x-21.8x cure)">
+    <figcaption><strong>Figure 2.</strong> <em>Panel A1a/b (Top-Left):</em> 4-GPU <code>{x8, 3×x16}</code> <code>128–256 MiB</code> AllReduce BusBW and <code>128 MiB</code> 4-GPU summed NVML energy. <code>Asym3Cycle_Handoff</code> reaches <code>37.48 / 38.64 GB/s</code> (<code>92.7%</code> of the live <code>41.68 GB/s</code> bidirectional bound), beating Best Rescued NCCL (<code>CE+BUFF16M</code>, <code>27.39 / 27.42 GB/s</code>) by <code>+36.8% / +40.9%</code> BW and <code>−42.3%</code> energy (<code>2,829 vs 4,902 mJ/AR</code>; <code>64 MiB: −39.8% / −52.6%</code>) while avoiding NCCL's <code>+168 W</code> CE-proxy spin tax. <em>Panel A2 (Bottom-Left):</em> MoE <code>EP=4</code> All-to-All across uniform, <code>1:2:2:2</code>, <code>64 KiB</code>, and <code>Hot-G4</code> skews: <code>NCCL_P2P_READ_ENABLE=1</code> rescues bare <code>P2P=SYS</code> <code>10.6–11.8×</code> (<code>8.12 → 86.68 GB/s</code>), and 3-phase <code>LatinSquare</code> hits the hardware wire ceiling (<code>110.81 GB/s [99.7%]</code>, <code>98.08 [100% x8 TX]</code>, <code>82.02 [64K]</code>) for a clean <code>1.11×–2.04×</code> edge over Best Rescued NCCL. <em>Panel B1/B2 (Right):</em> Real <code>fork()</code> × 4-OS-process CUDA IPC TP=4 decode (<code>4 KiB – 1 MiB</code>): <code>3PhaseNoBar</code> (<code>16–64 KiB</code>) and <code>Sym2Shot_RSAG</code> (<code>256 KiB – 1 MiB</code>) deliver <code>14.0×–21.3×</code> latency and <code>15.6×–21.8×</code> 4-GPU energy cures vs naive multi-peer STG, and beat fastest decode NCCL (<code>SYS_AUTO</code>) across all sizes (<code>1.13–1.66×</code> latency, <code>1.08–1.92×</code> energy).</figcaption>
+  </figure>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Collective &amp; Payload (<code>0</code> Bit Errors, <code>0 LDL/STL</code>)</th>
+        <th class="num">Naive / Bare <code>SYS</code></th>
+        <th class="num">Default SHM NCCL</th>
+        <th class="num"><strong>Best Rescued NCCL</strong></th>
+        <th class="num"><strong>Our Cure (<code>Asym</code> / <code>Latin</code> / <code>IPC</code>)</strong></th>
+        <th><strong>Certified Margin vs Best Rescued NCCL</strong></th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl2">
+        <td><strong>AR <code>64 MiB</code> FP32</strong> (BW · 4-GPU Energy)</td>
+        <td class="num"><code>24.38</code> · <code>2,511.5 mJ</code></td>
+        <td class="num"><code>18.38</code> · <code>3,017.1 mJ</code></td>
+        <td class="num"><code>27.32</code> · <code>2,378.8 mJ</code> (<code>646 W</code>)</td>
+        <td class="num"><strong><code>36.32 GB/s</code> · <code>1,430.9 mJ</code></strong> (<code>516 W</code>)</td>
+        <td><strong><code>+32.9%</code> BW · <code>−39.8%</code> Energy</strong> (<code>−52.6%</code> vs Def)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>AR <code>128 MiB</code> FP32/BF16</strong> (BW · Energy)</td>
+        <td class="num"><code>24.65</code> / Tree <code>2.26</code></td>
+        <td class="num"><code>18.81</code> · <code>6,060.3 mJ</code></td>
+        <td class="num"><code>27.39</code> · <code>4,901.5 mJ</code> (<code>666 W</code>)</td>
+        <td class="num"><strong><code>37.48 GB/s</code> · <code>2,829.0 mJ</code></strong> (<code>527 W</code>)</td>
+        <td><strong><code>+36.8%</code> BW · <code>−42.3%</code> Energy</strong> (<code>−53.3%</code> vs Def)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>AR <code>256 MiB</code> FP32 / BF16</strong> (BW)</td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td class="num"><code>27.42 GB/s</code> (<code>CE_B16M</code>)</td>
+        <td class="num"><strong><code>38.53 / 38.64 GB/s</code></strong> (<code>92.7%</code> bound)</td>
+        <td><strong><code>+40.5% / +40.9%</code> BW</strong> (<code>p = 5.79e-11</code> vs Ring)</td>
+      </tr>
+      <tr>
+        <td><strong>MoE <code>EP=4</code> Unif <code>16 / 32 MiB</code></strong></td>
+        <td class="num"><code>8.04 / 8.55</code> (<code>SYS 8.1</code>)</td>
+        <td class="num"><code>56.93 / 58.35*</code></td>
+        <td class="num"><strong><code>86.39 / 86.68 GB/s</code></strong> (<code>READ_CH4</code>)</td>
+        <td class="num"><strong><code>109.28 / 110.81 GB/s</code></strong> (<code>99.7%</code> wire)</td>
+        <td><strong><code>1.27× / 1.28×</code></strong> *(downgraded from <code>13.5×</code> bare SYS)*</td>
+      </tr>
+      <tr>
+        <td><strong>MoE <code>EP=4</code> <code>64 KiB</code> / <code>1:2:2:2</code></strong></td>
+        <td class="num"><code>8.81 / 7.89</code> (<code>SYS 7.0</code>)</td>
+        <td class="num"><code>34.83 / 69.33</code></td>
+        <td class="num"><strong><code>40.20 / 82.80 GB/s</code></strong> (<code>READ</code>)</td>
+        <td class="num"><strong><code>82.02</code> (<code>LDG 71.7</code>) / <code>98.08 GB/s</code></strong></td>
+        <td><strong><code>2.04×</code> (<code>1.78× LDG</code>) / <code>1.18×</code></strong> (<code>100%</code> x8 TX)</td>
+      </tr>
+      <tr>
+        <td><strong>MoE <code>EP=4</code> <code>Hot-G5 (x16)</code> / <code>Hot-G4 (x8)</code></strong></td>
+        <td class="num"><code>9.23 / 8.37</code> (Naive)</td>
+        <td class="num">— / <code>44.65</code> (<code>CH16</code>)</td>
+        <td class="num"><strong><code>79.80</code> (<code>DEF16</code>) / <code>50.25</code> (<code>CE4</code>)</strong></td>
+        <td class="num"><strong><code>95.10 / 55.99 GB/s</code></strong> (<code>99%</code> x8 RX)</td>
+        <td><strong><code>1.19× / 1.11×</code></strong> (<code>10.3× / 6.7×</code> vs Naive)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>4-Proc IPC Decode <code>16 / 64 KiB</code></strong></td>
+        <td class="num"><code>29.8 / 100.6 µs</code></td>
+        <td class="num"><code>22.7 / 30.0 µs</code></td>
+        <td class="num"><code>18.05 / 22.30 µs</code> (<code>SYS_AUTO</code>)</td>
+        <td class="num"><strong><code>10.88 / 16.90 µs</code></strong> (<code>3.52 / 6.65 mJ</code>)</td>
+        <td><strong><code>1.66× / 1.32×</code> lat</strong> (<code>1.92× / 1.31×</code> mJ; <code>2.7–6.0×</code> Naive)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>4-Proc IPC Decode <code>256 KiB / 1 MiB</code></strong></td>
+        <td class="num"><code>400.4 / 1,617 µs</code></td>
+        <td class="num"><code>66.1 / 129.5 µs</code></td>
+        <td class="num"><code>45.45 / 85.54 µs</code> (<code>SYS_AUTO</code>)</td>
+        <td class="num"><strong><code>28.65 / 75.76 µs</code></strong> (<code>13.6 / 40.1 mJ</code>)</td>
+        <td><strong><code>1.59× / 1.13×</code> lat</strong> (<code>1.55× / 1.08×</code> mJ; <strong><code>14–21.3×</code> Naive</strong>)</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <em>Note on Decode <code>4 KiB</code> &amp; <code>NCCL</code>:</em> At <code>4 KiB</code>, naive multi-peer STG fits inside posted write buffers without triggering the egress cliff (<code>10.06 vs 10.17 µs, p = 0.108</code>). Across <code>16 KiB – 1 MiB</code>, bare <code>SYS_AUTO</code> (<code>P2P/CUMEM</code>) is actually the fastest NCCL config (<code>READ_ENABLE=1</code> and <code>USE_CUDA_MEMCPY=1</code> add <code>110.6 / 133.6 µs</code> overhead at <code>1 MiB</code>), and our 4-OS-process <code>fork()</code> CUDA IPC kernels (<code>3PhaseNoBar</code> at <code>16–64 KiB</code>, <code>Sym2Shot_RSAG</code> at <code>256 KiB – 1 MiB</code>) beat even <code>SYS_AUTO</code> on both latency and 4-GPU energy across every payload size while cutting naive energy by <strong><code>3.86× / 7.55× / 15.59× / 21.78×</code></strong> (<code>13.59→3.52</code>, <code>50.18→6.65</code>, <code>212.06→13.60</code>, <code>872.47→40.06 mJ/AR</code>)!
+  </p>
+
+  <h2><span class="idx">05</span> Front GG Real-Kernel Proofs: P0 <code>engram_ffn_l2_tp4.py</code> Corruption, Cold-GDDR7 <code>L2::128B</code> &amp; Honest SASS Scope</h2>
+
+  <h3>P0 Live Silent Data Corruption in <code>engram_ffn_l2_tp4.py:52-67</code> (<code>130,944 B</code> Overrun &amp; <code>53.1%</code> Adjacent Tensor Obliteration)</h3>
+  <p>
+    Directly importing verbatim <code>discard_l2()</code> from <code>vllm-moet/tools/dsv41_sm120/nccl_graph/engram_ffn_l2_tp4.py:52-67</code> and inspecting its compiled SASS on SM120 GPU 6 exposed a textbook P0 silent memory-corruption bug: kernel argument <code>n_lines</code> (<code>c[0x0][0x388]</code>) has <strong><code>0</code> references in SASS</strong>, and all <strong><code>8 / 8</code> <code>CCTL.E.RML2</code> instructions execute unpredicated</strong> across <code>1,024 × 128 B = 128 KiB</code> per CTA. Evicting stale <code>0xAA</code> with a <code>512 MiB</code> write-evictor, dirtying adjacent L2 lines with <code>1.0</code> / <code>0x55</code>, and invoking verbatim <code>discard_l2</code> on non-<code>128 KiB</code>-multiple tensors produces <strong>zero CUDA errors</strong> while deterministically obliterating adjacent live data:
+  </p>
+  <ul>
+    <li><strong>Maximum arena overrun (<code>128 B</code> buffer):</strong> <strong><code>130,944 B</code> (<code>1,023 / 1,023</code> lines, <code>100.0%</code>)</strong> reverted silently to stale DRAM!</li>
+    <li><strong>Separate <code>torch.empty()</code> tensors (<code>A = [6, 5120] bf16 @ 0x...000</code>, <code>B = [64, 1024] bf16 @ 0x...f000</code>, <code>gap = 0 B</code>):</strong> <strong><code>69,632 B</code> (<code>34,816 / 65,536</code> BF16 elements = <code>53.12%</code> of live tensor <code>B</code>)</strong> silently reverted from <code>1.0 → 0xAAAA</code>!</li>
+    <li><strong>Unaligned pre-buffer edge case:</strong> Even on an exact <code>128 KiB</code> tensor, <code>data_ptr() % 128 == 64</code> silently corrupts <strong><code>64 B</code> BEFORE <code>buf</code></strong>!</li>
+    <li><strong>Safe Fix &amp; Honest Repository Scope:</strong> Clamping indices via <code>tl.minimum(i, n_lines - 1)</code> + enforcing <code>128 B</code> pointer/size alignment, contiguity, and <code>0 B</code> guards reduces corruption to <strong><code>0 B</code></strong> across every shape and alignment. Scope audit: <code>engram_ffn_l2_tp4.py</code> lives under <code>tools/</code> (diagnostic/benchmark script), while serving kernels (<code>moe_l2_discard_sm120.cu</code>, <code>b12x_moe_prefill_fast_sm120.cu</code>) are verified properly bound-checked and aligned.</li>
+  </ul>
+
+  <h3>Cold-GDDR7 <code>L2::128B</code> vs <code>L2::NONE</code> Bifurcation &amp; Payoff 3 Real-vs-Synthetic SASS Audit</h3>
+  <p>
+    Building on <a href="blackwell-l1d-l2-replacement-na-rescue-and-ltc64b-power.html">Note #021</a> (SM120 defaults to <code>32 B</code> fetches while <code>L2::128B</code> promotes to <code>128 B</code>), controlled Cold-GDDR7 tests (<code>512 MiB</code> L2 evictor before every timed window, <code>≥ 2.0 GiB</code> footprint, <code>0 LDL/STL</code>, <code>0</code> bit diffs across <code>192,512</code> threads) confirm a dramatic workload bifurcation — alongside strict separation of real <code>ptxas 13.2</code> binary patches from synthetic <code>cubit</code> SASS microkernels in Payoff 3:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Front GG Workload (SM120 GPU 6, <code>AB/BA = 3</code>, <code>≥ 7.8 s</code> NVML)</th>
+        <th>Baseline</th>
+        <th>Candidate / Patched</th>
+        <th class="num"><strong>Speedup (<code>p_t</code>)</strong></th>
+        <th class="num"><strong>Energy <code>ΔpJ</code></strong></th>
+        <th>Scope &amp; Adversarial Note</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl2">
+        <td><strong>Cold-GDDR7 <code>4 KiB</code>-Strided <code>32 B</code> Transpose (<code>2.5 GiB</code>)</strong></td>
+        <td><code>LDG.E.NA</code> <code>624.5 GB/s</code></td>
+        <td><strong><code>LTC128B</code> <code>1,752.5 GB/s</code></strong></td>
+        <td class="num"><strong><code>+180.65%</code></strong> (<code>1.2e-6</code>)</td>
+        <td class="num"><strong><code>−63.26%</code></strong></td>
+        <td>Real Cold-GDDR7 (<code>MemU 32.8→88.1%</code>)</td>
+      </tr>
+      <tr>
+        <td><strong>Cold-GDDR7 Interleaved <code>32 B</code> Dequant (<code>2.5 GiB</code>)</strong></td>
+        <td><code>LDG.E.NA</code> <code>1,782.6 GB/s</code></td>
+        <td><strong><code>LTC128B</code> <code>1,918.2 GB/s</code></strong></td>
+        <td class="num"><strong><code>+7.60%</code></strong> (<code>3.2e-4</code>)</td>
+        <td class="num"><strong><code>−7.50%</code></strong></td>
+        <td>Real Cold-GDDR7 (<code>MemU 91.3→97.2%</code>)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>Cold-GDDR7 Zero-Reuse Sparse MoE Gather (<code>2.0 GiB</code>)</strong></td>
+        <td><strong><code>LDG.E.NA</code> <code>614.8 GB/s</code></strong></td>
+        <td><code>LTC128B</code> <strong><code>467.4 GB/s</code></strong></td>
+        <td class="num"><strong><code>−23.98%</code></strong> (<code>6.8e-9</code>)</td>
+        <td class="num"><strong><code>+32.53%</code></strong></td>
+        <td><strong>TRAP!</strong> <code>~1.93 TB/s</code> 4× over-fetch (<code>MemU 97.6%</code>; <code>NA</code> beats <code>CG</code> <code>+12.7%</code>)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>3B</code> RMSNorm Patch (<code>W4/W5=32</code> vs Natural <code>ptxas W5=36</code>)</strong></td>
+        <td>Natural <code>1,396.6 GB/s</code></td>
+        <td><strong>Split <code>1,720.4 GB/s</code></strong></td>
+        <td class="num"><strong><code>+23.19%</code></strong> (<code>3.9e-6</code>)</td>
+        <td class="num"><strong><code>−18.57%</code></strong></td>
+        <td><strong>REAL <code>ptxas 13.2</code> binary patch!</strong> (L2: <code>+10.36%</code>; vs <code>W5=61</code>: <code>+20.1% / +9.8%</code>)</td>
+      </tr>
+      <tr>
+        <td><code>3C</code> <code>UR</code>-Quad (<code>3Q → 1Q</code> / <code>2Q → 1Q</code>, <code>64 SM</code> iso)</td>
+        <td><code>208.0 / 290.4 GU/s</code></td>
+        <td><code>416.1 / 417.2 GU/s</code></td>
+        <td class="num"><code>+100.0% / +43.6%</code></td>
+        <td class="num"><code>−50.2% / −32.4%</code></td>
+        <td><strong>Synthetic <code>cubit</code> microkernel</strong> (<code>55:79:110</code> cy/iter; NOT prod kernel)</td>
+      </tr>
+      <tr>
+        <td><code>3D</code> <code>.reuse+Y1</code> (<code>EEE</code> &amp; Pigeonhole <code>EEO</code>, <code>64 / 188 SM</code>)</td>
+        <td><code>237.4 / 353.3 Gw/s</code></td>
+        <td><code>671.3 / 668.6 Gw/s</code></td>
+        <td class="num"><code>+182.8% / +89.2%</code></td>
+        <td class="num"><code>−49.9% / −37.5%</code></td>
+        <td><strong>Synthetic <code>cubit</code> microkernel</strong> (<code>188 SM EEE +134.9% / −57.6% J</code>; NOT prod)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>3A</code> Loop Align <code>0x70 → 0x00</code> (RAW <code>K=7</code> vs Bank-Free)</strong></td>
+        <td>RAW <code>86.6</code> · HiIPC <code>77.6</code></td>
+        <td>RAW <code>81.4</code> · HiIPC <code>78.0</code></td>
+        <td class="num"><strong><code>−5.96%</code></strong> / <code>+0.50%</code></td>
+        <td class="num">NULL / NULL</td>
+        <td><strong>Caution confirmed:</strong> blind align hurts RAW <code>−6%</code>; HiIPC <code>W=4</code> NULL J (<code>W=1 +9.53%</code>)</td>
+      </tr>
+      <tr>
+        <td><code>3E</code> Shipping Census (<code>102</code> <code>vllm-moet</code> cubins &amp; <code>zplane</code>)</td>
+        <td><code>0 SB&gt;54, 0 SELF_Y0</code></td>
+        <td><code>zplane</code> patch</td>
+        <td class="num"><code>+0.01%</code> (NULL)</td>
+        <td class="num">—</td>
+        <td>Honest NULL: <code>ptxas 13.2</code> already avoids <code>SB&gt;54</code> (<code>maxSB=17</code>) &amp; <code>SELF_Y0</code></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2><span class="idx">06</span> Certified Blackwell Kernel, Compiler &amp; Multi-GPU Collective Spec</h2>
+
+<pre><span class="cm">// Certified RD12 Production Rules (SM120 sm_120a &amp; HGX B300 sm_103a):</span>
+<span class="kw">1. Dual-Half SMEM Placement (Async Warp-Specialized TMA / LDGSTS):</span>
+   • SM120: split TMA buffer &amp; warp LDSM/STSM tile across <span class="hi">bit 16 (0x10000 / 64 KiB)</span> -&gt; 156.6 / 146.7 B/cy (+47.1% async W+W).
+   • B300 : split across physical <span class="hi">bit 17 (0x20000 / 128 KiB)</span> (<span class="rd">64 KiB FAILS!</span>); batch 2x16K/mbar -&gt; 191.6 SAME / 217.4 OPP B/cy.
+   • B300 : replace STS.128 / STSM.x4 (7/8, Q_hw=14) with <span class="hi">STSM.x2 / STS.64</span> -&gt; 128.0 B/cy (+14.3% BW, -5.6%/-4.7% pJ_tot/B).
+
+<span class="kw">2. SMEM Atomics, Bank Gating &amp; Broadcast Super-BW:</span>
+   • MoE counts: use <span class="hi">red.shared.add.u32 [a], 1</span> (or atomicAdd w/ discarded ret, or <span class="hi">red.shared.inc [a], 0xffffffff</span>) -&gt; ATOMS.POPC.INC.32.
+   • NEVER keep live Rd, runtime +1, ±2, or wrap &lt; 0xffffffff -&gt; <span class="rd">16x/32x speed &amp; 17.1x/33.2x (Rd) / 9.1x/11.9x (RZ) energy cliff</span>!
+   • F32 / U64 hot atomics: replace ATOMS.CAST.SPIN with <span class="hi">SHFL+ELECT</span> (10.9-46x); U32 hot: <span class="hi">REDUX+ELECT</span> (2.8x / 3.5-4.3x pJ_dyn).
+   • CuTe XOR-swizzle breaks even at <span class="hi">K_p &gt;= 2</span> (pJ_tot/BW &amp; B300 dyn-addr) / <span class="hi">K_p &gt;= 4</span> (static); B300 LDS.128 merges <span class="hi">addr[2k]==addr[2k+1]</span>.
+
+<span class="kw">3. 4x SM120 PCIe Gen5 Collectives &amp; Production NCCL 2.30.7 Knobs:</span>
+   • Stock NCCL 2.30.7 Rescue: <span class="hi">NCCL_P2P_READ_ENABLE=1</span> (A2A 86.7 GB/s, Tree 25.3 GB/s) OR <span class="hi">NCCL_P2P_USE_CUDA_MEMCPY=1 + BUFFSIZE=16M</span>
+     (AR 27.4 GB/s; sync every 16 iters to avoid CE FIFO stall). <span class="rd">NEVER set both simultaneously -&gt; ncclInternalError!</span>
+   • Custom 4-Regime TP=4: &lt;=4K Naive -&gt; 16-64K <span class="hi">3PhaseNoBar</span> (10.9-16.9 us) -&gt; 256K-1M <span class="hi">Sym2Shot</span> (28.7-75.8 us, 14-21x) -&gt; &gt;=16M
+     <span class="hi">Asym3Cycle_Handoff</span> (37.5-38.6 GB/s, +37-41% BW / -40-42% 4-GPU energy vs best rescued NCCL). MoE EP=4: <span class="hi">LatinSquare</span> (110.8 GB/s).
+
+<span class="kw">4. Cold-GDDR7 &amp; P0 L2 Discard Hygiene (SM120):</span>
+   • Regular strided/coalesced Cold-GDDR7 -&gt; <span class="hi">L2::128B</span> (+180.7% Transpose, +7.6% Dequant); zero-reuse sparse gather -&gt; <span class="hi">L2::NONE</span> (<span class="rd">LTC128B -24.0%</span>!).
+   • Every <span class="rd">discard.global.L2</span> (CCTL.E.RML2) kernel MUST clamp <span class="hi">tl.minimum(i, n_lines - 1)</span> and assert <span class="hi">ptr % 128 == 0 &amp;&amp; nbytes % 128 == 0</span>!</pre>
+
+  <h2><span class="idx">07</span> Blind Adversarial Verification Hygiene, Zero-Killed-Claim Audit &amp; Honest Scope Boundaries</h2>
+  <div class="callout">
+    <div class="callout-title">4-Verifier Cross-Silicon Audit &amp; Honest Scope Boundaries</div>
+    <p>
+      <strong>1. Hardware Isolation &amp; Metrology Certification:</strong> Every number in this note originates exclusively from four blind, fresh-context Red-Team verifications written from scratch: <strong>SM120 GPU 6</strong> (<code>0000:E1:00.0</code>, <code>sm_120a</code>, <code>147</code> Rule-#19 NVML windows, <code>max |PollW−EngW| = 1.261%</code>, <code>MemU = 0%</code>), <strong>SOLO HGX B300</strong> (<code>cold-face</code>, <code>sm_103a</code>, <code>174</code> NVML windows, <strong><code>compute-sanitizer --tool memcheck = 0 errors</code></strong> across all 4 flagship binaries), <strong>4× NUMA-1 SM120 GPUs <code>4–7</code></strong> (<code>66</code> live NCCL <code>2.30.7</code> configs, <code>max sum|PollW−EngW| ≤ 0.67%</code>, <code>0</code> errors across 4 consecutive distinct-input NaN-poisoned passes), and <strong>Front GG GPU 6</strong> (<code>512 MiB</code> L2 evictor, <code>0</code> bit diffs). Every compiled binary passed <code>cuobjdump -sass</code> with <strong>strict <code>0 LDL/STL</code> spills</strong> and exact two-sided Student's <code>t(df = n − 1)</code> inference.<br>
+      <strong>2. Fix-or-Kill Enforcement (<code>43</code> Claims: <code>31 CONFIRMED</code>, <code>10 CORRECTED</code>, <code>1 DOWNGRADED</code>, <code>1 KILLED</code>):</strong> Zero killed or unverified claims appear here — NCCL <code>2.30.7</code> <code>P2P=SYS</code> Catch-22 is explicitly killed as inescapable, MoE Latin-Square vs-NCCL ratios are downgraded to rescued baselines (<code>1.11×–2.04×</code>), <code>Asym3Cycle</code> margins are benchmarked against Best Rescued NCCL (<code>+36.8–40.9%</code> BW, <code>−39.8–42.3%</code> energy), <code>red.shared.inc [a], 0xffffffff</code> is corrected to no-cliff (<code>1.001c</code>), pure RF/CAS bitcell energies strip ALU and operand-bus confounders, B300 broadcast super-BW raises <code>LDS.64</code> to <code>254.5 B/cy</code> and solves <code>LDS.128 BCAST2..32</code>, Payoff 1 uses exact <code>fJ/FLOP</code> and states async warp-specialization is required, and Payoff 3 clearly separates real <code>ptxas 13.2</code> binary patches (<code>3B +23.19%</code>) from synthetic <code>cubit</code> SASS microkernels (<code>3C</code>, <code>3D</code>, <code>3A-HiIPC</code>).<br>
+      <strong>3. Prior-Art Continuity:</strong> Extends <a href="blackwell-pcie-one-aperture-egress-asym-allreduce-and-nvdec-preemption.html">Note #031</a> (3-GPU <code>One-PCIe-Aperture-Egress</code> &amp; <code>AsymAltCycle</code>), <a href="b300-sts128-7-8-throttle-quad-coalescer-and-yield-cure.html">Note #023</a> (B300 <code>7/8 STS.128</code> &amp; quad coalescer), <a href="blackwell-l1d-l2-replacement-na-rescue-and-ltc64b-power.html">Note #021</a> (SM120 <code>32 B</code> vs B300 <code>128 B</code> L2 fetch defaults), <a href="blackwell-rf-banking-zero-snoop-rfc-urf-quads-and-ffma2.html">Note #024</a> (RF 2-bank &amp; 128-bit URF quad laws), and <a href="blackwell-subinstruction-reuse-rf-pj-cache-cliffs-and-setd-switching.html">Note #028</a> (sub-instruction RF/SRAM energy metrology).
+    </p>
+  </div>
+
+  <div class="post-nav">
+    <a href="../index.html">← all notes</a>
+    <a href="blackwell-pcie-one-aperture-egress-asym-allreduce-and-nvdec-preemption.html">#031 one-pcie-aperture-egress, asym allreduce &amp; nvdec cilp →</a>
+  </div>
+</article>
+
+<footer class="footer">
+  <div class="footer-inner">
+    <div>blackwellsmatter.com · #040 · 2026-12-22</div>
+    <div class="footer-links">
+      <a href="../index.html">notes</a>
+      <a href="../card.html?card=38">x-card</a>
+      <a href="https://github.com/kacper-daftcode/cubit">cubit</a>
+      <a href="https://github.com/kacper-daftcode/blackwell-isa">blackwell-isa</a>
+      <a href="https://github.com/kacper-daftcode/vLLM-Moet">vLLM-Moet</a>
+      <a href="mailto:kacper@daftcode.com">kacper@daftcode.com</a>
+    </div>
+  </div>
+</footer>
+<!--/email_off-->
+</body>
+</html>

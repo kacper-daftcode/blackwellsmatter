@@ -1,0 +1,633 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>#033 Blackwell GMMUv3 3-Tier TLB &amp; PDE0 PDC, 104.8× Sparse-VA L3 Cliff, 32→16 MiB VMM Step &amp; Two-Layer UVM Isolation — blackwellsmatter.com</title>
+<meta name="description" content="Blind cross-card (RTX PRO 6000 SM120 GPU 5 PCIe Gen5 x16, drv 610.43.02) and SOLO Dual-Die HGX B300 (sm_103a, 148 SMs, 288 GB HBM3e, drv 580.126.09, compute-sanitizer memcheck = 0 errors, 0 LDL/STL) forensics of Blackwell's GMMUv3 translation hierarchy, VMM coalescing, and UVM page-fault isolation: SingleLine-128B VA-aliasing corrects the L1 uTLB granule on BOTH GPUs to 16 MiB (256 MiB contiguous 2 MiB-page reach, exact +10.00c, Per-TPC on SM120 vs Per-SM Private 0/147 on B300), proves 2,048-entry XOR-hashed 32 MiB L2 Hub-TLBs (12 GPC hubs 1.482× NoC with harvested GPC 0,1 on SM120 vs 24 mirror-twin sub-GPC hubs 1.307× on B300), confirms 4K chip-wide SM120 (128 GiB) vs 2 × 16K per-die B300 L3 GMMU TLB (512 GiB/Die = 1.00 TiB, zero cross-die contention), and discovers Blackwell's undocumented PDE0 Page Directory Cache (B300 exact 16 × 8.0 GiB = 128 GiB/Die cliffing +386..+415.3c at L=16-&gt;17, SM120 ~256 entries ~+315c) plus the PDE0-table placement cause of B300's ±261..264c cross-die PTW swing and +361..363c Cold-L2 PTE tax; proves zero 512 MiB PDE1 superpage promotion on both drivers; measures B300's catastrophic 1.00 TiB Sparse-VA L3 cliff on 64 GiB physical HBM3e (104.8× slower / 25.22× pJ/B at 512 B; 17.64× / 5.19× at 4 KiB) and 224 GiB 32-&gt;16 MiB binary VMM coalescing cliff (-33.84% BW / +21.65% pJ/B at 512 B from +2.8..2.9c 1.5× uncoalesced L3-&gt;L2 beats; +0.01% null at 4 KiB); and establishes Blackwell's Two-Layer UVM Isolation Law (0 in-flight freezes in non-oversubscribed same_proc/GreenCtx vs 47–57% mid-kernel GR-engine CILP preemption freezes on 0-LDG/STG PureHMMA in 2 OS procs, -28% x8-&gt;x16 PCIe DMA delta exposing ~5 ms SM120 / ~3.6 ms B300 nvidia-uvm floor, hardware GPU front-end inter-kernel stall inside GreenCtx CudaGraph, and the critical correction that cudaMemPrefetchAsync holds a process-wide host driver lock crushing same_proc/GreenCtx SyncPerKernel by -23.6%..-95.3% — requiring cudaMemPrefetchAsync + CudaGraph for a true zero-stall cure cutting interior gaps 45×–14,598× back to SOLO).">
+<link rel="stylesheet" href="../assets/style.css?v=3">
+<script src="../assets/site.js?v=3" defer></script>
+</head>
+<body>
+<!--email_off-->
+
+<header class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="../index.html">blackwellsmatter<span>.com</span></a>
+    <div class="nav-right">
+      <nav class="nav-links">
+        <a href="../index.html#posts" class="active">notes</a>
+        <a href="../index.html#tools">tools</a>
+        <a href="../card.html">cards</a>
+      </nav>
+      <div class="measured-pill"><span class="dot-live"></span>MEASURED</div>
+    </div>
+  </div>
+</header>
+
+<article class="article">
+  <div class="article-crumb"><a href="../index.html">← blackwellsmatter.com</a> / #033 · 2026-12-22</div>
+
+  <header class="article-head">
+    <div class="article-kicker">
+      <span>note #033 · gmmuv3 3-tier tlb &amp; pde0 pdc · 104.8× sparse-va l3 cliff · 32→16 mib vmm step · uvm two-layer isolation</span>
+      <span>rtx pro 6000 sm_120a (gpu 5, gen5 x16) vs solo dual-die hgx b300 sm_103a (0 memcheck err, 0 spills)</span>
+    </div>
+    <h1 class="article-title">Blackwell GMMUv3 3-Tier TLB &amp; <code>PDE0</code> PDC, <code>104.8×</code> Sparse-VA L3 Cliff, <code>32→16 MiB</code> VMM Step &amp; Two-Layer UVM Preemption</h1>
+    <p class="article-sub">Blind cross-card adversarial verification on <code>RTX PRO 6000</code> (<code>sm_120a</code> GPU 5, PCIe Gen5 x16 <code>57.1 GB/s</code>, drv <code>610.43.02</code>, CUDA <code>13.2.86</code>) &amp; SOLO dual-die <code>HGX B300 SXM6 AC</code> (<code>sm_103a</code>, <code>76+72</code> SMs, <code>288 GB</code> HBM3e, drv <code>580.126.09</code>, CUDA <code>13.3.73</code>, <code>compute-sanitizer memcheck = 0 errors</code>, <code>0 LDL/STL</code>) · <code>SingleLine-128B</code> VA-aliasing corrects L1 uTLB granule on BOTH GPUs to <strong><code>16 MiB</code> (<code>256 MiB</code> reach, <code>+10.00c</code>, NOT <code>512 MiB</code>!)</strong> — Per-TPC on SM120 vs strictly Per-SM Private (<code>0/147</code>) on B300 · proves <code>2,048</code>-entry XOR-hashed <code>32 MiB</code> L2 Hub-TLBs (<code>12</code> GPC hubs <code>1.482×</code> NoC w/ harvested <code>GPC 0,1</code> on SM120 vs <code>24</code> mirror-twin sub-GPC hubs <code>1.307×</code> on B300) and <code>4K</code> chip-wide SM120 (<code>128 GiB</code>) vs <code>2 × 16K</code> per-die B300 L3 (<code>512 GiB/Die = 1.00 TiB</code>, <code>0</code> cross-die contention) · discovers Blackwell's undocumented <strong><code>PDE0</code> Page Directory Cache</strong> (B300 exact <code>16 × 8.0 GiB = 128 GiB/Die</code>, vertical <code>+386..+415.3c</code> cliff at <code>L=16→17</code>; SM120 <code>~256</code> entries <code>~+315c</code>) and pins B300's <code>±261..264c</code> PTW swing strictly to <code>4 KiB</code> <code>PDE0</code>-table die placement + <code>+361..363c</code> Cold-L2 PTE tax · proves ZERO <code>512 MiB</code> PDE1 superpages on both drivers · measures B300's <strong><code>104.8×</code> (<code>512 B</code>, <code>25.22× pJ/B</code>) &amp; <code>17.64×</code> (<code>4 KiB</code>, <code>5.19× pJ/B</code>)</strong> <code>1.00 TiB</code> Sparse-VA L3 cliff and <code>224 GiB</code> <strong><code>32→16 MiB</code> binary VMM cliff (<code>−33.84%</code> BW / <code>+21.65% pJ/B</code></strong> from <code>+2.8–2.9c</code> <code>1.5×</code> uncoalesced L3→L2 beats; <code>+0.01%</code> null at <code>4 KiB</code>) · establishes Blackwell's <strong>Two-Layer UVM Isolation Law</strong> (<code>0</code> in-flight freezes in <code>GreenCtx</code> vs <code>47–57%</code> mid-kernel CILP freezes on <code>0-LDG/STG</code> <code>PureHMMA</code> in <code>2 OS procs</code>; <code>−28%</code> <code>x8→x16</code> delta exposing <code>~5 ms / ~3.6 ms</code> <code>nvidia-uvm</code> floor) and corrects the <code>cudaMemPrefetchAsync</code> host-lock trap in <code>same_proc</code> / <code>GreenCtx</code> (<code>−23.6%..−95.3%</code> <code>SyncPerKernel</code> collapse) — cured solely by <strong><code>cudaMemPrefetchAsync + CudaGraph</code></strong> (cutting interior gaps <code>45×–14,598×</code> to <code>0.8–57.6 µs</code>)</p>
+    <div class="telemetry-grid">
+      <div><div class="t-val em">16 MiB · 16×8 GiB</div><div class="t-lbl">CORRECTED L1 &amp; NEW B300 PDE0 PDC</div><div class="t-sub">L1 = 16×16M (256M, +10.00c) · B300 PDC = 16×8G (128G/Die, +415.3c)</div></div>
+      <div><div class="t-val">104.8× · 25.2× J</div><div class="t-lbl">B300 1 TiB SPARSE-VA L3 CLIFF</div><div class="t-sub">512 B: 6,933→66.2 GB/s (3,944 pJ/B) · 4 KiB: 17.64× (5.19× pJ/B)</div></div>
+      <div><div class="t-val">−33.84% · 32→16M</div><div class="t-lbl">224 GiB BINARY VMM COALESCING</div><div class="t-sub">3,605→2,385 GB/s (+21.65% pJ/B, +2.8c L3→L2) · 4 KiB +0.01% null</div></div>
+      <div><div class="t-val">0% vs 55.8% · Cure</div><div class="t-lbl">UVM 2-LAYER &amp; PREFETCH+GRAPH</div><div class="t-sub">GreenCtx 0 freezes vs 2-proc HMMA 47–57% · +Graph cuts gaps 14,598×↓</div></div>
+    </div>
+  </header>
+
+  <h2><span class="idx">01</span> Pure-TLB <code>SingleLine-128B</code> Audit &amp; The Corrected 3-Tier GMMUv3 Hierarchy</h2>
+  <p>
+    Modern LLM serving stacks routinely span tens to hundreds of gigabytes of virtual address (VA) space across paged KV-caches (<code>vAttention</code>-style sparse VA reservations, CUDA VMM <code>cuMemMap</code> pools, and unified memory oversubscription). Yet GPU TLB measurements built with naïve pointer-chasing across large physical allocations are notoriously confounded by L2 cache set conflicts, L2 capacity misses, and DRAM row-buffer thrashing. To isolate <strong><code>100%</code> pure GMMUv3 translation latency</strong> with <strong><code>0.0c</code></strong> data-cache or DRAM confound, we mapped up to <code>32,768</code> (SM120, <code>1.0 TiB</code> VA) and <code>65,536</code> (B300, <code>2.0 TiB</code> VA) distinct <code>32 MiB</code>-spaced virtual addresses onto the <strong>exact same single <code>2 MiB</code> physical handle</strong> via <code>cuMemMap</code> VA aliasing, running three physical-data controls side-by-side:
+  </p>
+  <ul>
+    <li><strong><code>SingleLine-128B</code>:</strong> Reads strictly physical offset <code>0</code> inside the single aliased <code>2 MiB</code> page (strictly data-dependent next VA) — total physical footprint is <strong><code>128 bytes</code> (<code>1</code> single L2 cache line, <code>0.0001%</code> of L2, zero L2 conflicts, zero DRAM traffic)</strong>.</li>
+    <li><strong><code>Single2M-PureChase</code>:</strong> Pure <code>ld.global.cg.u64 p, [p]</code> chase across <code>8 B</code> slots within that same single <code>2 MiB</code> physical page (<code>≤ 256 KiB = 0.2%</code> of L2), supporting both sequential (<code>SEQ</code>) and random permutation (<code>RAND</code>) traversals.</li>
+    <li><strong><code>DistinctPhys-64MiB</code>:</strong> <code>32 × 2 MiB</code> distinct physical pages (<code>≤ 4 MiB</code> data) verifying zero aliasing distortion.</li>
+  </ul>
+  <p>
+    Every transition measured on <code>SingleLine-128B</code> reproduced identically across all three footprints — and immediately uncovered a <strong>critical hardware correction</strong> on BOTH Blackwell dies: because a <code>32 MiB</code> stride skips every alternate entry, earlier coarse sweeps mis-attributed Blackwell's L1 uTLB granule as <code>32 MiB</code> (<code>512 MiB</code> reach). Sweeping strides from <code>2 MiB</code> to <code>32 MiB</code> on <code>SingleLine-128B</code> proves to <code>0.01c</code> that Blackwell's true hardware L1 uTLB granule is <strong><code>16 MiB</code> (<code>8 × 2 MiB</code> PTEs = <code>64 B</code> half-cache-line)</strong>, capping contiguous <code>2 MiB</code>-page L1 reach at exact <strong><code>256 MiB</code></strong> on BOTH SM120 and B300:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>VA Stride (<code>SingleLine-128B</code>)</th>
+        <th>Last <code>0%</code>-Miss <code>N</code> (Span)</th>
+        <th>First Miss <code>N</code> (Span)</th>
+        <th class="num">SM120 <code>s0</code> Plateau <code>Δc</code></th>
+        <th class="num">B300 <code>D0 s2 / D1 s0</code> <code>Δc</code></th>
+        <th class="num">Exact Theory <code>10c × (S / 16M)</code></th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong><code>2 MiB</code></strong></td>
+        <td><code>N = 128</code> (<strong><code>256 MiB</code></strong>, <code>±0.03c</code>)</td>
+        <td><code>N = 129</code> (<code>258 MiB</code>, <code>+1.31..1.36c</code>)</td>
+        <td class="num"><code>+1.27..+1.29 c</code></td>
+        <td class="num"><code>+1.25 c / +1.29 c</code></td>
+        <td class="num"><code>+1.25 c</code> (<code>1/8</code>)</td>
+      </tr>
+      <tr>
+        <td><strong><code>4 MiB</code></strong></td>
+        <td><code>N = 64</code> (<strong><code>256 MiB</code></strong>, <code>−0.01c</code>)</td>
+        <td><code>N = 65</code> (<code>260 MiB</code>, <code>+2.58..2.62c</code>)</td>
+        <td class="num"><code>+2.47..+2.52 c</code></td>
+        <td class="num"><code>+2.50 c / +2.52 c</code></td>
+        <td class="num"><code>+2.50 c</code> (<code>1/4</code>)</td>
+      </tr>
+      <tr>
+        <td><strong><code>8 MiB</code></strong></td>
+        <td><code>N = 32</code> (<strong><code>256 MiB</code></strong>, <code>+0.02c</code>)</td>
+        <td><code>N = 33</code> (<code>264 MiB</code>, <code>+5.14..5.19c</code>)</td>
+        <td class="num"><code>+5.04..+5.12 c</code></td>
+        <td class="num"><code>+5.00 c / +5.01 c</code></td>
+        <td class="num"><code>+5.00 c</code> (<code>1/2</code>)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>16 MiB</code></strong> <em>(true L1 granule!)</em></td>
+        <td><code>N = 16</code> (<strong><code>256 MiB</code></strong>, <code>±0.01c</code>)</td>
+        <td><code>N = 17</code> (<code>272 MiB</code>, <strong><code>+10.00c</code></strong>)</td>
+        <td class="num"><strong><code>+9.98..+10.01 c</code></strong></td>
+        <td class="num"><strong><code>+10.00 c / +10.03 c</code></strong></td>
+        <td class="num"><strong><code>+10.00 c</code> (<code>1/1</code>)</strong></td>
+      </tr>
+      <tr>
+        <td><code>32 MiB</code> <em>(skips half-lines)</em></td>
+        <td><code>N = 16</code> (<code>512 MiB</code> sparse)</td>
+        <td><code>N = 17</code> (<code>544 MiB</code>, <code>+10.00c</code>)</td>
+        <td class="num"><code>+10.01..+10.04 c</code></td>
+        <td class="num"><code>+10.00 c / +10.03 c</code></td>
+        <td class="num"><code>+10.00 c</code> (<code>1/1</code>)</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    By contrast, repeating the exact same <code>16 MiB</code>-stride test across the L2 Hub-TLB boundary (<code>N = 4,096 → 4,608</code>, <code>64 → 72 GiB</code>) saturates at <strong>exact <code>50.00%</code></strong> of the <code>32 MiB</code>-stride L2 penalty on BOTH architectures (SM120: <code>+54.1 / +104.7c</code>; B300: <code>+56.71 / +113.42c = 0.5000</code> on <code>s2</code>, <code>+61.04 / +122.10c = 0.4999</code> on <code>s0</code>), mathematically proving that <strong>L1 caches <code>16 MiB</code> (<code>64 B</code> half-lines) while L2 and L3 cache <code>32 MiB</code> (<code>128 B</code> full cache lines = <code>16 × 2 MiB</code> PTEs)</strong>. Furthermore, sweeping power-of-2 strides from <code>2 GiB</code> to <code>32 GiB</code> (<code>W = 4..18</code>) produced <strong>zero L2 or L3 set conflict misses</strong> on either GPU (only the L1 <code>16 → 17</code> step), proving that Blackwell's L2 Hub-TLB and L3 GMMU TLB use <strong>non-linear (XOR) set-index hashing</strong>!
+  </p>
+
+  <p>
+    Beneath that shared granule design, however, workstation <code>GB202</code> (SM120) and dual-die datacenter <code>GB300</code> (B300) diverge sharply at every single sharing domain:
+  </p>
+
+<pre class="ascii-diagram"><span class="cm">// BLACKWELL GMMUv3 3-TIER TLB + PDE0 PDC HIERARCHY (Verified via SingleLine-128B &amp; Contention Matrices):</span>
+
+  <span class="kw">RTX PRO 6000 (GB202 sm_120a · 188 SMs / 94 TPCs / 12 GPCs)</span>        <span class="kw">HGX B300 SXM6 AC (GB300 sm_103a · 76 D0 + 72 D1 = 148 SMs)</span>
+  ┌────────────────────────────────────────────────────────┐        ┌────────────────────────────────────────────────────────┐
+  │ <span class="hi">L1 uTLB</span> : 16 × 16 MiB = <span class="hi">256 MiB</span> · <span class="am">Per-TPC Shared</span>       │        │ <span class="hi">L1 uTLB</span> : 16 × 16 MiB = <span class="hi">256 MiB</span> · <span class="hi">Per-SM Private</span> (0/147) │
+  │           (94 × 16 = 1,504 chip-wide · +10.00c miss)   │        │           (148 × 16 = 2,368 chip-wide · +10.00c miss)    │
+  └───────────────────────────┬────────────────────────────┘        └───────────────────────────┬────────────────────────────┘
+                              │ +104.71..+155.20c (1.482× NoC)                                  │ +108.82..+142.25c (1.307× NoC)
+  ┌───────────────────────────▼────────────────────────────┐        ┌───────────────────────────▼────────────────────────────┐
+  │ <span class="hi">L2 Hub </span> : 2,048 × 32 MiB = <span class="hi">64 GiB</span> (256×8 LRU, XOR)     │        │ <span class="hi">L2 Hub </span> : 2,048 × 32 MiB = <span class="hi">64 GiB</span> (256×8 LRU, XOR)       │
+  │           <span class="am">12 Per-GPC Hubs</span> (768 GiB agg)                │        │           <span class="hi">24 Sub-GPC Hubs</span> (3/GPC = 12/Die, 1.50 TiB agg) │
+  │           Harvested GPC 0,1 = 7 TPCs (GPU 4 == GPU 5!) │        │           D0: 2×4+10×3 TPCs | D1: 3×4+6×3+3×2 (twins!)   │
+  └───────────────────────────┬────────────────────────────┘        └──────────────┬────────────────────────────┬────────────┘
+                              │ +372.4c (1-lvl leaf PTE)                         │ +466.5c (1-lvl leaf)       │ +466.5c
+  ┌───────────────────────────▼────────────────────────────┐        ┌──────────────▼─────────────┐ ┌────────────▼──────────────┐
+  │ <span class="hi">L3 GMMU</span> : 4,096 × 32 MiB = <span class="rd">128 GiB Chip-Wide</span> (512×8)   │        │ <span class="hi">Die 0 L3</span>: 16,384 × 32 MiB  │ │ <span class="hi">Die 1 L3</span>: 16,384 × 32 MiB   │
+  │ <span class="hi">PDE0 PDC</span>: ~256 PDE0s (<span class="am">128 GiB</span> rand · ~+315c 2nd-lvl)   │        │   <span class="hi">512 GiB</span> (2,048×8 LRU)  │ │   <span class="hi">512 GiB</span> (2,048×8 LRU)   │
+  │           (100% shared across all 12 GPCs)             │        │ <span class="hi">PDC</span>: <span class="hi">16×8 GiB = 128 GiB</span>    │ │ <span class="hi">PDC</span>: <span class="hi">16×8 GiB = 128 GiB</span>     │
+  └────────────────────────────────────────────────────────┘        │   (+415.3c @ L=16→17!)     │ │   (+415.3c @ L=16→17!)      │
+                                                                    └────────────────────────────┘ └───────────────────────────┘
+                                                                          <span class="hi">ZERO cross-die L3 contention at 1.00 TiB VA!</span></pre>
+
+  <table>
+    <thead>
+      <tr>
+        <th>GMMUv3 Hardware Property</th>
+        <th>RTX PRO 6000 (<code>GB202 sm_120a</code>, GPU 5)</th>
+        <th>Dual-Die HGX B300 (<code>GB300 sm_103a</code>, SOLO)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl">
+        <td><strong>L1 uTLB</strong> <em>(CORRECTED!)</em></td>
+        <td><code>16</code> entries × <strong><code>16 MiB</code></strong> = <strong><code>256 MiB</code></strong> · <strong>Per-TPC shared</strong> (<code>{s0,s1}</code> cliff <code>8→9</code>) · <code>+10.00c</code></td>
+        <td><code>16</code> entries × <strong><code>16 MiB</code></strong> = <strong><code>256 MiB</code></strong> · <strong>Per-SM private</strong> (<code>0/147</code> contenders; <code>2warps</code> <code>8→9</code>) · <code>+10.00c</code></td>
+      </tr>
+      <tr>
+        <td><strong>L2 Hub-TLB</strong></td>
+        <td><code>2,048</code> (<code>256×8</code> LRU, <code>32 MiB</code>, <code>64 GiB/Hub</code>, XOR) · <strong><code>12</code> Per-GPC hubs</strong> (<code>768 GiB</code> agg)</td>
+        <td><code>2,048</code> (<code>256×8</code> LRU, <code>32 MiB</code>, <code>64 GiB/Hub</code>, XOR) · <strong><code>24</code> Sub-GPC hubs</strong> (<code>12/Die</code>, <code>1.50 TiB</code> agg)</td>
+      </tr>
+      <tr>
+        <td><strong>L2→L3 Die NoC Gradient</strong></td>
+        <td><strong><code>1.482×</code></strong> (<code>+104.71c</code> GPC 0 → <code>+155.20c</code> GPC 8; GPU 4 == GPU 5 harvested <strong><code>GPC 0, 1</code></strong> = 7 TPCs)</td>
+        <td><strong><code>1.307×</code></strong> (<code>+108.82..+142.25c</code>; <strong>12-for-12 mirror twins</strong> across Die 0 &amp; Die 1 within <code>0.05–0.16c</code>!)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>L3 GMMU TLB</strong></td>
+        <td><code>4,096</code> (<code>512×8</code> LRU, sat <code>4,608</code>) = <strong><code>128 GiB</code> chip-wide shared</strong> · <code>+372.4c</code> 1-lvl leaf walk</td>
+        <td><strong><code>2 × 16,384</code></strong> (<code>2,048×8</code> LRU, sat <code>18,432</code>) = <strong><code>512 GiB/Die</code> (<code>1.00 TiB</code> agg)</strong> · <code>0</code> cross-die clash · <code>+466.5c</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>PDE0</code> Page Directory Cache (<code>PDC</code>)</strong> <em>(NEW!)</em></td>
+        <td><code>~256</code> <code>PDE0</code>s (<code>128 GiB</code> random reach) · <strong><code>~+315c</code></strong> 2nd-level walk (<code>1,122.5c</code> @ <code>1 TiB</code>, <code>1,149.8c</code> @ <code>512M</code>)</td>
+        <td>Exact <strong><code>16 × 128 B</code> (<code>16 × 8.0 GiB = 128 GiB/Die</code>)</strong> · vertical <code>L=16→17</code> cliff (<code>875.9→1,261.9→1,291.2c</code>, <strong><code>+415.3c</code></strong>)</td>
+      </tr>
+      <tr>
+        <td><strong><code>512 MiB</code> PDE1 Superpages</strong></td>
+        <td><strong>NONE</strong> (drv <code>610.43.02</code>; <code>5/5</code> <code>80 GiB</code> allocators cliff <code>+104.1..+107.7c</code> at <code>64→80 GiB</code>)</td>
+        <td><strong>NONE</strong> (drv <code>580.126.09</code>; <code>8/8</code> <code>224 GiB</code> allocators cliff <code>+110c</code> at <code>64→72 GiB</code>)</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <strong>Cross-Card SM120 Floorplan Match (GPU 4 vs GPU 5):</strong> Scanning all <code>94</code> even SMIDs (<code>s0..s186</code>) on physical card GPU 5 at <code>N = 2,048</code> vs <code>3,072</code> and contention-pairing all tail TPCs (<code>s144..s186</code>) against all 12 GPC anchors (<code>s0..s22</code>) reproduced both GPU 4's exact 12-GPC ordering (<code>GPC0 +104.74c, GPC1 +117.23c, GPC2 +130.00c, GPC3 +152.84c, GPC4 +140.01c, GPC5 +128.65c, GPC6 +130.94c, GPC7 +142.38c, GPC8 +155.18c, GPC9 +133.41c, GPC10 +120.73c, GPC11 +109.39c</code>; span <code>+104.71c → +155.20c = 1.482×</code> vs GPU 4's <code>1.47×</code>) AND the exact same logical harvesting map: <strong><code>GPC 0</code> and <code>GPC 1</code> hold 7 TPCs each while <code>GPC 2..11</code> hold 8 TPCs (<code>s168..s186 → GPC 2..11</code>)</strong>! On B300, serialized single-address <code>ATOMG.E.ADD</code> partitioned all <code>148</code> SMs into <strong><code>76</code> Die-0 SMs (<code>100.40c</code>) + <code>72</code> Die-1 SMs (<code>205.46c</code>, gap <code>+105.05c</code>, <code>0/74</code> TPC mismatches)</strong>, matching <a href="blackwell-pdl-carveout-piling-conditional-switch-and-dispatch-physics.html">Note #030</a>, and all <code>74/74</code> TPC siblings partitioned into exact <code>24</code> sub-GPC L2 hubs (Die 0: <code>2×4 + 10×3 = 38</code> TPCs; Die 1: <code>3×4 + 6×3 + 3×2 = 36</code> TPCs) with 12-for-12 mirror-twin NoC deltas.
+  </p>
+
+  <h2><span class="idx">02</span> Undocumented Blackwell <code>PDE0</code> Page Directory Cache (<code>PDC</code>) &amp; B300's 4-Quadrant Cross-Die PTW Law</h2>
+  <p>
+    Why does sequential L3-miss pointer chasing stay completely flat from <code>144 GiB</code> to <code>1.0 TiB</code> on SM120 (<code>895.62c → 895.52c</code> on <code>SingleLine-128B</code>, <code>+372.4c</code> 1-level leaf-PTE walk) and from <code>576 GiB</code> to <code>2.0 TiB</code> on B300 (<code>907.80c → 907.11c</code>, <code>+466.5c</code> 1-level leaf walk), whereas random permutation on the <strong>exact same <code>≤ 256 KiB</code> single-<code>2 MiB</code>-page physical alias</strong> climbs by another <code>+288..+415 cycles</code>?
+  </p>
+  <p>
+    Because Blackwell's GMMUv3 contains an undocumented per-GMMU <strong><code>PDE0</code> Page Directory Cache (<code>PDC</code>)</strong> sitting above the leaf-PTE walk! Each <code>PDE0</code> entry covers <code>512 MiB</code> (<code>256 × 2 MiB</code> leaf PTEs), and each <code>128 B</code> PDC cache line packs <code>16</code> consecutive <code>PDE0</code> entries covering <strong><code>8.0 GiB</code></strong> of contiguous VA space. Sequential traversal streams through each <code>8.0 GiB</code> line with near-<code>100%</code> PDC hit rate (paying only the 1-level leaf-PTE fetch), while random traversal across <code>&gt; 128 GiB</code> thrashes the PDC and forces a full 2-level walk!
+  </p>
+  <p>
+    To pin B300's PDC geometry to the exact cache line, we ran an <code>8 GiB</code>-aligned, <code>8 GiB</code>-stride probe (<code>PDC_8G</code> at VA <code>0x10200000000</code>) under <code>100%</code> L3 miss, revealing a razor-sharp <strong><code>16 → 17</code> vertical hardware cliff</strong> per die:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Distinct <code>8 GiB</code> <code>PDE0</code> Lines (<code>L</code>)</th>
+        <th class="num">VA Span</th>
+        <th class="num">B300 Die 0 (<code>s2</code>)</th>
+        <th class="num">B300 Die 1 (<code>s0</code>)</th>
+        <th class="num">Mean</th>
+        <th>Hardware Regime Proved (<code>PDC_8G</code>)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>L = 4 .. 15</code></td>
+        <td class="num"><code>32 .. 120 GiB</code></td>
+        <td class="num"><code>875.80–875.90 c</code></td>
+        <td class="num"><code>875.92–876.00 c</code></td>
+        <td class="num"><code>875.90 c</code></td>
+        <td><code>100%</code> PDC hit — 1-level leaf-PTE walk only (<code>+466.5c</code>)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>L = 16</code></strong></td>
+        <td class="num"><strong><code>128 GiB</code></strong></td>
+        <td class="num"><strong><code>875.86 c</code></strong></td>
+        <td class="num"><strong><code>875.95 c</code></strong></td>
+        <td class="num"><strong><code>875.91 c</code></strong></td>
+        <td><strong>Exact max Per-Die PDC capacity (<code>16 × 16 = 256</code> <code>PDE0</code>s)</strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>L = 17</code></strong></td>
+        <td class="num"><strong><code>136 GiB</code></strong></td>
+        <td class="num"><strong><code>1,196.35 c</code></strong></td>
+        <td class="num"><strong><code>1,327.43 c</code></strong></td>
+        <td class="num"><strong><code>1,261.89 c</code></strong></td>
+        <td><strong>Exact <code>16 → 17</code> vertical PDC overflow cliff (<code>+386 c</code>)!</strong></td>
+      </tr>
+      <tr>
+        <td><code>L = 32 .. 128</code></td>
+        <td class="num"><code>256 .. 1,024 GiB</code></td>
+        <td class="num"><code>1,215.3 c</code></td>
+        <td class="num"><code>1,367.1 c</code></td>
+        <td class="num"><strong><code>1,291.2 c</code></strong></td>
+        <td><code>100%</code> PDC miss — <strong><code>+415.3 c</code></strong> full 2nd-level <code>PDE0</code> walk!</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    Two independent cross-checks lock this geometry beyond doubt: (1) B300's <code>SEQ-RR</code> Grouped-<code>PDE0</code> sweep stays flat at <code>876.00c</code> through <code>G = 240</code> and jumps at <code>G = 256..2048</code> to exact <strong><code>902.03c = +26.0c = 1/16 × 416c</code></strong>, directly confirming <code>16</code> consecutive <code>PDE0</code>s per <code>128 B</code> PDC line; and (2) SM120's <code>512 MiB</code>-stride probe (<code>3.0 TiB</code> VA on <code>Single2M-Alias</code>, <code>≤ 48 KiB</code> physical data) stays flat at <code>462.24c</code> at <code>N = 4,096</code> (<code>2.0 TiB</code>), then splits at <code>N = 4,608..6,144</code> into <code>853.90c</code> <code>SEQ</code> (<code>+19c = 1/16 × 315c</code> <code>PDE1</code> line amortization) vs <strong><code>1,149.84c</code> <code>RAND</code> (<code>+687.6c</code> total = <code>+372.4c</code> leaf + <code>~+315c</code> PDC)</strong>.
+  </p>
+
+  <p>
+    <strong>Solving B300's 4-Quadrant Cross-Die PTW Asymmetry &amp; Cold-L2 PTE Tax:</strong> Using <code>100.00%</code> <code>ATOMG</code>-verified die-pure slabs (<code>256/256</code> <code>0x1000</code> die flips, <code>512/512</code> Front-Z <code>0x1ef000</code> match, <code>512/512</code> Cold-L2 purity on both dies), we decomposed B300's dual-die page-table walk into three clean components:
+  </p>
+  <ul>
+    <li><strong>Remote Data Hops (<code>L3Hit_16384_SEQ</code>):</strong> Remote L2-hit costs <strong><code>+5.6c</code></strong> (<code>+5.5..+6.8c</code>: <code>407.15 / 412.87 / 412.24 / 406.75c</code>); remote Cold-L2 (<code>256 MiB</code> data) costs <strong><code>+388.5c</code></strong> (<code>762.23 / 1,151.78 / 1,150.21 / 762.77c</code>, local Cold-L2 data delta <code>+355.6c</code>).</li>
+    <li><strong>Mechanism of the <code>±261..264c</code> Process-to-Process Die Swing:</strong> Pure 1-level <code>SEQ</code> leaf-PTE walks exhibit <strong>ZERO die asymmetry (<code>D0 − D1 = +1.4..+2.1c</code> across all 3 processes)</strong>! The quantized <strong><code>±261..264c</code></strong> swing (<code>trial 0: D0 1,366.3 vs D1 1,105.2c [+261.1c]</code>; <code>trials 1–2: +1.5c</code>; <code>1shot: +263.5c</code>) occurs <strong>exclusively on <code>RAND</code> <code>PDE0</code> PDC misses</strong> — because a <code>1.0 TiB</code> VA span uses only <strong>four <code>4 KiB</code> <code>PDE0</code> page-directory tables</strong> (<code>1</code> per <code>256 GiB</code>), whose unpinned random placement onto Die 0 vs Die 1 swings continuously with VA span (<code>+184.3c</code> at <code>576 GiB = 2.25</code> tables → <code>+2.1c</code> at <code>1.0 TiB = 4</code> tables → <code>−138.2c</code> at <code>2.0 TiB = 8</code> tables)!</li>
+    <li><strong>True Cold-L2 PTE Fetch Tax:</strong> When <code>8 MiB</code> of leaf PTEs stay L2-resident across repeated passes, Cold-L2 data adds <code>0.0c</code> extra to the page walk. Flushing B300's <code>126.5 MiB</code> L2 before a 1-shot walk (<code>256 MiB</code> flush → <code>cold_ptw_1shot</code>) exposes the true Cold-L2 HBM3e PTE fetch tax: <strong><code>+361.4c (SEQ)</code> / <code>+362.8c (RAND)</code></strong> net (<code>+399.7 / +401.1c</code> gross minus <code>+38.3c</code> <code>L3Hit</code> delta).</li>
+  </ul>
+
+  <figure>
+    <img src="../assets/figs/fig1_gmmu_v3_tlb_pdc_and_sparse_va_cliff.png" alt="Panel A1: Pure-TLB 3-tier + PDE0 PDC latency staircase on SingleLine-128B comparing SM120 GPU 5 vs Dual-Die B300 from 0.5 GiB to 2 TiB. Panels A2a and A2b: L1 16 MiB granule correction (256 MiB reach across 2-32 MiB strides) and B300 exact 16 x 8 GiB = 128 GiB/Die PDE0 PDC vertical cliff at L=16 to 17. Panels B1a/B1b: B300 104.8x / 17.6x Sparse-VA L3 bandwidth collapse and 25.2x / 5.19x pJ/B explosion on 64 GiB physical HBM3e. Panels B2a/B2b: Physical 224 GiB 32 MiB to 16 MiB binary VMM coalescing cliff (-33.84% BW, +21.65% pJ/B at 512 B; +0.01% null at 4 KiB)">
+    <figcaption><strong>Figure 1.</strong> <em>Left (A1, A2a, A2b):</em> Pure-TLB translation staircase on <code>SingleLine-128B</code> (<code>128 B</code> physical data) contrasting SM120 (<code>GPU 5</code>) and Dual-Die B300 (<code>D0 s2</code>): identical corrected <strong><code>16 MiB</code> L1 granule (<code>256 MiB</code> reach, <code>+10.00c</code>)</strong> across <code>2..32 MiB</code> strides (<em>A2a</em>), identical <code>64 GiB</code> <code>256×8</code> L2 Hub-TLBs, <strong><code>4×</code> per-die L3 expansion</strong> on B300 (<code>128 GiB</code> SM120 vs <code>512 GiB/Die = 1.00 TiB</code> B300), and B300's newly discovered exact <strong><code>16 × 8.0 GiB = 128 GiB/Die</code> <code>PDE0</code> PDC vertical cliff</strong> at <code>L = 16 → 17</code> (<code>875.9 → 1,261.9 → 1,291.2c</code>, <code>+415.3c</code>, <em>A2b</em>). <em>Right (B1a/b, B2a/b):</em> End-to-end B300 <code>AB/BA × 3</code> SOLO NVML bandwidth and <code>pJ/B</code> impact — reserving <code>1.00 TiB</code> sparse VA over identical <code>64 GiB</code> physical HBM3e collapses <code>512 B</code> gathers <strong><code>104.8×</code> (<code>25.22× pJ/B</code>)</strong> and <code>4 KiB</code> gathers <strong><code>17.64×</code> (<code>5.19× pJ/B</code>)</strong> (<em>B1</em>); on physical <code>224 GiB</code>, shrinking VMM chunk size from <code>32 MiB → 16 MiB</code> triggers an exact <strong><code>−33.84%</code> BW / <code>+21.65% pJ/B</code></strong> binary cliff at <code>512 B</code> caused by <code>+2.8–2.9c</code> (<code>1.5×</code>-beat) uncoalesced L3→L2 refills while <code>4 KiB</code> stays <code>+0.01%</code> null (<em>B2</em>).</figcaption>
+  </figure>
+
+  <h2><span class="idx">03</span> Catastrophic Sparse-VA L3 Cliff (<code>104.8×</code>), <code>224 GiB</code> <code>32→16 MiB</code> VMM Step &amp; Zero <code>512 MiB</code> Superpages</h2>
+  <p>
+    How do these silicon TLB capacities hit real LLM serving allocators? We tested three production scenarios under pre-warmed, <code>≥ 7.24–7.41 s</code> paired <code>AB/BA × 3</code> NVML energy integration (exact Student's <code>t(df = 2)</code>; <code>100%</code> of <code>29/29</code> SM120 windows <code>|PollW − EngW| ≤ 1.26%</code>; B300 locked at <code>2,032 MHz, thr = 0x0</code>, <code>23/27</code> &amp; <code>25/26 ≤ 1.5%</code>, max <code>1.79%</code>):
+  </p>
+
+  <h3>A. B300 Sparse-VA (<code>vAttention</code>-Style) L3 Cliff on Identical <code>64 GiB</code> Physical HBM3e</h3>
+  <p>
+    Dynamic KV-cache engines like <code>vAttention</code> reserve huge contiguous virtual address ranges (up to <code>1.00 TiB</code> VA) and lazily map physical <code>2 MiB</code> pages as sequences grow. Mapping the <strong>exact same <code>64 GiB</code> of physical HBM3e</strong> across <code>64 GiB</code> (L2-fit), <code>256 GiB</code> (L2-miss / L3-hit), and <code>1.00 TiB</code> (L3-miss + PDC-miss) virtual spans produces an orders-of-magnitude collapse on small-block gathers:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Gather Block Size (<code>64 GiB</code> Phys HBM3e)</th>
+        <th class="num"><code>Dense_64G_VA</code> (Ref)</th>
+        <th class="num"><code>Sparse_256G_VA</code> (L2 Miss, <code>p_t</code>)</th>
+        <th class="num"><strong><code>Sparse_1TiB_VA</code> (L3 + PDC Miss, <code>p_t</code>)</strong></th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl">
+        <td><strong><code>512 B</code></strong></td>
+        <td class="num"><strong><code>6,932.86 GB/s</code></strong> · <code>156.34 pJ/B</code></td>
+        <td class="num"><strong><code>2,271.81 GB/s (−67.23%)</code></strong> (<code>2.7e-7</code>)<br><code>265.16 pJ/B (+69.6%, 1.4e-4)</code></td>
+        <td class="num"><strong><code>66.18 GB/s (−99.05%, 104.8×↓)</code></strong> (<code>1.27e-7</code>)<br><strong><code>3,943.57 pJ/B (25.22×↑)</code></strong> (<code>3.04e-6</code>)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>4 KiB</code></strong></td>
+        <td class="num"><strong><code>7,083.09 GB/s</code></strong> · <code>152.72 pJ/B</code></td>
+        <td class="num"><code>7,087.88 GB/s (+0.07%)</code> (<code>1.2e-2</code>)<br><code>153.33 pJ/B (+0.40%, 0.388)</code></td>
+        <td class="num"><strong><code>401.53 GB/s (−94.33%, 17.64×↓)</code></strong> (<code>5.69e-10</code>)<br><strong><code>792.89 pJ/B (5.19×↑)</code></strong> (<code>1.19e-5</code>)</td>
+      </tr>
+      <tr>
+        <td><strong><code>64 KiB</code></strong></td>
+        <td class="num"><strong><code>7,148.26 GB/s</code></strong> · <code>151.01 pJ/B</code></td>
+        <td class="num"><code>7,148.87 GB/s (+0.01%)</code> (<code>0.230</code>)<br><code>150.83 pJ/B (−0.12%, 0.731)</code></td>
+        <td class="num"><strong><code>5,507.26 GB/s (−22.96%)</code></strong> (<code>3.36e-8</code>)<br><code>167.15 pJ/B (+10.69%, 3.19e-3)</code></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    At <code>256 GiB</code> VA, <code>512 B</code> gathers hit B300's exact L2→L3 refill rate ceiling (<code>2,271.81 GB/s</code>, matching the theoretical <code>4.44 B/s</code> L2→L3 bound to <code>0.02%</code>!), while <code>4 KiB</code> and <code>64 KiB</code> amortize L2-miss latency completely. Crossing B300's <code>512 GiB/Die</code> L3 wall at <code>1.00 TiB</code> VA triggers continuous 2-level page walks, collapsing <code>512 B</code> gathers <strong><code>104.8×</code></strong> (<code>66.18 GB/s</code>, burning <strong><code>3,943.6 pJ/B = 25.22×</code></strong> energy!), <code>4 KiB</code> gathers <strong><code>17.64×</code></strong> (<code>401.53 GB/s</code>, <strong><code>5.19× pJ/B</code></strong>), and even <code>64 KiB</code> gathers by <strong><code>−22.96%</code></strong>.
+  </p>
+
+  <h3>B. Physical <code>224 GiB</code> Binary VMM Coalescing Cliff (<code>32 MiB → 16 MiB</code>) &amp; <code>64 GiB</code> Null Result</h3>
+  <p>
+    On dense physical allocations exceeding the <code>64 GiB</code> L2 Hub-TLB reach (<code>224 GiB</code> on B300, locked <code>2,032 MHz, thr = 0x0</code>, <code>NOP = 316.8–321.3 W</code>), sweeping shuffled VMM physical handle sizes from <code>512 MiB</code> down to <code>2 MiB</code> reveals a razor-sharp <strong>binary coalescing cliff between <code>32 MiB</code> and <code>16 MiB</code></strong>:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>B300 Allocator (<code>Phys = VA</code>, <code>AB/BA × 3</code>)</th>
+        <th class="num"><code>512 B</code> BW (<code>Δ% vs cm224 / 32M</code>, <code>p_t</code>)</th>
+        <th class="num"><code>512 B</code> Energy (<code>pJ/B</code>, <code>p_t</code>)</th>
+        <th class="num"><code>4 KiB</code> BW &amp; Energy</th>
+        <th class="num"><code>N=7168</code> L3-Hit Chase</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl2">
+        <td><strong><code>cm64</code></strong> <em>(L2-fit control)</em></td>
+        <td class="num"><strong><code>6,921.27 GB/s</code></strong></td>
+        <td class="num"><code>158.04 pJ/B</code></td>
+        <td class="num">—</td>
+        <td class="num"><code>299.4 c</code> (L2 hit)</td>
+      </tr>
+      <tr>
+        <td><strong><code>cm224</code></strong> (<code>cudaMalloc</code>)</td>
+        <td class="num"><strong><code>3,606.57 GB/s</code></strong> (<code>−47.89%</code> vs <code>cm64</code>, <code>4.6e-6</code>)</td>
+        <td class="num"><code>216.34 pJ/B</code></td>
+        <td class="num"><strong><code>7,080.29 GB/s</code></strong> · <code>152.87</code></td>
+        <td class="num"><code>409.67 c</code> (coalesced)</td>
+      </tr>
+      <tr>
+        <td><code>vmm512m_224</code> (<code>512M</code> shuf)</td>
+        <td class="num"><code>3,605.47 GB/s</code> (<code>−0.03%</code>, <code>p = 0.283</code>)</td>
+        <td class="num"><code>215.24 pJ/B</code> (<code>p = 0.123</code>)</td>
+        <td class="num">—</td>
+        <td class="num"><code>409.60 c</code> (coalesced)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>vmm32m_224</code></strong> (<code>32M</code> shuf)</td>
+        <td class="num"><strong><code>3,605.10 GB/s</code></strong> (<code>−0.04%</code>, <code>p = 0.242</code>)</td>
+        <td class="num"><strong><code>215.35 pJ/B</code></strong></td>
+        <td class="num">—</td>
+        <td class="num"><strong><code>409.65 c</code></strong> (coalesced)</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>vmm16m_224</code></strong> (<code>16M</code> shuf)</td>
+        <td class="num"><strong><code>2,385.04 GB/s (−33.84%</code>, <code>p = 1.11e-6!)</code></strong></td>
+        <td class="num"><strong><code>261.97 pJ/B (+21.65%</code>, <code>1.1e-4)</code></strong></td>
+        <td class="num">—</td>
+        <td class="num"><strong><code>412.44 c (+2.8c!)</code></strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>vmm2m_224</code></strong> (<code>2M</code> shuf)</td>
+        <td class="num"><strong><code>2,385.04 GB/s (−33.84%</code>, <code>p = 1.27e-6!)</code></strong></td>
+        <td class="num"><strong><code>257.95 pJ/B (+19.78%</code>, <code>7.8e-4)</code></strong></td>
+        <td class="num"><strong><code>7,081.10 (+0.01%</code>, <code>0.345)</code></strong> · <code>151.57</code></td>
+        <td class="num"><strong><code>412.59 c (+2.9c!)</code></strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <strong>Exact Mechanism Proved (NOT L2 Capacity Loss!):</strong> At <code>80 GiB</code> with <code>2 MiB</code> stride, <code>VMM_32M_shuf</code>, <code>VMM_16M_shuf</code>, and <code>VMM_2M_shuf</code> all retain identical <code>64.0 GiB</code> L2 Hub-TLB reach (<code>299.1c</code> at <code>64 GiB</code>, <code>323.4–324.0c</code> at <code>80 GiB</code>). Instead, the L3-hit chase reveals an exact <strong><code>+2.8–2.9c</code> L2-miss → L3-hit latency bump</strong> on every chunk <code>&lt; 32 MiB</code> (<code>412.44–412.59c</code> vs <code>409.65c</code> on <code>≥ 32 MiB</code>): because a single L2 Hub-TLB line spans <code>32 MiB</code> (<code>16 × 2 MiB</code> contiguous PTEs), breaking physical contiguity below <code>32 MiB</code> prevents PTE coalescing across the L3→L2 refill bus, consuming <strong><code>1.5×</code> fabric beats (<code>2/3</code> rate = <code>−33.84%</code> BW!)</strong>! At <code>≥ 4 KiB</code> blocks, however, both B300 (<code>224 GiB</code>: <code>+0.01%, p = 0.345</code>) and SM120 (<code>64 GiB</code> L2-fit: <code>VMM_2M_shuf</code> vs <code>cudaMalloc</code> = <code>+0.00%</code> at <code>4 KiB [1,938.9 GB/s, p=0.213]</code>, <code>−0.00%</code> at <code>64 KiB [1,962.7 GB/s, p=0.160]</code>, <code>−0.02%</code> at <code>2 MiB [2,077.9 GB/s, p=0.144]</code>; energy deltas <code>−0.47%..+0.40%, p ≥ 0.418</code>) show a clean <strong><code>0.00%</code> null result</strong>.
+  </p>
+
+  <p>
+    <strong>Zero <code>512 MiB</code> PDE1 Superpage Promotion on Both Drivers:</strong> Testing all <code>5</code> SM120 <code>80 GiB</code> allocators (driver <code>610.43.02</code>) and all <code>8</code> B300 <code>224 GiB</code> allocators (driver <code>580.126.09</code>) — explicitly including <code>512 MiB</code>-aligned <code>cudaMalloc</code> slices (<code>ptr % 512M == 0</code>) and sequential <code>cuMemCreate(512 MiB)</code> — triggered BOTH the <code>16 → 17</code> L1 cliff (<code>+8.54..+9.86c</code> SM120, <code>+9.9..+11.0c</code> B300) AND the full L2 Hub-TLB saturation cliff at <code>64 → 72 GiB</code> (<code>+104.11..+107.74c</code> SM120, <code>+110c</code> B300). Neither current Blackwell driver promotes <code>512 MiB</code> PDE1 superpages.
+  </p>
+
+  <h2><span class="idx">04</span> Layer 1 UVM Page-Fault Isolation: In-Flight <code>%globaltimer</code> Heartbeats &amp; PCIe <code>x8 → x16</code> Preemption Floor</h2>
+  <p>
+    When one stream or tenant triggers GPU UVM demand page faults (<code>cudaMallocManaged</code> migrated over PCIe), does a co-running compute kernel stall on the memory bus, or get preempted off the SMs entirely? To separate DRAM contention from GR-engine Compute-Instruction-Level Preemption (CILP), we instrumented two continuous victims recording <code>8,192</code> consecutive <code>%globaltimer</code> heartbeats <strong>purely into <code>64 KiB</code> of on-chip shared memory</strong> (zero global heartbeat writes during measurement):
+  </p>
+  <ul>
+    <li><strong><code>V1_ColdGDDR7</code> / <code>V1_ColdHBM3e</code>:</strong> Cold-DRAM streaming gather (<code>3 GiB</code> on B300).</li>
+    <li><strong><code>V2_PureHMMA</code> (<code>0 LDG / 0 STG</code>):</strong> Pure register-only <code>HMMA.16816.F32.BF16</code> tensor loop with <strong>SASS-verified <code>0</code> global loads, <code>0</code> global stores, and <code>0 LDL/STL</code> spills</strong> during all <code>8,192</code> beats — completely decoupled from L2, DRAM, and GMMUv3!</li>
+  </ul>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Isolation Domain &amp; Silicon</th>
+        <th>Victim</th>
+        <th class="num"><code>SOLO</code> Max Beat</th>
+        <th class="num"><code>Fault 4K</code> Max / <code>&gt;1ms</code> (Frz%)</th>
+        <th class="num"><code>Fault 64K (256M)</code> Max / <code>&gt;1ms</code> (Frz%)</th>
+        <th class="num"><code>PrefetchAsync (256M)</code></th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl2">
+        <td><strong>SM120 <code>same_proc (160+16)</code></strong></td>
+        <td><code>V1</code> / <code>V2_HMMA</code></td>
+        <td class="num"><code>79.8 / 21.5 µs</code></td>
+        <td class="num"><code>76.6 / 24.4 µs</code> · <strong><code>0</code></strong></td>
+        <td class="num"><code>76.1 / 22.8 µs</code> · <strong><code>0</code></strong></td>
+        <td class="num"><code>83.1 / 23.1 µs</code> · <strong><code>0</code></strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>SM120 <code>GreenCtx (172+16)</code></strong></td>
+        <td><code>V1</code> / <code>V2_HMMA</code></td>
+        <td class="num"><code>90.1 / 22.4 µs</code></td>
+        <td class="num"><code>90.1 / 26.3 µs</code> · <strong><code>0</code></strong></td>
+        <td class="num"><code>98.8 / 25.7 µs</code> · <strong><code>0</code> (<code>0/81,920</code>)</strong></td>
+        <td class="num"><code>101.5 / 25.5 µs</code> · <strong><code>0</code></strong></td>
+      </tr>
+      <tr>
+        <td>SM120 <code>same_over (188+16)</code></td>
+        <td><code>V1</code> / <code>V2_HMMA</code></td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td class="num"><strong><code>10.34 ms / 1.71 ms</code></strong> (<code>49.6% / 16.8%</code>)</td>
+        <td class="num">—</td>
+      </tr>
+      <tr class="hl">
+        <td><strong>SM120 <code>2_OS_proc</code> (GPU 5, x16)</strong></td>
+        <td><code>V1</code> / <strong><code>V2_HMMA</code></strong></td>
+        <td class="num"><code>79.9 / 21.6 µs</code></td>
+        <td class="num"><code>1.24 / 1.13 ms</code> (<code>35.4 / 34.0%</code>)*</td>
+        <td class="num"><strong><code>10.24 / 10.17 ms</code> (<code>51.6 / 52.2%</code>)</strong></td>
+        <td class="num"><strong><code>266 / 225 µs</code> · <code>0 (0.0%)</code></strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>B300 <code>same_proc (128+16)</code></strong></td>
+        <td><code>V1</code> / <code>V2_HMMA</code></td>
+        <td class="num"><code>106.2 / 100.0 µs</code></td>
+        <td class="num"><code>111.1 / 100.4 µs</code> · <strong><code>0</code></strong></td>
+        <td class="num"><code>106.6 / 100.1 µs</code> · <strong><code>0</code></strong></td>
+        <td class="num"><code>106.7 / 100.5 µs</code> · <strong><code>0</code></strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>B300 <code>GreenCtx (132+16)</code></strong></td>
+        <td><code>V1</code> / <code>V2_HMMA</code></td>
+        <td class="num"><code>103.7 / 99.9 µs</code></td>
+        <td class="num"><code>106.8 / 100.4 µs</code> · <strong><code>0</code></strong></td>
+        <td class="num"><code>107.2 / 102.7 µs</code> · <strong><code>0</code> (<code>0/8,192</code>)</strong></td>
+        <td class="num"><code>106.6 / 100.3 µs</code> · <strong><code>0</code></strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong>B300 <code>2_OS_proc</code> (no MPS, x16)</strong></td>
+        <td><code>V1</code> / <strong><code>V2_HMMA</code></strong></td>
+        <td class="num"><code>105.7 / 99.9 µs</code></td>
+        <td class="num"><strong><code>4.39 / 3.60 ms</code> (<code>55.8 / 55.5%</code>)</strong>*</td>
+        <td class="num"><strong><code>8.30 / 8.23 ms</code> (<code>47.4 / 47.6%</code>)</strong></td>
+        <td class="num"><strong><code>444 / 439 µs</code> · <code>0 (0.0%)</code></strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <em>*Wave sizes: SM120 <code>4K</code> = <code>16 MiB</code> (<code>64 MiB 64K</code> = <code>2.83 / 2.81 ms</code>, <code>56.7–57.0%</code> frozen); B300 <code>4K</code> = <code>64 MiB</code>. SM120 <code>same_proc</code> saw only <code>2</code> tiny <code>1.38 ms</code> beats on <code>2M</code> waves, <code>0</code> on <code>4K/64K/PREFETCH</code>.</em>
+  </p>
+
+  <p>
+    <strong>Two Load-Bearing Findings:</strong> First, in non-oversubscribed <code>same_proc</code> and <code>GreenCtx</code>, continuously resident kernels suffer <strong>ZERO in-flight freezes (<code>0 / 81,920</code> SM120, <code>0 / 8,192</code> B300)</strong> even under relentless <code>256 MiB</code> demand-fault storms — whereas across <strong><code>2 OS processes</code> (without MPS)</strong>, BOTH <code>V1</code> and zero-LDG/zero-STG <code>V2_PureHMMA</code> freeze mid-kernel for <strong><code>47.4–55.8%</code> of wall time</strong> (<code>8.23–10.24 ms</code> per <code>256 MiB</code> fault wave), proving full GR-engine CILP preemption (the same mechanism behind <a href="blackwell-pcie-one-aperture-egress-asym-allreduce-and-nvdec-preemption.html">Note #031</a>'s 2-process NVDEC cliff and SM120's oversubscribed <code>188+16</code> <code>10.34 ms</code> stall). Second, comparing SM120 physical cards across PCIe link widths — <strong>GPU 4 (PCIe Gen5 x8, <code>28.5 GB/s</code>) vs GPU 5 (PCIe Gen5 x16, <code>57.08 GB/s H2D / 56.58 GB/s D2H</code>)</strong> — exposes the exact physics of the freeze floor: doubling PCIe bandwidth cuts raw <code>256 MiB</code> DMA time by <code>−4.71 ms</code> (<code>9.42 → 4.71 ms</code>), yet cuts total preemption freeze duration by only <strong><code>−28%</code> (<code>14.16 → 10.17–10.24 ms</code>, NOT <code>−50%</code>!)</strong>, unmasking a <strong><code>~5 ms</code> SM120 / <code>~3.6 ms</code> B300 (<code>8.30 − 4.65 ms</code> DMA) non-PCIe <code>nvidia-uvm</code> fault-buffer &amp; PTE-update floor</strong>!
+  </p>
+
+  <h2><span class="idx">05</span> Layer 2 Short-Kernel Dispatch: The <code>CudaGraph</code> Hardware Split &amp; <code>PrefetchAsync</code> Host-Lock Trap</h2>
+  <p>
+    Real LLM decode loops do NOT execute a single multi-second kernel — they launch thousands of sub-millisecond kernels back-to-back. Testing short-kernel bursts (<code>AB/BA × 3</code>, <code>16–24 × 256 MiB</code> pre-placed slabs, zero D2H reset confound) across <strong>5 causal fault modes × 2 launch paths (<code>SyncPerKernel</code> vs on-GPU <code>CudaGraph</code>)</strong> uncovered <strong>TWO critical hardware &amp; driver laws</strong> — including a major correction to naïve <code>cudaMemPrefetchAsync</code> remediation:
+  </p>
+
+  <figure>
+    <img src="../assets/figs/fig2_uvm_two_layer_isolation_and_cudagraph_cure.png" alt="Panel A1: Continuous in-flight heartbeat wall time frozen (%) showing 0% in same_proc/GreenCtx vs 47-56% mid-kernel CILP freezes on V1 and 0-LDG/STG V2_PureHMMA in 2 OS procs, cured to 0% by PrefetchAsync. Panel A2: Cross-card PCIe x8 to x16 preemption decomposition showing raw DMA plus ~5 ms SM120 / ~3.6 ms B300 nvidia-uvm floor. Panel B1: Log-scale GreenCtx inter-kernel gap_p99 showing hardware front-end stall under Demand Fault + CudaGraph, severe host-lock trap under PrefetchAsync SyncPerKernel (2.5-11.7 ms), and 45x-14,598x cure under PrefetchAsync + CudaGraph (0.8-57.6 us). Panel B2: Paired AB/BA x 3 throughput deltas across SyncPerKernel vs CudaGraph">
+    <figcaption><strong>Figure 2.</strong> <em>Left (A1, A2):</em> Layer 1 continuous in-flight <code>%globaltimer</code> heartbeats prove <code>0%</code> freezes in non-oversubscribed <code>same_proc</code> / <code>GreenCtx</code> vs <strong><code>47.4–55.8%</code> mid-kernel CILP preemption freezes even on zero-LDG/zero-STG <code>V2_PureHMMA</code></strong> in <code>2 OS procs</code> (<em>A1</em>); doubling PCIe Gen5 <code>x8 → x16</code> cuts <code>256 MiB</code> freeze duration only <code>−28%</code> (<code>14.16 → 10.24 ms</code>), exposing a <code>~5 ms</code> (SM120) / <code>~3.6 ms</code> (B300) non-PCIe <code>nvidia-uvm</code> fault-handler floor (<em>A2</em>). <em>Right (B1, B2):</em> Layer 2 short-kernel inference dispatch proves that (1) GPU demand faults STILL stall <code>GreenCtx CudaGraph</code> inter-kernel dispatch by <code>5.34–8.79 ms</code> with flat <code>dev_p99</code> (hardware GPU front-end stall!), (2) calling <strong><code>cudaMemPrefetchAsync</code> alone holds a process-wide user-mode CUDA driver lock</strong> that crushes <code>same_proc</code> / <code>GreenCtx</code> <code>SyncPerKernel</code> by <code>−23.6%..−95.3%</code> (<code>gap_p99 = 2.48–11.68 ms</code>), and (3) combining <strong><code>cudaMemPrefetchAsync + CudaGraph</code></strong> collapses interior gaps <code>45×–14,598×</code> straight back to <code>SOLO</code> (<code>0.8–57.6 µs</code>).</figcaption>
+  </figure>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Domain / Victim / Launch (<code>AB/BA × 3</code>)</th>
+        <th class="num"><code>SOLO</code> (<code>dev99 / gap99</code>)</th>
+        <th class="num"><code>Fault 64K</code> (<code>ΔTP%</code>, <code>dev / gap</code>)</th>
+        <th class="num"><strong><code>Prefetch H2D</code> (<code>ΔTP%</code>, <code>gap99</code>)</strong></th>
+        <th class="num"><strong><code>Prefetch D2H</code> (<code>ΔTP%</code>, <code>gap99</code>)</strong></th>
+        <th class="num"><code>CPU D2H</code></th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>SM120 <code>GreenCtx V1</code> <code>Sync</code></strong></td>
+        <td class="num"><code>1,762 GB/s</code> (<code>— / 59µs</code>)</td>
+        <td class="num"><code>−49.36%</code> (<code>gap 6,301µs</code>)</td>
+        <td class="num"><strong><code>−23.61%</code> (<code>2,483 µs</code>!)</strong></td>
+        <td class="num"><strong><code>−41.70%</code> (<code>5,766 µs</code>!)</strong></td>
+        <td class="num"><code>−0.81%</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>SM120 <code>GreenCtx V1</code> <code>Graph</code></strong></td>
+        <td class="num"><code>1,769 GB/s</code> (<code>1.11ms / 55µs</code>)</td>
+        <td class="num"><code>−45.08%</code> (<code>1.11ms / 5,336µs</code>)</td>
+        <td class="num"><strong><code>−3.65%</code> (<code>54.7 µs</code>!)</strong></td>
+        <td class="num"><strong><code>−1.18%</code> (<code>57.6 µs</code>!)</strong></td>
+        <td class="num"><code>−0.71%</code></td>
+      </tr>
+      <tr>
+        <td>SM120 <code>2_OS_proc V1</code> <code>Sync / Graph</code></td>
+        <td class="num"><code>1,948 / 1,960 GB/s</code></td>
+        <td class="num"><code>−57.4% / −57.0%</code> (<strong><code>dev 10.45ms</code></strong>)</td>
+        <td class="num"><code>−6.58% / −7.87%</code> (<code>151 / 22µs</code>)</td>
+        <td class="num"><code>−0.99% / −0.86%</code> (<code>22 / 11µs</code>)</td>
+        <td class="num"><code>−0.48%</code></td>
+      </tr>
+      <tr>
+        <td><strong>B300 <code>GreenCtx V1</code> <code>Sync</code></strong></td>
+        <td class="num"><code>6,948 GB/s</code> (<code>0.45ms / 27µs</code>)</td>
+        <td class="num"><code>−84.52%</code> (<code>0.47ms / 6,030µs</code>)</td>
+        <td class="num"><strong><code>−57.40%</code> (<code>3,035 µs</code>!)</strong></td>
+        <td class="num"><strong><code>−88.11%</code> (<code>10,748 µs</code>!)</strong></td>
+        <td class="num"><code>−0.91%</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>B300 <code>GreenCtx V1</code> <code>Graph</code></strong></td>
+        <td class="num"><code>7,067 GB/s</code> (<code>0.45ms / 19µs</code>)</td>
+        <td class="num"><code>−88.20%</code> (<code>0.46ms / 8,343µs</code>)</td>
+        <td class="num"><strong><code>−4.68%</code> (<code>19.5 µs</code>!)</strong></td>
+        <td class="num"><code>−8.96%*</code> (<strong><code>18.7 µs</code>!</strong>)</td>
+        <td class="num"><code>−0.47%</code></td>
+      </tr>
+      <tr>
+        <td><strong>B300 <code>GreenCtx V2</code> <code>Sync</code></strong></td>
+        <td class="num"><code>470.0 TF/s</code> (<code>0.17ms / 9.5µs</code>)</td>
+        <td class="num"><code>−95.67%</code> (<code>0.17ms / 9,221µs</code>)</td>
+        <td class="num"><strong><code>−59.84%</code> (<code>3,154 µs</code>!)</strong></td>
+        <td class="num"><strong><code>−95.34%</code> (<code>11,679 µs</code>!)</strong></td>
+        <td class="num"><code>−0.45%</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>B300 <code>GreenCtx V2</code> <code>Graph</code></strong></td>
+        <td class="num"><code>489.7 TF/s</code> (<code>0.17ms / 0.8µs</code>)</td>
+        <td class="num"><code>−95.48%</code> (<strong><code>0.17ms / 8,785µs</code></strong>)</td>
+        <td class="num"><strong><code>−1.97%</code> (<code>0.9 µs</code>!)</strong></td>
+        <td class="num"><code>−15.60%*</code> (<strong><code>0.8 µs</code>!</strong>)</td>
+        <td class="num"><code>−0.05%</code></td>
+      </tr>
+      <tr>
+        <td><strong>B300 <code>2_OS_proc V1</code> <code>Sync / Graph</code></strong></td>
+        <td class="num"><code>6,880 / 7,070 GB/s</code></td>
+        <td class="num"><code>−86.1% / −68.7%</code> (<strong><code>dev 8.67ms</code></strong>)</td>
+        <td class="num"><strong><code>−4.99% / −3.80%</code> (<code>49.7 / 19.9µs</code>)</strong></td>
+        <td class="num"><code>0.0% / −0.1%</code> (<code>54 / 19µs</code>)</td>
+        <td class="num"><code>+1.0%</code></td>
+      </tr>
+      <tr>
+        <td><strong>B300 <code>2_OS_proc V2</code> <code>Sync / Graph</code></strong></td>
+        <td class="num"><code>446.9 / 473.9 TF/s</code></td>
+        <td class="num"><code>−94.1% / −66.6%</code> (<strong><code>dev 8.19ms</code></strong>)</td>
+        <td class="num"><strong><code>−5.12% / −0.20%</code> (<code>30.6 / 0.8µs</code>)</strong></td>
+        <td class="num"><code>−0.1% / −0.2%</code> (<code>38 / 0.8µs</code>)</td>
+        <td class="num"><code>+1.3%</code></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <em>*(B300 <code>same_proc</code> matches <code>GreenCtx</code> identically: <code>V1 Sync</code> <code>−58.75%</code> H2D / <code>−88.17%</code> D2H → <code>Graph</code> <code>19.3 / 18.4 µs</code>; <code>V2 Sync</code> <code>−61.17%</code> H2D / <code>−95.20%</code> D2H → <code>Graph</code> <code>0.8 / 0.7 µs</code>. On B300 <code>prefetch_d2h_only</code> inside <code>same_proc</code>/<code>GreenCtx</code> <code>CudaGraph</code>, all 63 interior inter-kernel gaps drop <code>575×–14,598×</code> to <code>18.4–18.7 µs [V1] / 0.7–0.8 µs [V2]</code>; only the single <code>cudaGraphLaunch</code> API call at batch entry occasionally waits once if <code>prefetch_d2h</code> holds the driver lock at <code>t = 0</code>, explaining the non-significant <code>p = 0.36–0.40</code> average delta.)</em>
+  </p>
+
+  <div class="callout amber">
+    <div class="callout-title">Critical Red-Team Correction: Why <code>cudaMemPrefetchAsync</code> Alone Fails in <code>same_proc</code> / <code>GreenCtx</code></div>
+    <p>
+      <strong>1. The Hardware Split Inside <code>CudaGraph</code> (Zero Host API Calls During Burst):</strong> Under pure GPU demand faults (<code>fault_64k</code>), <code>GreenCtx CudaGraph</code> leaves in-flight kernel duration <code>dev_p99</code> completely flat (<code>1.11 ms</code> SM120, <code>0.46 ms</code> B300 V1, <code>0.17 ms</code> B300 V2) yet STILL stalls inter-kernel dispatch <strong>between</strong> kernels by <strong><code>5.34–8.79 ms</code></strong> (<code>−45.1%..−95.5%</code>, <code>p ≤ 2.8e-5</code>) — proving a <strong>true GPU hardware front-end / work-distributor stall</strong> inside the same VA space! By sharp contrast, <code>2_OS_proc CudaGraph</code> keeps <code>gap_p99</code> tiny (<code>5.0–209 µs</code>) while preempting <strong>inside</strong> running kernels (<code>dev_p99 = 8.19–10.45 ms</code>)!<br>
+      <strong>2. The <code>cudaMemPrefetchAsync</code> Host-Lock Trap:</strong> While <code>cudaMemPrefetchAsync</code> alone cures continuous in-flight kernels AND <code>2_OS_proc</code> short kernels (<code>−4.99%..−6.58%</code>, <code>gap_p99 = 30.6–151 µs</code>), calling <code>cudaMemPrefetchAsync(256 MiB)</code> inside <strong><code>same_proc</code> or <code>GreenCtx</code></strong> on BOTH drivers (<code>610.43.02</code> &amp; <code>580.126.09</code>) holds a <strong>process-wide user-mode CUDA driver lock</strong> that blocks every interactive <code>SyncPerKernel</code> launch for <code>2.48–3.21 ms</code> (H2D: <code>−23.6%..−61.2%</code>) and <code>5.77–11.68 ms</code> (D2H: <code>−41.7%..−95.3%</code>)!<br>
+      <strong>3. The Certified Cure:</strong> Neither <code>CudaGraph</code> alone (killed by GPU front-end demand-fault stall) nor <code>cudaMemPrefetchAsync</code> alone (killed by process-wide host driver lock) suffices in <code>same_proc</code> / <code>GreenCtx</code>. Combining <strong><code>cudaMemPrefetchAsync + CudaGraph</code></strong> eliminates BOTH bottlenecks simultaneously, cutting interior gaps <strong><code>45×–14,598×</code></strong> back to <code>SOLO</code> (<code>54.7–57.6 µs</code> SM120 V1; <code>18.4–19.5 µs</code> B300 V1; <code>0.7–0.9 µs</code> B300 V2; SM120 V2 <code>2,942 → 3.7 µs</code>)!
+    </p>
+  </div>
+
+  <h2><span class="idx">06</span> Actionable Blackwell Memory, PagedKV &amp; Multi-Tenant UVM Production Rules</h2>
+
+<pre><span class="cm">// CERTIFIED BLACKWELL GMMUv3 / VMM / UVM ENGINEERING RULES (SM120 sm_120a &amp; HGX B300 sm_103a):</span>
+
+<span class="kw">1. Respect L3 GMMU VA Ceilings (NEVER Oversize Sparse-VA Reservations!):</span>
+   • <span class="am">SM120</span>: 128 GiB chip-wide L3 (4,096 × 32 MiB) &amp; ~128 GiB random PDE0 PDC reach.
+   • <span class="hi">B300 </span>: 512 GiB/Die L3 (2 × 16,384 × 32 MiB = 1.00 TiB agg, 0 cross-die clash) &amp; <span class="hi">128 GiB/Die PDE0 PDC</span> (16 × 8 GiB).
+   • Exceeding 512 GiB/Die VA on B300 collapses 512 B gathers <span class="rd">104.8× (25.2× pJ/B)</span> and 4 KiB gathers <span class="rd">17.64× (5.19× pJ/B)</span>!
+
+<span class="kw">2. VMM Physical Chunking Law (cuMemCreate + cuMemMap):</span>
+   • Active working set <span class="hi">&lt;= 64 GiB</span> (within L2 Hub-TLB): 2 MiB chunks pay <span class="hi">0.00%</span> BW &amp; energy penalty (SM120 &amp; B300).
+   • Active working set <span class="am">&gt; 64 GiB</span> with sub-4 KiB gathers: MUST allocate <span class="hi">&gt;= 32 MiB physical chunks</span> to preserve L3-&gt;L2
+     PTE coalescing — dropping to 16 MiB or 2 MiB triggers a binary <span class="rd">-33.84% BW / +21.65% pJ/B</span> cliff (+2.8c L3-&gt;L2)!
+   • Do <span class="rd">NOT</span> rely on 512 MiB PDE1 superpages on drivers 580.126.09 (B300) or 610.43.02 (SM120) — promotion is disabled.
+
+<span class="kw">3. Two-Layer UVM Isolation &amp; Preemption Decision Matrix:</span>
+   • <span class="hi">In-flight continuous kernels</span>   : Use non-oversubscribed <span class="hi">GreenCtx</span> (0 freezes) or <span class="hi">cudaMemPrefetchAsync</span> across 2 procs.
+   • <span class="hi">Short kernels in 2 OS procs</span>    : Replace GPU demand faults with <span class="hi">cudaMemPrefetchAsync</span> (eliminates 47-57% CILP freezes;
+     SyncPerKernel alone recovers to -5..-6.6% with 31-151 us gaps, CudaGraph recovers to -0.2..-3.8%).
+   • <span class="hi">Short kernels in same_proc/GreenCtx</span>: MUST pair <span class="hi">cudaMemPrefetchAsync + CudaGraph</span>!
+     - Demand faults + CudaGraph -&gt; <span class="rd">FAILS</span> (GPU hardware front-end stalls 5.34-8.79 ms between graph kernels!)
+     - PrefetchAsync + SyncPerKernel -&gt; <span class="rd">FAILS</span> (process-wide host driver lock stalls 2.48-11.68 ms, -23.6%..-95.3%!)
+     - <span class="hi">PrefetchAsync + CudaGraph</span> -&gt; <span class="hi">CURED</span> (interior gaps drop 45x-14,598x to 0.8-57.6 us; CPU fault D2H &lt; 1%).</pre>
+
+  <h2><span class="idx">07</span> Blind Adversarial Hygiene, Corrections Log, Prior-Art Links &amp; Scope Boundaries</h2>
+  <div class="callout">
+    <div class="callout-title">Independent Cross-Card &amp; SOLO B300 Verification Matrix &amp; Honest Scope Boundaries</div>
+    <p>
+      <strong>1. Silicon, SASS &amp; Sanitizer Certification:</strong> Every number in this note comes strictly from blind, from-scratch adversarial Red-Team binaries executed on local SM120 <strong>GPU 5</strong> (cross-card vs GPU 4, PCIe Gen5 x16 <code>57.08 / 56.58 GB/s</code>, 7 binaries, <code>0</code> warnings under <code>-Wall -Wextra -Werror</code>, <code>0 LDL/STL</code>, <code>STACK:0, LOCAL:0</code>, <code>0 LDG</code> in <code>V2_PureHMMA</code>, <code>29/29</code> Rule #19 NVML windows <code>|PollW − EngW| ≤ 1.26%</code>) and SOLO dual-die <strong>HGX B300</strong> (<code>cold-face</code>, 4 flagship <code>sm_103a</code> binaries, <code>0 LDL/STL</code>, <code>HMMA=24</code>, <code>V2_HB_LDG_COUNT=0</code>, <strong><code>compute-sanitizer --tool memcheck = 0 errors</code></strong> on all 4 binaries, <code>23/27</code> &amp; <code>25/26</code> NVML windows <code>≤ 1.5%</code>, max <code>1.79%</code>, clean exit verified at <code>0 MiB / 0%</code>).<br>
+      <strong>2. Four Front-W Corrections Explicitly Applied (Zero Killed Claims Published):</strong> (i–ii) L1 uTLB granule corrected on BOTH SM120 and B300 from <code>32 MiB / 512 MiB</code> to exact <strong><code>16 MiB</code> (<code>256 MiB</code> contiguous <code>2 MiB</code>-page reach, <code>+10.00c</code>)</strong>; (iii–iv) <code>cudaMemPrefetchAsync</code> remediation corrected on BOTH SM120 and B300 to expose the process-wide host CUDA driver lock on <code>same_proc</code> / <code>GreenCtx</code> <code>SyncPerKernel</code> and certify <strong><code>cudaMemPrefetchAsync + CudaGraph</code></strong>.<br>
+      <strong>3. Prior-Art Continuity &amp; Honest Scope Boundaries:</strong> Extends <a href="b300-rf-ports-tmem-dualdie-and-pcie-tma.html">Note #011</a> (initial <code>2 MiB</code> PTE / <code>≥ 32 GiB</code> L2 TLB reach), <a href="b300-15-16-gpc-clock-stretcher-ce-l2-and-vmm.html">Note #016</a> (zero-shootdown Same-<code>1 GiB</code>-PDE VMM &amp; GreenCtx), <a href="blackwell-gigathread-pileup-tmem-cilp-and-prefill-decode-isolation.html">Note #026</a> (TMEM CILP preemption), <a href="blackwell-pdl-carveout-piling-conditional-switch-and-dispatch-physics.html">Note #030</a> (<code>76+72</code> B300 <code>ATOMG</code> die split), and <a href="blackwell-pcie-one-aperture-egress-asym-allreduce-and-nvdec-preemption.html">Note #031</a> (2-process CILP preemption). <em>Scope boundaries:</em> (a) VMM <code>32 → 16 MiB</code> penalty applies specifically above <code>64 GiB</code> at sub-<code>4 KiB</code> random gathers — <code>≥ 4 KiB</code> gathers show a <code>+0.01%</code> null result; (b) on B300 <code>same_proc</code> / <code>GreenCtx</code> <code>CudaGraph</code>, concurrent <code>prefetch_d2h</code> drops all 63 interior gaps to <code>0.7–18.7 µs</code>, while the single host <code>cudaGraphLaunch</code> call at batch entry can still wait once if D2H prefetch holds the driver lock at <code>t = 0</code>; and (c) oversubscribing SMs even inside <code>same_proc</code> (<code>188+16</code>) still invokes GR-engine preemption (<code>10.34 ms</code>, <code>49.6%</code> frozen).
+    </p>
+  </div>
+
+  <div class="post-nav">
+    <a href="../index.html">← all notes</a>
+    <a href="b300-tcgen05-ur-up-latency-y1-s12-collapse-and-physopt-superopt.html">#032 b300 tcgen05 1c–10c, [y=1, s12] trap &amp; physopt →</a>
+  </div>
+</article>
+
+<footer class="footer">
+  <div class="footer-inner">
+    <div>blackwellsmatter.com · #033 · 2026-12-22</div>
+    <div class="footer-links">
+      <a href="../index.html">notes</a>
+      <a href="../card.html?card=31">x-card</a>
+      <a href="https://github.com/kacper-daftcode/cubit">cubit</a>
+      <a href="https://github.com/kacper-daftcode/blackwell-isa">blackwell-isa</a>
+      <a href="https://github.com/kacper-daftcode/vLLM-Moet">vLLM-Moet</a>
+      <a href="mailto:kacper@daftcode.com">kacper@daftcode.com</a>
+    </div>
+  </div>
+</footer>
+<!--/email_off-->
+</body>
+</html>

@@ -1,0 +1,524 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>#038 Blackwell MUFU Early-Out Atlas, 12 Undocumented Scalar Half Ops, FlashAttention BF16x2 Flip, B300 cvt.rs Forensics &amp; 1:1 Symmetric HMMA — blackwellsmatter.com</title>
+<meta name="description" content="Blind adversarial bare-metal verification across RTX PRO 6000 (sm_120a, GPU 7, 188 SMs, 400 W TDP) and SOLO HGX B300 SXM6 AC (sm_103a, 148 SMs, 1,100 W TDP, 261 NVML windows, max |PollW-EngW| = 1.33%, compute-sanitizer memcheck = 0 errors, 0 LDL/STL spills): complete MUFU pre-LUT clock-gating floor (218.7-234.0 pJ_dyn/wop SM120, 291.4-293.5 W B300, 0.00c timing) unifying TANH |x|=8.0, EX2 |x|>=128, corrected EX2.F32 smooth linear exp=-1..-24 fixed-point right-shift decay (~2.2 W/bit, NO discrete exp=-25 cliff, plus B300 signed -23-&gt;-24 -20.83 W bus toggle), corrected 2-step SIN/COS +23-&gt;+24-&gt;+25 staircase, post-LUT -NaN/FTZ tier (+35.6..+47.4 W SM120 / +9.5..+18.4 W B300), and pow2 NULL; 40-opcode raw-SASS matrix discovering 12/12 LIVE undocumented scalar half MUFU ops (&lt;=1 ULP, hi16_zero=1) on both chips, SM120 F16x2/FFMA2 trap 715 &amp; BF16x2 FP32 alias, and B300's exclusively-EX2 doubled SFU (4.00c/14c scalar, 8.00c/18c packed, symmetric additive per-half gating p=0.946, 14/14 non-EX2 packed trap 715); CGGTY Y=1 vs fmalite separation (clearing bit 109 breaks starvation immediately; true fmalite tax is +4.0..+4.4c/MUFU) &amp; FlashAttention cross-SKU flip (SM120 PingPong +35.6% TDP / ex2.bf16x2 -3.81% -&gt; B300 FA_BF16x2_opt Serial +11.12% / -7.62% nJ); B300 hardware cvt.rs odd-lane 16-bit bit-reversal, P0 NVFP4 e2m1x4 0x00ff00ff +1.938e-3 bias bug, exact rho(k) hitting +1.000000, anti-strawman kill of the .RN speed/energy inversion (optimal zero-PRMT 2x F2FP.PACK_AB_MERGE_C ties FP8/FP6 at -15..-18% pJ_dyn and beats NVFP4 1.48x, while cvt.rs crushes SW_SR 2.67-4.55x / -67.8..-78.5% pJ_dyn), plus ptxas 13.3 scoped .reg .b8 drop bug; native FFMA2 6-read-port .reuse-miss wall (-22.86% UR vs +54.50% 0%-reuse), fair 1.012c HFMA2 TDP inversions (+29.3% BF16 / +23.7% F16), DMMA.8x8x4 (-75.2% / -87.6% pJ_dyn), 4x-throttled B300 IMMA.S8 (151.4 &lt; DP4A vs SM120 885.1 TOPS), and 1:1 per-bit symmetric B300 HMMA.16816.BF16 (p=0.631 NULL at 64b iso-BW, refuting reversed A &gt; B).">
+<link rel="stylesheet" href="../assets/style.css?v=3">
+<script src="../assets/site.js?v=3" defer></script>
+</head>
+<body>
+<!--email_off-->
+
+<header class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="../index.html">blackwellsmatter<span>.com</span></a>
+    <div class="nav-right">
+      <nav class="nav-links">
+        <a href="../index.html#posts" class="active">notes</a>
+        <a href="../index.html#tools">tools</a>
+        <a href="../card.html">cards</a>
+      </nav>
+      <div class="measured-pill"><span class="dot-live"></span>MEASURED</div>
+    </div>
+  </div>
+</header>
+
+<article class="article">
+  <div class="article-crumb"><a href="../index.html">← blackwellsmatter.com</a> / #038 · 2026-12-22</div>
+
+  <header class="article-head">
+    <div class="article-kicker">
+      <span>note #038 · mufu early-out atlas · 12 live scalar half ops · b300 cvt.rs bit-reversal &amp; .rn kill · 1:1 symmetric hmma</span>
+      <span>rtx pro 6000 sm_120a (gpu 7, 400 w) vs solo hgx b300 sm_103a (1,100 w, memcheck = 0, 0 spills) · blind adversarial audit</span>
+    </div>
+    <h1 class="article-title">Blackwell <code>MUFU</code> Early-Out Atlas, <code>12</code> Live Scalar Half Ops, FlashAttention <code>BF16x2</code> Flip, B300 <code>cvt.rs</code> Forensics &amp; <code>1:1</code> Symmetric <code>HMMA</code></h1>
+    <p class="article-sub">Independent blind adversarial verification across <code>RTX PRO 6000</code> (<code>sm_120a</code>, physical GPU 7, <code>188 SMs</code>, <code>400 W</code> TDP, CUDA <code>13.2</code>) and solo <code>HGX B300 SXM6 AC</code> (<code>sm_103a</code>, <code>148 SMs</code>, <code>1,100 W</code> TDP, CUDA <code>13.3</code>, <code>261</code> NVML windows <code>≥ 7.12 s</code>, <code>max |PollW − EngW| = 1.33%</code>, <code>compute-sanitizer memcheck = 0</code>, <code>0 LDL/STL</code> spills) · maps the universal <code>0.00c</code> pre-LUT clock-gating floor (<code>218.7–234.0 pJ_dyn/wop</code> SM120, <code>291.4–293.5 W</code> B300), unifying <code>TANH |x|=8.0</code>, <code>EX2 |x|≥128</code>, corrected <code>EX2.F32</code> linear <code>exp=−1..−24</code> right-shift decay (<code>~2.2 W/bit</code>, NO discrete <code>exp=−25</code> cliff, + B300 signed <code>−23→−24</code> <code>−20.83 W</code> bus toggle), corrected 2-step <code>SIN/COS +23→+24→+25</code> staircase, post-LUT <code>−NaN/FTZ</code> tier, and <code>pow2</code> NULL · <code>40</code>-opcode raw-SASS sweep uncovers <strong><code>12/12</code> LIVE undocumented scalar half <code>MUFU</code> ops</strong> (<code>hi16_zero=1</code>, <code>≤ 1 ULP</code>) on both chips and proves B300's doubled SFU is <strong>exclusively <code>MUFU.EX2</code></strong> (<code>4.00c/14c</code> scalar, <code>8.00c/18c</code> packed, symmetric additive per-half gating <code>p = 0.946</code>, <code>14/14</code> non-<code>EX2</code> packed trap <code>715</code>) · separates <strong>CGGTY greedy <code>Y=1</code></strong> from true <code>fmalite</code> (<code>+4.0..+4.4c/MUFU</code>) and certifies the FlashAttention cross-SKU flip (SM120 <code>PingPong +35.6%</code> TDP / <code>ex2.bf16x2 −3.81%</code> → B300 <code>FA_BF16x2_opt Serial +11.12% / −7.62% nJ</code>) · dissects B300 <code>cvt.rs</code> odd-lane 16-bit bit-reversal, the P0 NVFP4 <code>e2m1x4</code> <code>0x00ff00ff</code> <code>+1.938e−3</code> bias bug, exact <code>ρ(k) → +1.000000</code>, and <strong>KILLS</strong> the <code>cvt.rs &gt; .RN</code> speed/energy inversion (optimal zero-<code>PRMT</code> <code>2× F2FP.PACK_AB_MERGE_C</code> ties FP8/FP6 at <code>−15..−18% pJ_dyn</code> and beats NVFP4 <code>1.48×</code>, while <code>cvt.rs</code> crushes <code>SW_SR</code> <code>2.67–4.55×</code> / <code>−67.8..−78.5% pJ_dyn</code>) · certifies <code>FFMA2</code>'s 6-read-port <code>.reuse</code>-miss wall (<code>−22.86% UR</code> vs <code>+54.50%</code> 0%-<code>.reuse</code>), fair <code>1.012c</code> <code>HFMA2</code> TDP inversions (<code>+29.3% BF16 / +23.7% F16</code>), <code>DMMA.8x8x4</code> (<code>−75.2% / −87.6% pJ_dyn</code>), <code>4×</code>-throttled B300 <code>IMMA.S8</code>, and <strong><code>1:1</code> per-bit symmetric B300 <code>HMMA.16816.BF16</code></strong> (<code>p = 0.631</code> NULL at <code>64b</code> iso-BW, refuting reversed <code>A &gt; B</code>)</p>
+    <div class="telemetry-grid">
+      <div><div class="t-val em">12 Live · 2× EX2</div><div class="t-lbl">40-OP MUFU MATRIX &amp; FLOOR</div><div class="t-sub">12/12 scalar half LIVE (≤1 ULP) · B300 2× SFU EX2-only · 219–234 pJ pre-LUT</div></div>
+      <div><div class="t-val">−3.8% → +11.1%</div><div class="t-lbl">FLASHATTN BF16x2 FLIP &amp; PP</div><div class="t-sub">B300 BF16x2_opt +11.1% / −7.6% nJ · SM120 PingPong +35.6% TDP · Y=1≠fmalite</div></div>
+      <div><div class="t-val">ρ = +1.000 · 1.48×</div><div class="t-lbl">B300 CVT.RS &amp; .RN KILL</div><div class="t-sub">P0 e2m1x4 +1.938e−3 bias · Opt .RN beats FP4 1.48× · RS crushes SW_SR 4.55×</div></div>
+      <div><div class="t-val">1:1 (p=0.631) · −88%</div><div class="t-lbl">SYMMETRIC HMMA, FFMA2 &amp; DMMA</div><div class="t-sub">B300 HMMA 22 W/64b symmetric · FFMA2 6-port wall +54.5% · DMMA −75/−88% pJ</div></div>
+    </div>
+  </header>
+
+  <h2><span class="idx">01</span> The Complete SM120 vs B300 <code>MUFU</code> Early-Out Atlas &amp; Two Corrected Curves</h2>
+  <p>
+    In <a href="blackwell-a-stationary-b-streaming-transpose-and-special-value-physics.html">Note #029</a>, we pinned Blackwell's <code>MUFU.EX2</code> upper early-out comparator to <code>|x| ≥ 128.0f</code> (<code>biased_exp ≥ 0x86</code>). Sweeping all 8 transcendental ops plus FP64 helpers (<code>RCP64H</code>, <code>RSQ64H</code>) across independent per-lane <code>δ_XOR = 0.50</code> PRNG streams on two fresh physical dies — workstation <strong>SM120 GPU 7</strong> (<code>400 W</code>, <code>188 SMs</code>) and solo datacenter <strong>HGX B300</strong> (<code>1,100 W</code>, <code>148 SMs</code>, <code>2032.0 MHz</code> locked) — reveals a clean <strong>three-tier SFU power architecture</strong> shared across both Blackwell silicon generations:
+  </p>
+  <ol>
+    <li><strong>Universal Pre-LUT Clock-Gating Floor (<code>0.00c</code> Timing Change):</strong> When an input hits a pre-LUT bypass condition — <code>SUBNORM</code> on <code>RCP</code>/<code>RSQ</code>/<code>SQRT</code>/<code>LG2</code>/<code>RCP64H</code>/<code>RSQ64H</code>, <code>|x| ≥ 8.0</code> on <code>TANH.{F32,F16,BF16}</code>, <code>|x| ≥ 128.0</code> on <code>EX2.F32</code>, or <code>|x| ≥ 16.0</code> on <code>EX2.F16</code> — Blackwell gates the multi-segment polynomial LUT completely, collapsing dynamic power to an identical silicon floor (<strong><code>218.7–234.0 pJ_dyn/wop</code></strong>, <code>−44.2% to −53.2% P_dyn</code>, <code>p ≤ 0.0035</code> on SM120; <strong><code>291.4–293.5 W</code></strong>, <code>RCP −63.7%</code> / <code>RSQ −67.1%</code> on B300) with <strong>zero cycle speedup</strong> (<code>cy/wop = 8.000–8.002</code> unchanged).</li>
+    <li><strong>Post-LUT Output-Mux Tier (<code>−norm → NaN</code> &amp; <code>RCP exp+126 FTZ</code>):</strong> Negative normals producing <code>qNaN</code> on <code>RSQ</code>/<code>SQRT</code>/<code>LG2</code> and <code>RCP</code> inputs at <code>exp = +126</code> flushing their output to zero (<code>FTZ</code>) do <strong>not</strong> gate the LUT; the override mux fires <em>after</em> polynomial evaluation, leaving them <strong><code>+35.6 to +47.4 W</code> hotter</strong> than <code>SUBNORM</code> on SM120 (<code>+9.5 to +18.4 W</code> on B300).</li>
+    <li><strong>Zero <code>mant == 0</code> Power-of-2 Early-Out (<code>pow2_m0</code> NULL):</strong> Exact powers of two (<code>pow2_m0</code> vs <code>const_m1</code>) show zero measurable power reduction on either chip (<code>SM120 RCP +0.26 ± 0.80 W, p = 0.634</code>; <code>RSQ −2.35 ± 1.54 W, p = 0.118</code>; <code>B300 p = 0.241 / 0.281</code>).</li>
+  </ol>
+
+  <table>
+    <thead>
+      <tr>
+        <th><code>MUFU</code> Regime / Threshold (<code>0.00c</code> Δcyc)</th>
+        <th>Hardware Mechanism / Exact Hex Boundary</th>
+        <th class="num">SM120 (GPU 7, <code>AB/BA=3</code>, <code>t(2)</code>)</th>
+        <th class="num">B300 (<code>cold-face</code>, SOLO <code>t(2)</code>)</th>
+        <th>Verdict</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl2">
+        <td><strong>Universal <code>SUBNORM</code> Pre-LUT Floor</strong></td>
+        <td><code>RCP/RSQ/SQRT/LG2</code> + <code>RCP64H/RSQ64H</code> pre-LUT gate</td>
+        <td class="num"><strong><code>229.3–232.4 pJ</code></strong> (<code>−44..−53%</code>; <code>64H −38%</code>)</td>
+        <td class="num"><strong><code>291.4–293.5 W</code></strong> (<code>RCP −63.7%</code>, <code>RSQ −67.1%</code>)</td>
+        <td><strong>CONFIRMED</strong> (<code>p ≤ 0.0091</code>)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>TANH.{F32,F16,BF16}</code> <code>|x| = 8.0</code> Cliff</strong></td>
+        <td><code>0x41000000</code> (4-ULP jump); <code>F16/BF16</code> <code>1−1 ULP</code> plateau <code>[4.16/3.125, 8)</code></td>
+        <td class="num"><code>F32</code> <strong><code>−22.77 W</code></strong> (<code>−28.0%</code>, <code>218.7 pJ</code>); <code>F16 −16.6%</code>; <code>BF16 −10.2%</code></td>
+        <td class="num"><code>F32</code> <strong><code>−25.02 W</code></strong> (<code>p = 0.0084</code>)</td>
+        <td><strong>CONFIRMED</strong> (<code>p ≤ 0.0456</code>)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>EX2.F32</code> Upper &amp; <code>EX2.F16</code> Cliffs</strong></td>
+        <td><code>F32 |x| ≥ 128</code> (<code>0x86</code>, 1-ULP cliff); <code>F16 |x| ≥ 16.0</code> (<code>0x4C00 → +Inf</code>)</td>
+        <td class="num"><code>F32</code> <strong><code>−52.95 W</code></strong> (<code>234.0 pJ</code>, <code>p=1.2e-4</code>); <code>F16</code> <strong><code>−14.33 W</code></strong> (<code>−14.6%</code>)</td>
+        <td class="num"><code>|x| ≥ 128</code> pre-LUT floor verified</td>
+        <td><strong>CONFIRMED</strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>EX2.F32</code> Lower Ramp (<code>exp = −1..−25</code>)</strong></td>
+        <td><strong>NO discrete <code>exp=−25</code> cliff!</strong> Smooth <code>frac=(1.m)&gt;&gt;(−exp)</code> decay to <code>±0x33FFFFFF</code> (<code>exp=−24</code>)</td>
+        <td class="num"><strong><code>~2.2 W/bit</code> linear</strong> (<code>−51.4 W</code> total; <code>−24→−25</code> <code>+0.19 W, p=0.440</code>)</td>
+        <td class="num">Signed <code>±</code> catch: <code>−23→−24</code> <strong><code>−20.83 W</code></strong> (<code>−27.1%, p=0.0133</code>)</td>
+        <td><strong>CORRECTED</strong> <em>(no <code>−25</code> cliff)</em></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>SIN/COS.F32</code> Two-Step Staircase</strong></td>
+        <td><strong>2 steps across <code>+23 → +24 → +25</code></strong> (<code>+25→+26</code> NULL; <code>COS</code> still <code>308/1024</code> <code>−1.0</code> @ <code>+25</code>)</td>
+        <td class="num"><code>SIN</code> <strong><code>−15.11 / −16.64 W</code></strong>; <code>COS</code> <strong><code>−15.28 / −17.25 W</code></strong> (<code>+26 p=0.469</code>)</td>
+        <td class="num"><code>SIN</code> <strong><code>−9.56 / −8.15 W</code></strong>; <code>COS</code> <strong><code>−5.57 / −7.12 W</code></strong> (<code>+26 p≥0.13</code>)</td>
+        <td><strong>CORRECTED</strong> <em>(2-step, not 1)</em></td>
+      </tr>
+      <tr>
+        <td><strong>Post-LUT Mux: <code>RCP FTZ</code> &amp; <code>−norm → NaN</code></strong></td>
+        <td>Output mux overrides <em>after</em> LUT evaluation (vs <code>SUBNORM</code> floor)</td>
+        <td class="num"><code>RCP FTZ</code> <strong><code>+35.64 W</code></strong> (<code>+57.2%</code>); <code>RSQ/SQRT/LG2</code> <strong><code>+47.4/+46.8/+47.1 W</code></strong></td>
+        <td class="num"><code>RCP FTZ</code> <strong><code>+9.48 W</code></strong> (<code>p=0.0137</code>); <code>RSQ −NaN</code> <strong><code>+18.40 W</code></strong> (<code>p=0.0033</code>)</td>
+        <td><strong>CONFIRMED</strong></td>
+      </tr>
+      <tr>
+        <td><code>pow2_m0</code> vs <code>const_m1</code> (<code>RCP / RSQ</code>)</td>
+        <td>Tests for exact power-of-2 (<code>mant == 0</code>) shortcut</td>
+        <td class="num"><code>+0.26 W</code> (<code>p=0.634</code>) / <code>−2.35 W</code> (<code>p=0.118</code>)</td>
+        <td class="num"><code>p = 0.241</code> / <code>p = 0.281</code></td>
+        <td><strong>CONFIRMED NULL</strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="callout amber">
+    <div class="callout-title">Two Critical Atlas Corrections Caught by Blind Verification</div>
+    <p>
+      <strong>1. <code>MUFU.EX2.F32</code> Has Linear Fixed-Point Right-Shift Decay — NOT a Discrete <code>exp = −25</code> Comparator Cliff:</strong> Numerically, <code>ex2.approx.ftz.f32(±x) == 1.0f</code> holds for every float up to exact <strong><code>±0x33FFFFFF</code> (<code>exp = −24</code>, i.e., <code>|x| &lt; 2<sup>−23</sup></code>)</strong>, with the first non-<code>1.0f</code> value at <code>±0x34000000</code> (<code>exp = −23</code>) on both chips. Energetically, SM120's <code>exp = −23, −24, −25</code> are statistically flat (<code>224.3, 224.5, 224.6 pJ/wop</code>; <code>−23→−24 p = 0.988</code>; <code>−24→−25 p = 0.926 / 0.440</code>), while a full <code>exp = −1 → −4 → −8 → −12 → −16 → −20 → −24</code> ramp proves a <strong>smooth linear <code>~2.2 W/bit</code> decay</strong> across every 4-bit exponent step (<code>−5.90, −12.06, −9.99, −8.68, −8.75, −6.05 W</code>, every step <code>p ≤ 0.021</code>) as the fractional right-shifter <code>frac(x) = (1.m) &gt;&gt; (−exp)</code> zeroes out LUT-input entropy bit by bit! On B300 with <strong>signed <code>±</code> inputs</strong>, our verifier additionally caught a sharp <strong><code>−20.83 W (−27.1%, p = 0.0133)</code></strong> drop specifically at <code>exp = −23 → −24</code> (flat <code>−24 → −25, p = 0.603</code>) caused by 23-bit output-bus toggling across <code>1.0f</code> (<code>0x3f800001 ↔ 0x3f7fffff</code>) on negative inputs.<br>
+      <strong>2. <code>MUFU.SIN.F32</code> &amp; <code>COS.F32</code> Follow a Two-Step <code>+23 → +24 → +25</code> Staircase:</strong> Probing the omitted <code>exp = +24</code> bin proves that range-reduction entropy drops in <strong>two equal steps</strong> across <code>+23 → +24 → +25</code> on both SM120 (<code>SIN: 159.96 → 144.85 → 128.21 W</code>; <code>COS: 160.91 → 145.63 → 128.38 W</code>) and B300 (<code>SIN −9.56 / −8.15 W</code>; <code>COS −5.57 / −7.12 W</code>), flattening to exact NULL at <code>+25 → +26</code> (<code>SM120 −1.17 W, p = 0.469</code>; <code>B300 p ≥ 0.132</code>) even though <code>COS</code> still outputs <code>308/1024</code> <code>−1.0f</code> results at <code>exp = +25</code>.
+    </p>
+  </div>
+
+  <h2><span class="idx">02</span> The <code>40</code>-Opcode Raw-SASS <code>MUFU</code> Matrix: <code>12</code> Live Scalar Half Ops &amp; B300's Exclusively-<code>EX2</code> Doubled SFU</h2>
+  <p>
+    PTX exposes only <code>ex2</code> and <code>tanh</code> in half precision, leaving the rest of the <code>{COS, SIN, EX2, LG2, RCP, RSQ, SQRT, TANH} × {F32, F16, BF16, F16x2, BF16x2}</code> matrix hidden. Independently patching all <strong><code>40</code> raw-SASS <code>MUFU</code> encodings</strong> (plus <code>FFMA2</code> opcode <code>0x249</code> on SM120) into fresh donor cubins and executing each opcode in a <code>fork()</code>-isolated child process with passing positive controls (<code>pos = 1</code>) establishes the exact cross-SKU ISA truth table:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Raw-SASS <code>MUFU</code> Family (<code>40</code> Combinations Audited)</th>
+        <th>SM120 (<code>sm_120a</code>, GPU 7)</th>
+        <th>B300 (<code>sm_103a</code>, <code>cold-face</code>)</th>
+        <th class="num">B300 Latency / Rate</th>
+        <th class="num">B300 Throughput</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl2">
+        <td><strong><code>12</code> Undocumented Scalar Half Ops</strong><br><code>{RCP, RSQ, SQRT, LG2, SIN, COS}.{F16, BF16}</code></td>
+        <td><strong><code>12/12</code> LIVE!</strong> <code>hi16_zero = 1</code>, <code>≤ 1 ULP</code> (<code>0 ULP</code> on <code>COS/SIN</code>, <code>RCP/RSQ.F16</code>)</td>
+        <td><strong><code>12/12</code> LIVE!</strong> <code>hi16_zero = 1</code>, <code>≤ 1 ULP</code> (exact <code>0x0000</code> trig zeroes on <code>BF16</code>)</td>
+        <td class="num"><code>18.0c</code> / <code>8.00c</code><br><em>(<code>SIN/COS</code> <code>24c</code> PTX)</em></td>
+        <td class="num"><code>4,795–4,803 Ge/s</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>Scalar <code>EX2.{F32, F16, BF16}</code></strong></td>
+        <td>LIVE (<code>8.00c/wop</code>)</td>
+        <td><strong>LIVE · <code>2×</code> DOUBLED SFU!</strong></td>
+        <td class="num"><strong><code>14.000c</code> / <code>4.000c</code></strong></td>
+        <td class="num"><strong><code>9,581–9,609 Ge/s</code></strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>Packed <code>EX2.F16x2</code> (<code>0x00b00</code>) &amp; <code>EX2.BF16x2</code> (<code>0x10800</code>)</strong></td>
+        <td><code>F16x2</code>: <strong>TRAP <code>rc = 715</code></strong> · <code>BF16x2</code>: <strong>aliases FP32</strong> (<code>24/24</code> lanes!)</td>
+        <td><strong><code>2/2</code> LIVE!</strong> (<code>1 ULP</code> both halves, <strong><code>−40.5% / −38.1% pJ_dyn</code></strong> signed)</td>
+        <td class="num"><strong><code>18.000c</code> / <code>8.000c</code></strong></td>
+        <td class="num"><strong><code>9,595–9,606 Ge/s</code></strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>14</code> Non-<code>EX2</code> Packed Ops</strong><br><code>{COS, SIN, LG2, RCP, RSQ, SQRT, TANH}.{F16x2, BF16x2}</code></td>
+        <td><code>7/7 F16x2</code> (<code>0x0300</code>) + <code>FFMA2</code> (<code>0x249</code>): <strong>TRAP <code>715</code></strong>; <code>7/7 BF16x2</code>: <strong>alias FP32</strong></td>
+        <td><strong><code>14/14</code> TRAP <code>rc = 715</code>!</strong> (decode as <code>MUFU.INVALID*</code>, incl. <code>TANH.*x2</code>)</td>
+        <td class="num"><em>Illegal</em></td>
+        <td class="num"><em>Traps <code>715</code></em></td>
+      </tr>
+      <tr>
+        <td>Scalar <code>TANH.{F32,F16,BF16}</code>, <code>RCP/RSQ/SQRT/LG2.F32</code>, <code>RCP64H/RSQ64H</code></td>
+        <td>LIVE (<code>8.00c/wop</code>)</td>
+        <td>LIVE — <strong>NOT doubled!</strong></td>
+        <td class="num"><code>18.000c</code> / <code>8.000–8.005c</code></td>
+        <td class="num"><code>4,795–4,803 Ge/s</code></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    Two microarchitectural consequences stand out on B300. First, B300's doubled SFU throughput is <strong>exclusively wired to <code>MUFU.EX2</code></strong> (<code>14c</code> latency / <code>4.00c/wop</code> scalar; <code>18c</code> / <code>8.00c/wop</code> packed <code>BF16x2</code> &amp; <code>F16x2</code>, matching scalar <code>EX2</code> at <code>9.60 Telem/s</code>), while all 7 other transcendental ops plus <code>RCP64H/RSQ64H</code> remain locked at <code>18c / 8.00c/wop</code> (<code>4.80 Telem/s</code>) — a dedicated FlashAttention softmax hardware specialization. Second, packed <code>MUFU.EX2.BF16x2</code> cuts dynamic energy by <strong><code>−40.48%</code> (<code>5.761</code> vs <code>9.678 pJ_dyn/elem</code>, <code>p = 0.00006</code>)</strong> on full signed <code>±[1, 4)</code> inputs (<code>EX2.F16x2</code>: <strong><code>−38.06%, p = 0.00135</code></strong>; rising to <code>−55.5%</code> on positive-only <code>[1, 2)</code> inputs), and a swapped-seed mirror test proves <strong>exact symmetric additive per-half clock-gating</strong>: gating only the low half <code>(e, n)</code> saves <strong><code>−7.91 W (−14.3%, p = 0.0164)</code></strong>, gating only the high half <code>(n, e)</code> saves <strong><code>−8.02 W (−14.5%, p = 0.0194)</code></strong> — an exact <strong><code>+0.11 W (p = 0.946)</code> symmetry match</strong> — while gating both halves <code>(e, e)</code> saves <strong><code>−18.64 W (−33.7%, p = 0.0110)</code></strong>! Note also that raw scalar half <code>MUFU.SIN</code> and <code>MUFU.COS</code> operate in turns (<code>2πx</code>) and cleanly zero the upper 16 destination bits (<code>hi16_zero = 1</code>) even when fed <code>0xBEEF</code>/<code>0xCAFE</code> upper-half payloads.
+  </p>
+
+  <figure>
+    <img src="../assets/figs/fig1_mufu_early_out_atlas_and_ex2_bf16x2_flip.png" alt="Four-panel Blackwell MUFU atlas and FlashAttention cross-SKU flip: Panel A1 compares SM120 vs B300 pre-LUT early-out drops against post-LUT -NaN/FTZ and pow2 NULL; Panel A2a shows EX2.F32 linear ~2.2 W/bit right-shift decay with no exp=-25 cliff; Panel A2b shows the 2-step SIN/COS +23->+24->+25 staircase; Panel B1a shows B300 exclusively-EX2 2x SFU throughput; Panel B1b shows exact symmetric per-half EX2.BF16x2 gating (p=0.946); Panel B2 shows the FlashAttention cross-SKU flip from SM120 ex2.bf16x2 -3.8% to B300 BF16x2_opt Serial +11.1% / -7.6% nJ alongside SM120 PingPong +35.6% TDP">
+    <figcaption><strong>Figure 1.</strong> <em>Left (A1, A2a, A2b):</em> Complete SM120 (GPU 7) vs B300 (<code>cold-face</code>) <code>MUFU</code> power atlas separating the universal <code>0.00c</code> pre-LUT clock-gating floor (<code>218.7–234.0 pJ_dyn/wop</code> SM120, <code>291.4–293.5 W</code> B300) from the hotter post-LUT output-mux tier (<code>RCP FTZ</code>, <code>−norm→NaN</code>) and <code>pow2_m0</code> NULL, alongside our two corrected curves: <code>EX2.F32</code> smooth linear fixed-point right-shift decay across <code>exp = −1..−24</code> (<code>~2.2 W/bit</code>, zero <code>exp=−25</code> cliff) plus B300's signed <code>−23→−24</code> <code>−20.8 W</code> output-bus toggle catch, and the symmetric 2-step <code>SIN/COS</code> <code>+23→+24→+25</code> staircase. <em>Right (B1a, B1b, B2):</em> B300's exclusively-<code>EX2</code> doubled SFU (<code>9.61</code> vs <code>4.80 Telem/s</code>), exact symmetric additive per-half clock-gating on <code>EX2.BF16x2</code> (<code>Δ = +0.11 W, p = 0.946</code>), and the FlashAttention tile cross-SKU flip where <code>ex2.bf16x2</code> turns from a <code>−3.81% / +7.11% nJ</code> regression on SM120 into the <strong><code>+11.12% / −7.62% nJ</code> overall winner</strong> on B300 while SM120 wins via <code>HMMA + MUFU</code> Ping-Pong (<code>+35.58%</code> TDP / <code>−24.39% nJ</code>).</figcaption>
+  </figure>
+
+  <h2><span class="idx">03</span> Separating CGGTY Greedy Starvation (<code>Y=1</code>) from True <code>fmalite</code> &amp; The FlashAttention Flip</h2>
+  <p>
+    Intra-warp FP32+SFU contention is real and immune to early-out clock-gating: on SM120 GPU 7 (<code>8.38c</code> base <code>8 FFMA</code>, <code>8.00c</code> base <code>1 MUFU</code>), interleaving <code>8 FFMA + 1 MUFU</code> takes <strong><code>12.77c</code></strong> (<strong><code>+4.39c / +52.4%</code></strong> over <code>FFMA</code> base; <code>16 FFMA + 1 MUFU = 20.76c</code>, <code>+4.00c</code>), and feeding <code>EX2 ≥ 128</code>, <code>TANH ≥ 8</code>, <code>RCP SUBNORM</code>, or <code>RSQ −NaN</code> leaves execution locked at exact <strong><code>12.77c</code> (<code>0.00c</code> bypass)</strong>.
+  </p>
+  <p>
+    <strong>Major Adversarial Catch — Cross-Warp Starvation Is CGGTY <code>Y=1</code>, NOT <code>fmalite</code> Arbitration:</strong> Under default <code>ptxas</code> output, co-running <code>2w FFMA + 2w MUFU</code> on an SMSP 100%-serializes <code>MUFU</code> (<code>134.25c / 262.40c</code>). It is tempting to blame <code>fmalite</code> pipe preemption — but auditing the SASS caught that every inner-loop <code>FFMA</code> carries <strong><code>stall = 1, bit 109 (Y) = 1</code> (CGGTY greedy / no-yield)</strong>, while <code>MUFU</code>'s counter carries <code>Y = 0</code>! Running smoking-gun controls with <strong>zero <code>fmalite</code> hazard</strong> proved that greedy <code>FFMA(Y=1, s=1)</code> identically 100%-starves <code>HMMA</code> (<code>272.07c</code>), <code>LDS.128</code> (<code>295.32c</code>), <code>IADD3</code> (<code>201.19c</code>), and even an <strong>idle warp</strong> jumping straight to <code>clock64()</code> (<code>84.02c</code> vs <code>0.44c</code> once patched to <code>Y = 0</code>)!
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Cross-Warp Control (SM120 GPU 7, <code>4 warps/SMSP</code>, <code>128 c/it</code> ideal)</th>
+        <th class="num">Role A (<code>c/it</code>)</th>
+        <th class="num">Role B (<code>c/it</code>)</th>
+        <th>Causal Diagnosis</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>2w FFMA(Y=1, s=1)</code> + <em>idle warp</em> → patched <strong><code>Y=0</code></strong></td>
+        <td class="num"><code>134.17</code> → <code>148.16</code></td>
+        <td class="num"><strong><code>84.02</code> → <code>0.44</code></strong></td>
+        <td>Even an <strong>idle warp</strong> is starved <code>84c/it</code> under <code>Y=1</code>; clearing bit 109 cures it!</td>
+      </tr>
+      <tr class="hl">
+        <td><strong><code>2w FFMA(Y=1, s=1)</code> + <code>2w HMMA</code> / <code>LDS.128</code> / <code>IADD3</code></strong></td>
+        <td class="num"><code>134.1–134.3</code></td>
+        <td class="num"><strong><code>272.1 / 295.3 / 201.2</code></strong></td>
+        <td><strong>ZERO <code>fmalite</code> hazard, yet 100%-starved identically to <code>MUFU</code> (<code>262.4c</code>)!</strong></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>1w FFMA(Y=0, s=1)</code> + <code>1w MUFU</code></strong> <em>(raw-SASS bit-109 patch)</em></td>
+        <td class="num"><code>153.71</code> <em>(was 77.2)</em></td>
+        <td class="num"><strong><code>89.42</code></strong> <em>(was 146.1)</em></td>
+        <td><strong>Starvation BROKEN!</strong> <code>MUFU</code> finishes <code>64c</code> <em>ahead</em> of <code>FFMA</code>!</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>1w FFMA(Y=0, s=1)</code> + <code>3w MUFU</code></strong> <em>(raw-SASS bit-109 patch)</em></td>
+        <td class="num"><code>177.31</code> <em>(was 77.6)</em></td>
+        <td class="num"><strong><code>199.84</code></strong> <em>(was 255.5)</em></td>
+        <td>All 3 <code>MUFU</code> warps hit <strong><code>96.1%</code> peak</strong> (<code>192c</code> ideal); <code>FFMA</code> pays true <strong><code>+4.16c/MUFU</code></strong>!</td>
+      </tr>
+      <tr>
+        <td><code>2w FFMA(Y=0, s=2)</code> + <code>2w HMMA</code> vs <code>2w MUFU</code></td>
+        <td class="num"><code>223.2 / 153.9</code></td>
+        <td class="num"><code>225.2</code> / <code>250.2</code></td>
+        <td>Secondary <code>fmalite</code> pressure only at 100% 2-warp FP32 saturation (<code>s=2</code>)</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>2w FFMA(Y=0, s=3)</code> + <code>2w MUFU</code></strong> <em>(33% open issue slots)</em></td>
+        <td class="num"><code>239.24</code></td>
+        <td class="num"><strong><code>135.49</code></strong></td>
+        <td><code>MUFU</code> immediately hits <strong><code>94.5%</code> peak</strong> (finishing <code>104c</code> ahead of <code>FFMA</code>)!</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>2w HMMA + 2w MUFU</code></strong> (<code>s01/s23</code> &amp; <code>s23/s01</code> slot orders)</td>
+        <td class="num"><code>128.31 / 131.12</code></td>
+        <td class="num"><strong><code>128.55 / 133.37</code></strong></td>
+        <td><strong><code>96.2%–99.8%</code> cross-warp <code>HMMA ‖ MUFU</code> concurrency CONFIRMED!</strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    Patching <code>130</code> <code>FFMA</code> <code>Y=1→0</code> flags on B300 reproduces the exact same CGGTY cure (<code>1w FFMA + 1w/3w EX2</code>: <code>224.1 → 170.1</code>, <code>229.5 → 175.1 c/it</code>; <code>2w FFMA + 2w HMMA</code>: <code>326.0 → 303.3</code>), and B300's native <code>2w FFMA2(Y=1)</code> naturally avoids starving <code>EX2</code> (<code>172.6 c/it</code>) because <code>FFMA2</code> issues at <code>2c/wop</code>. True <code>fmalite</code> interference is therefore strictly a <strong><code>+4.0 to +4.4c/MUFU</code> FP32-pipe slot tax</strong> — not unconditional cross-warp preemption.
+  </p>
+  <p>
+    <strong>FlashAttention Tile Cross-SKU Flip (<code>0 LDL/STL</code>, Exact <code>8 HMMA</code>):</strong> Putting <code>MUFU</code> early-out, doubled <code>EX2</code>, and <code>HMMA ‖ MUFU</code> overlap into a zero-spill FlashAttention tile loop produces an opposite winning strategy on workstation vs datacenter Blackwell:
+  </p>
+  <ul>
+    <li><strong>SM120 (GPU 7, <code>400 W</code> TDP, <code>8 HMMA + 17 MUFU.EX2</code>):</strong> An explicit anti-strawman <code>Serial_Decoupled</code> control confirmed <code>ptxas</code> already decouples FMAs in <code>Serial_Interleaved</code> (<code>−0.33%, p = 0.398</code>). Genuine <code>HMMA ‖ MUFU</code> <strong><code>PingPong + Early256</code></strong> delivers <strong><code>+50.16%</code> iso-clock (<code>p &lt; 1e−5</code>)</strong>, <strong><code>+35.58%</code> at <code>400 W</code> TDP (<code>4.896 → 6.638 Gtiles/s, p = 0.00093</code>)</strong>, and <strong><code>−24.39%</code> total energy (<code>79.25 → 59.92 nJ/tile, p = 0.00026</code>)</strong>. Causal <code>−256</code> early-out alone adds <strong><code>+7.48%</code> TDP throughput (<code>+154.5 MHz, p = 0.00021</code>)</strong> and <code>−7.82%</code> energy (<code>p = 0.00295</code>) on top of <code>PingPong</code>, while <strong><code>ex2.bf16x2</code> regresses <code>−3.81%</code> TDP (<code>p = 0.0197</code>) and <code>+7.11%</code> energy (<code>p = 0.00109</code>)</strong>.</li>
+    <li><strong>B300 (<code>cold-face</code>, <code>148 SMs</code> locked to <code>1903.5–1905.0 MHz</code> = <code>15/16</code> TC stretcher, <code>4-QK<sup>T</sup> + 4-PV</code>):</strong> B300's native packed <code>EX2.BF16x2</code> (<code>2×</code> SFU + <code>−40.5% pJ_dyn</code>) <strong>FLIPS SM120's regression into the #1 overall winner</strong> — <strong><code>FA_BF16x2_opt_Serial</code> gains <code>+11.12%</code> throughput (<code>7.730 → 8.590 Gtiles/s, p &lt; 1e−5</code>) and cuts total energy <code>−7.62%</code> (<code>82.12 → 75.86 nJ/tile, p = 0.00074</code>)</strong>! Causal <code>−256</code> saves <code>−8.55 W (p = 0.0037)</code> on <code>F32_Serial</code> (<code>−7.84 W, p = 0.0188</code> on <code>F32_Overlap</code>), whereas unsynchronized <code>2w/SMSP</code> <code>PingPong</code> exhibits a <strong><code>7.96%</code> bimodal straggler spread (<code>274.8..296.6 cy</code>)</strong>, leaving both <code>F32_PingPong</code> (<code>−1.66%</code>) and <code>BF16x2_PingPong</code> (<code>−2.29%</code>) behind <code>FA_BF16x2_opt_Serial</code>.</li>
+  </ul>
+
+  <h2><span class="idx">04</span> B300 Hardware <code>cvt.rs</code> Forensics: Odd-Lane Bit-Reversal, P0 NVFP4 Bias Bug &amp; Killing the <code>.RN</code> Inversion</h2>
+  <p>
+    B300 (<code>sm_103a</code>) implements native hardware stochastic rounding (<code>cvt.rs</code> → chained <code>F2FP.*.PACK_AB_MERGE_C.RS</code>) across all 7 low-precision formats (<code>e4m3x4</code>, <code>e5m2x4</code>, <code>e3m2x4</code>, <code>e2m3x4</code>, <code>e2m1x4</code>, <code>bf16x2</code>, <code>f16x2</code>) with <code>.satfinite</code>/<code>.relu</code>, exact <code>norm == subnorm</code> parity (<code>7/7</code>), exact <code>65,536/65,536</code> sign-magnitude symmetry (<code>7/7</code>), zero cross-lane leaks, and exact truncation (<code>m3..m0</code> E4M3/E2M3, <code>m4..m0</code> E5M2/E3M2, <code>m5..m0</code> E2M1). However, exhaustive 1-to-1 <code>rbits[b] → m[k]</code> wire mapping uncovered <strong>two subtle RTL quirks with immediate P0 training consequences</strong>:
+  </p>
+  <ol>
+    <li><strong>Exact 16-Bit Bit-Reversal on Odd Lanes <code>(1, 3)</code> &amp; Exact Correlation <code>ρ(k) → +1.000000</code>:</strong> Across all 5 four-lane formats, even lanes <code>(0, 2)</code> read <code>rbits[15:0]</code> in forward bit order, while odd lanes <code>(1, 3)</code> read the <strong>bit-reversed <code>bitrev16(rbits[15:0])</code></strong>! For values whose sub-ULP rounding fraction is <code>p = 2<sup>−k</sup></code>, lanes remain uncorrelated for <code>k ≤ 8</code> (disjoint 8-bit halves), then overlap on <code>k − 8</code> middle bits for <code>k = 9..16</code>, following the exact finite-<code>p</code> correlation law
+      <strong><code>ρ(k) = (2<sup>k−16</sup> − 2<sup>−k</sup>) / (1 − 2<sup>−k</sup>)</code></strong> — verified to <strong><code>6/6</code> decimal places</strong> on both <code>e2m1x4</code> and <code>e4m3x4</code> (<code>k=9: +0.005871</code>, <code>k=13: +0.124893</code>, <code>k=14: +0.249954</code>, <code>k=15: +0.499985</code>) and hitting <strong>exact <code>+1.000000</code> at <code>k = 16</code></strong> (<code>1+2<sup>−17</sup></code> on <code>e2m1x4</code>, <code>1+2<sup>−19</sup></code> on <code>e4m3x4</code>)!</li>
+    <li><strong>P0 NVFP4 <code>e2m1x4</code> Non-Contiguous <code>0x00ff00ff</code> / <code>0xff00ff00</code> Bias Bug:</strong> Because <code>F2FP.E2M1</code> uses an 8-bit shift-and-merge pipeline (<code>Rd = (Rc &lt;&lt; 8) | byte_out</code>), it shifts <code>rbits</code> left by 8 bits per instruction — creating non-contiguous <code>0x00ff00ff</code> / <code>0xff00ff00</code> byte masks <em>and</em> leaving residual <code>rbits[15:0]</code> in <code>R_out[31:16]</code> (forcing <code>ptxas</code> to emit a trailing <code>2c</code> <code>LOP3.LUT 0xffff</code> mask). Any kernel replicating a 16-bit PRNG word as <code>(r16 &lt;&lt; 16) | r16</code> collapses the odd/even masks and injects severe deterministic bias: <strong><code>+1.938e−3</code></strong> on <code>1+2<sup>−16</sup></code> (vs <code>0.000e+00</code> fixed with full 32-bit <code>rbits</code>), <strong><code>+1.945e−3</code></strong> on <code>1+2<sup>−17</sup></code>, <strong><code>−1.302e−3</code></strong> on <code>1/3</code>, and <strong><code>+2.939e−3</code></strong> on <code>π</code>!</li>
+  </ol>
+
+  <div class="callout amber">
+    <div class="callout-title">KILLED Claim (Anti-Strawman Audit) — Hardware <code>cvt.rs</code> Is NOT Faster or Lower-Energy Than Optimal <code>.RN</code>!</div>
+    <p>
+      An initial naive baseline had claimed <code>cvt.rs</code> was <code>1.50×–1.71×</code> faster and lower-energy than hardware <code>cvt.rn</code> — a textbook strawman caused by splitting <code>cvt.rn</code> in a way that prevented <code>ptxas</code> from fusing <code>2× cvt.rn.satfinite.e*x2</code> + <code>mov.b32</code> into <code>sm_103a</code>'s native <strong><code>F2FP.SATFINITE.*.F32.PACK_AB_MERGE_C</code> (without <code>.RS</code>)</strong>, forcing extraneous <code>PRMT</code>/<code>LOP3</code> ops (<code>6.03–10.03c</code>)! Compiling standard CUDA C++ (<code>__nv_fp8x4_e4m3</code>, <code>__nv_fp6x4_e3m2</code>) or clean atomic PTX emits <strong><code>2× F2FP.*.PACK_AB_MERGE_C</code> with ZERO <code>PRMT</code> and ZERO <code>LOP3</code> (<code>0/192</code> bit mismatches)</strong> — completely killing the <code>.RN</code> inversion while confirming <code>cvt.rs</code>'s massive victory over optimal software SR (<code>SW_SR</code>)!
+    </p>
+  </div>
+
+<pre><span class="cm">// B300 sm_103a optimal zero-PRMT, zero-LOP3 .RN fusion (verified bit-exact 0/192, 0 spills):</span>
+<span class="hi">F2FP.SATFINITE.E4M3.F32.PACK_AB_MERGE_C</span> R10, R11, R10, RZ ;
+<span class="hi">F2FP.SATFINITE.E4M3.F32.PACK_AB_MERGE_C</span> R9,  R9,  R8,  R10 ;   <span class="cm">/* 4.002 c/wop, exact 1.000x tie w/ .RS, -15.4% pJ_dyn! */</span>
+
+<span class="hi">F2FP.SATFINITE.E2M1.F32.PACK_AB_MERGE_C</span> R7,  R9,  R10, RZ ;
+<span class="hi">F2FP.SATFINITE.E2M1.F32.PACK_AB_MERGE_C</span> R11, R11, R4,  R7 ;    <span class="cm">/* 4.044 c/wop — 1.48x FASTER than cvt.rs (6.003c w/ LOP3)! */</span></pre>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Format</th>
+        <th>Kernel (<code>0 LDL/STL</code>, <code>42</code> SOLO NVML windows, <code>max|P−E|=0.33%</code>)</th>
+        <th class="num"><code>cy/wop</code></th>
+        <th class="num"><code>Gelem/s</code></th>
+        <th class="num"><code>EngW</code></th>
+        <th class="num"><code>pJ_dyn/el</code></th>
+        <th class="num"><code>pJ_tot/el</code></th>
+        <th>Certified Paired Verdict (<code>t(2)</code>)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="hl2">
+        <td><strong>E4M3x4</strong></td>
+        <td><strong><code>RN_e4m3x4_OPT</code></strong> (<code>2× F2FP.RN</code>, <code>0 PRMT</code>)</td>
+        <td class="num"><strong><code>4.002</code></strong></td>
+        <td class="num"><strong><code>38,398.0</code></strong></td>
+        <td class="num"><strong><code>449.75 W</code></strong></td>
+        <td class="num"><strong><code>4.332</code></strong></td>
+        <td class="num"><strong><code>11.713</code></strong></td>
+        <td><strong>WINS energy at exact <code>1.000×</code> speed tie!</strong></td>
+      </tr>
+      <tr>
+        <td>E4M3x4</td>
+        <td><code>RS_e4m3x4</code> (<code>2× F2FP.RS</code>)</td>
+        <td class="num"><code>4.003</code></td>
+        <td class="num"><code>38,396.5</code></td>
+        <td class="num"><code>480.43 W</code></td>
+        <td class="num"><code>5.121</code></td>
+        <td class="num"><code>12.512</code></td>
+        <td><code>+18.21% pJ_dyn (p=0.00042)</code> vs <code>OPT .RN</code>; <strong><code>4.55× / −78.5%</code> vs <code>SW_SR</code>!</strong></td>
+      </tr>
+      <tr>
+        <td>E4M3x4</td>
+        <td><code>RN_PRMT</code> (strawman) / <code>SW_SR_e4m3x4</code></td>
+        <td class="num"><code>10.00 / 18.21</code></td>
+        <td class="num"><code>15,367 / 8,431</code></td>
+        <td class="num"><code>404.7 / 485.7 W</code></td>
+        <td class="num"><code>7.956 / 23.854</code></td>
+        <td class="num"><code>26.34 / 57.61</code></td>
+        <td><code>RS</code> crushes <code>SW_SR</code> (<code>p = 0.00001</code>)</td>
+      </tr>
+      <tr>
+        <td><strong>E5M2x4</strong></td>
+        <td><code>RS_e5m2x4</code> vs <strong><code>RN_e5m2x4_OPT</code></strong></td>
+        <td class="num"><code>4.000</code> vs <strong><code>4.003</code></strong></td>
+        <td class="num"><code>38,394</code> vs <strong><code>38,397</code></strong></td>
+        <td class="num"><code>474.2</code> vs <strong><code>449.1 W</code></strong></td>
+        <td class="num"><code>4.941</code> vs <strong><code>4.302</code></strong></td>
+        <td class="num"><code>12.35</code> vs <strong><code>11.70</code></strong></td>
+        <td><code>1.000×</code> tie (<code>e3m2/e2m3</code> too); <code>RS +14.86% pJ_dyn (p=0.00010)</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong>E2M1x4</strong></td>
+        <td><strong><code>RN_e2m1x4_OPT</code></strong> (<code>2× F2FP.RN</code>, <code>0 PRMT</code>, <code>0 LOP3</code>)</td>
+        <td class="num"><strong><code>4.044</code></strong></td>
+        <td class="num"><strong><code>37,770.8</code></strong></td>
+        <td class="num"><strong><code>425.46 W</code></strong></td>
+        <td class="num"><strong><code>3.760</code></strong></td>
+        <td class="num"><strong><code>11.264</code></strong></td>
+        <td><strong><code>1.48×</code> FASTER than <code>RS_pure</code> (<code>1.23×</code> vs <code>RS_x8</code>)!</strong></td>
+      </tr>
+      <tr class="hl">
+        <td><strong>E2M1x4</strong></td>
+        <td><code>RS_e2m1x4_pure</code> / <code>RS_e2m1x8_opt</code></td>
+        <td class="num"><code>6.003 / 5.002</code></td>
+        <td class="num"><code>25,603 / 30,713</code></td>
+        <td class="num"><code>448.2 / 487.0 W</code></td>
+        <td class="num"><code>6.411 / 6.564</code></td>
+        <td class="num"><code>17.51 / 15.86</code></td>
+        <td><strong><code>+70.51% pJ_dyn (p=9e-5)</code> vs <code>OPT .RN</code></strong>; <strong><code>2.74× / −71.9%</code> vs <code>SW_SR</code></strong></td>
+      </tr>
+      <tr>
+        <td>E2M1x8</td>
+        <td><code>SW_SR_e2m1x8</code></td>
+        <td class="num"><code>16.430</code></td>
+        <td class="num"><code>9,353.9</code></td>
+        <td class="num"><code>498.59 W</code></td>
+        <td class="num"><code>22.805</code></td>
+        <td class="num"><code>53.303</code></td>
+        <td><code>RS_x8_opt</code> beats <code>SW_SR</code> by <strong><code>3.28×</code></strong> (<code>p = 0.00002</code>)</td>
+      </tr>
+      <tr>
+        <td><strong>BF16x2</strong></td>
+        <td><code>RS_bf16x2</code> / <strong><code>RN_bf16x2</code></strong> / <code>SW_SR</code></td>
+        <td class="num"><code>2.25 / 2.00 / 6.00</code></td>
+        <td class="num"><code>34.2 / 38.4 / 12.8 Te/s</code></td>
+        <td class="num"><code>452 / 429 / 481 W</code></td>
+        <td class="num"><code>4.92 / 3.78 / 15.29</code></td>
+        <td class="num"><code>13.2 / 11.2 / 37.6</code></td>
+        <td><code>RS +30.2% pJ_dyn</code> vs <code>RN</code>; <strong><code>2.67× / −67.8%</code> vs <code>SW_SR</code></strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    <em>Bonus <code>ptxas V13.3.73</code> Compiler Bug Discovered During Audit:</em> Reusing identical <code>.reg .b8 x0..x3</code> names across multiple scoped inline-asm <code>cvt.rn.satfinite.e2m1x2.f32</code> blocks inside a loop causes <code>ptxas -O1/-O2/-O3</code> to silently drop all 8 float source registers and emit <code>R0, R0</code> / <code>R1, R1</code>! Always uniquely name scoped PTX registers via <code>%=</code> and place operand updates at loop bottom.
+  </p>
+
+  <figure>
+    <img src="../assets/figs/fig2_b300_cvt_rs_bit_reversal_and_legacy_mma.png" alt="Four-panel B300 cvt.rs and legacy MMA/ALU forensics: Panel A1 plots the exact rho(k) correlation curve matching 6/6 decimal places and hitting +1.000000 at k=16 with inset boxes for 16-bit odd-lane bit-reversal and the P0 NVFP4 0x00ff00ff +1.938e-3 bias bug; Panels A2a and A2b show optimal zero-PRMT .RN tying FP8 and beating NVFP4 1.48x on throughput while winning energy across all formats, while HW cvt.rs crushes SW_SR 2.67-4.55x and -67.8 to -78.5% pJ_dyn; Panel B1 compares dynamic energy deltas for B300 FFMA2 6-port .reuse wall, fair 1.012c HFMA2, DMMA -75.2%/-87.6%, and 4x-throttled B300 IMMA.S8; Panel B2 proves B300 HMMA.16816.BF16 is 1:1 per-bit symmetric at ~22 W/64b with 64b iso-BW AhalfB0 vs A0B1 = -0.95 W, p = 0.631 EXACT NULL">
+    <figcaption><strong>Figure 2.</strong> <em>Left (A1, A2a, A2b):</em> B300 hardware <code>cvt.rs</code> odd-lane 16-bit bit-reversal produces exact adjacent-lane correlation <code>ρ(k) = (2<sup>k−16</sup> − 2<sup>−k</sup>)/(1 − 2<sup>−k</sup>)</code> matching B300 measurements to 6/6 decimals and hitting <strong><code>+1.000000</code> at <code>k = 16</code></strong>, alongside the P0 NVFP4 <code>e2m1x4</code> <code>(r16&lt;&lt;16)|r16</code> bias bug (<code>+1.938e−3</code>). Bottom-left anti-strawman certification kills the <code>.RN</code> inversion (optimal zero-<code>PRMT</code> <code>.RN</code> ties FP8 at <code>−15..−18% pJ_dyn</code> and beats NVFP4 <strong><code>1.48×</code></strong> / <code>−41.4% pJ_dyn</code>) while certifying <code>cvt.rs</code>'s <strong><code>2.67–4.55×</code> / <code>−67.8..−78.5% pJ_dyn</code></strong> victory over optimal <code>SW_SR</code>. <em>Right (B1, B2):</em> Dynamic energy laws for B300 <code>FFMA2</code>'s 6-read-port <code>.reuse</code>-miss wall (<code>−22.9% UR</code> vs <code>+54.5%</code> 0%-<code>.reuse</code>), fair <code>1.012c</code> <code>HFMA2</code>, <code>DMMA.8x8x4</code> (<code>−75.2% / −87.6%</code>), and <code>4×</code>-throttled B300 <code>IMMA.S8</code>, plus our <code>64b</code> iso-bit-bandwidth smoking-gun proof that B300 <code>HMMA.16816.BF16</code> is <strong><code>1:1</code> per-bit symmetric (<code>AhalfB0 vs A0B1: p = 0.631</code> EXACT NULL)</strong> rather than reversed <code>A &gt; B</code>.</figcaption>
+  </figure>
+
+  <h2><span class="idx">05</span> <code>FFMA2</code> 6-Port <code>.reuse</code> Wall, Fair <code>HFMA2</code>, <code>DMMA</code>, <code>IMMA.S8</code> &amp; <code>1:1</code> Symmetric B300 <code>HMMA</code></h2>
+  <p>
+    Auditing native <code>FFMA2</code>, half-precision <code>HFMA2</code>, and legacy warp-level MMAs across both chips (<code>0 LDL/STL</code>, bit-exact numerics) established four production silicon laws and corrected two subtle misattributions:
+  </p>
+  <ul>
+    <li><strong>B300 <code>FFMA2</code> 3-Point Energy Law Is a <code>6-Read-Port .reuse-Miss Wall</code> (NOT RF Bank Conflict):</strong> Native <code>FFMA2</code> (<code>64/64</code> bit-exact on B300; traps <code>rc = 715</code> on SM120) with uniform operand <code>FFMA2_UR_live</code> (<code>2.001c</code>, <code>76.76 TF</code>, <code>566.6 W</code>, <strong><code>3.656 pJ_dyn/FLOP</code></strong>) beats fair <code>1.012c</code> <code>FFMA_256u_live</code> (<code>75.95 TF</code>, <code>647.2 W</code>, <code>4.739 pJ_dyn</code>) by <strong><code>−22.86% pJ_dyn (p = 0.00002, −80.6 W)</code></strong> and <code>−13.38% pJ_tot (p = 0.00003)</code>. At 0% <code>.reuse</code> (<code>FFMA2_0pct_reuse</code> &amp; <code>FFMA2_128u_bankcf</code>), throughput slams into <code>sm_103a</code>'s exact <strong><code>3.002 c/wop</code> (<code>51.19 TF, −33.3%</code>) 6-read-port <code>.reuse</code>-miss wall</strong> (bank-alignment-independent, per <a href="blackwell-rf-banking-zero-snoop-rfc-urf-quads-and-ffma2.html">Note #024</a>) yet burns <code>575.4 W</code> (<code>+8.8 W</code> hotter than <code>FFMA2_UR</code> at <code>−33.3%</code> FLOP/s!) → <strong><code>5.648 pJ_dyn/FLOP (+54.50% worse than UR, p = 0.00039</code>; <code>+22.19%</code> worse than <code>2.211c reuse</code>, <code>p = 0.00629</code>)</strong>.</li>
+    <li><strong>Fair <code>1.012c</code> Non-Converging <code>FFMA</code> Refines SM120 <code>HFMA2</code> TDP Inversion to <code>+29.3% / +23.7%</code>:</strong> Replacing an unfair <code>1.171 c/wop</code> 32-unroll fixed-point converging <code>FFMA</code> baseline (which inflated SM120's gain to <code>+38.1%</code>) with a fair <strong><code>1.012 c/wop</code> non-converging <code>FFMA_256u_live</code></strong> (<code>82.13 TF</code>, <code>5.231 pJ_dyn</code>) proves the TDP inversion holds powerfully on GPU 7: <strong><code>HFMA2.F16_live = 101.56 TF (+23.7% TDP, 3.639 pJ_dyn, −30.44%, p = 0.00088)</code></strong> and <strong><code>HFMA2.BF16_live = 106.23 TF (+29.3% TDP, 3.334 pJ_dyn, −36.26%, p = 0.00011)</code></strong>, with <code>BF16</code> beating <code>F16</code> by <strong><code>−8.37% pJ_dyn (p = 0.0152)</code></strong>. Uncapped B300 (<code>2032 MHz, 76.85 TF</code>) mirrors this cleanly: <code>HFMA2.F16 −23.14% pJ_dyn (−81.2 W)</code>, <code>HFMA2.BF16 −30.44% pJ_dyn (−109.0 W)</code>, <code>BF16</code> beating <code>F16</code> by <strong><code>−9.50% (p = 0.0192)</code></strong>.</li>
+    <li><strong><code>DMMA.8x8x4</code> Live on Both Chips (<code>−75.2% / −87.6% pJ_dyn</code>) &amp; <code>4×</code>-Throttled B300 <code>IMMA.S8</code>:</strong> <code>DMMA.8x8x4</code> executes bit-exact (<code>64/64</code>, <code>0.00e+00</code> err) at <code>584.000 c/wop</code> (<code>158–160 UIADD3</code> pads, <code>−12.2%..−12.3%</code> slower than <code>DFMA</code>) while slashing dynamic energy <strong><code>−75.2%</code> on SM120</strong> (<code>11.75</code> vs <code>47.36 pJ_dyn/FLOP</code> at <code>188 SMs</code>; <code>−18.5..−19.9% pJ_tot</code>; <code>−55.5%</code> @ <code>64 SMs</code>) and <strong><code>−87.6%</code> on B300</strong> (<code>266.93</code> vs <code>309.24 W</code>, <code>−42.32 ± 2.15 W, p = 0.00086</code>). Meanwhile, <code>IMMA.16832.S8</code> (<code>128/128</code> exact) runs full-rate on SM120 at <strong><code>16.125 c/wop</code> / <code>885.05 TOPS</code> @ <code>400 W</code> TDP</strong> (<code>1.94×</code> BF16 <code>HMMA</code>, <code>3.09× B/A</code>), whereas B300 throttles it <strong><code>4×</code> to <code>65.000 c/wop</code> / <code>151.39 TOPS</code></strong> (slower than <code>DP4A.S8</code> at <code>153.56 TOPS</code>, yet <strong><code>−78.23%</code> lower <code>pJ_dyn</code></strong>: <code>0.334</code> vs <code>1.532</code>, <code>p = 0.00027</code>; <code>A/B</code> NULL). Both <code>IMMA.16864.S4</code> (<code>101.7 / 67.8 TOPS</code>) and <code>BMMA.168256.XOR.POPC</code> (<code>230.5 / 74.1 TOPS</code>) are software <code>CALL</code>-emulated on both chips (extending <a href="b300-ozaki-fp64-collapse-stripped-engines-and-mufu.html">Note #018</a>).</li>
+    <li><strong>B300 Legacy <code>HMMA.16816.BF16</code> Is <code>1:1</code> Per-Bit Symmetric — NOT Reversed <code>A &gt; B</code>:</strong> On SM120 GPU 7, legacy <code>HMMA.BF16</code> preserves a massive <strong><code>21.17× B/A</code></strong> asymmetry (<code>p = 0.0367</code>). On B300, raw full-fragment <code>A1B0</code> (<code>+45.57 W</code>) is indeed <code>2.01×</code> hotter than <code>A0B1</code> (<code>+22.68 W</code>) — which led to a false "reversed <code>A &gt; B</code>" framing. Adding an <strong>iso-bit-bandwidth control <code>AhalfB0</code></strong> (toggling 2 of 4 <code>A</code> registers = <code>64b/thr</code>, matching <code>B</code>'s 2 registers = <code>64b/thr</code>) cracks the myth wide open:</li>
+  </ul>
+
+  <table>
+    <thead>
+      <tr>
+        <th>B300 <code>HMMA.16816.BF16</code> Regime (<code>100%</code> Switch, <code>566.6 TF</code>, <code>1903.8 MHz</code>)</th>
+        <th class="num">Toggling Bits / Op</th>
+        <th class="num">Mean <code>EngW</code></th>
+        <th class="num"><code>T</code>-Adj <code>@ 46.5°C</code></th>
+        <th class="num"><code>ΔW</code> vs <code>A0B0</code> (<code>±SD</code>)</th>
+        <th class="num"><code>W / 64b</code></th>
+        <th>Paired <code>t(2)</code>, Exact <code>p</code></th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>A0B0</code> <em>(stationary reference)</em></td>
+        <td class="num"><code>0 b</code></td>
+        <td class="num"><code>716.59 W</code></td>
+        <td class="num"><code>717.68 W</code></td>
+        <td class="num"><code>0.00 W</code></td>
+        <td class="num">—</td>
+        <td>Reference</td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>AhalfB0</code></strong> <em>(<code>A</code> 2-reg stream — 64b iso-BW control!)</em></td>
+        <td class="num"><strong><code>64 b</code></strong></td>
+        <td class="num"><strong><code>740.11 W</code></strong></td>
+        <td class="num"><strong><code>739.41 W</code></strong></td>
+        <td class="num"><strong><code>+21.73 ± 2.78 W</code></strong></td>
+        <td class="num"><strong><code>21.73 W</code></strong></td>
+        <td>vs <code>A0B0</code>: <code>t=+13.54, p=0.00541</code></td>
+      </tr>
+      <tr class="hl2">
+        <td><strong><code>A0B1</code></strong> <em>(<code>B</code> 2-reg stream)</em></td>
+        <td class="num"><strong><code>64 b</code></strong></td>
+        <td class="num"><strong><code>741.22 W</code></strong></td>
+        <td class="num"><strong><code>740.37 W</code></strong></td>
+        <td class="num"><strong><code>+22.68 ± 3.72 W</code></strong></td>
+        <td class="num"><strong><code>22.68 W</code></strong></td>
+        <td><strong>vs <code>AhalfB0</code>: <code>−0.95 ± 2.93 W</code> (<code>p = 0.631</code> NULL!)</strong></td>
+      </tr>
+      <tr>
+        <td><code>A1B0</code> <em>(<code>A</code> 4-reg stream = <code>2:1</code> reg geometry)</em></td>
+        <td class="num"><code>128 b</code></td>
+        <td class="num"><code>763.87 W</code></td>
+        <td class="num"><code>763.26 W</code></td>
+        <td class="num"><code>+45.57 ± 3.38 W</code></td>
+        <td class="num"><code>22.79 W</code></td>
+        <td>vs <code>A0B1</code>: <code>+22.89 W (p=0.0251)</code> — pure <code>2:1</code> width!</td>
+      </tr>
+      <tr>
+        <td><code>A1B1</code> <em>(<code>A+B</code> 6-reg stream)</em></td>
+        <td class="num"><code>192 b</code></td>
+        <td class="num"><code>785.13 W</code></td>
+        <td class="num"><code>783.34 W</code></td>
+        <td class="num"><code>+65.66 ± 4.18 W</code></td>
+        <td class="num"><code>21.89 W</code></td>
+        <td>vs <code>A0B0</code>: <code>t=+27.18, p=0.00135</code> (<code>~0.35 W/bit</code>)</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    Every 64 bits of operand switching adds <strong><code>~22 W</code> (<code>~0.35–0.36 W/bit</code>)</strong> identically on <code>A</code> and <code>B</code> (<code>p = 0.631</code> NULL at 64b iso-BW). B300 legacy <code>HMMA.16816.BF16</code> <strong>eliminates</strong> SM120's <code>21.17× B &gt; A</code> asymmetry (unlike 5th-gen <code>tcgen05</code>, which retains <code>29–208.5× B &gt; A</code> per <a href="blackwell-a-stationary-b-streaming-transpose-and-special-value-physics.html">Note #029</a>) rather than reversing it!
+  </p>
+
+  <h2><span class="idx">06</span> Certified Compiler &amp; Kernel Ruleset (<code>sasskit</code> / <code>cubit</code> / <code>ptxas</code>)</h2>
+
+<pre><span class="cm">// Certified Front-CC Actionable Ruleset (SM120 sm_120a &amp; B300 sm_103a):</span>
+<span class="kw">1. P0 · B300 NVFP4 cvt.rs.e2m1x4 rbits Guard:</span>
+   • <span class="rd">NEVER</span> replicate a 16-bit PRNG as (r16 &lt;&lt; 16) | r16 into e2m1x4 (<span class="rd">+1.938e-3 bias!</span>); supply full 32-bit rbits.
+   • Account for odd-lane (1,3) 16-bit bit-reversal (<span class="am">rho(k) = (2^{k-16}-2^{-k})/(1-2^{-k}) -&gt; +1.0 at k=16</span>).
+   • Use optimal zero-PRMT <span class="hi">2x F2FP.*.PACK_AB_MERGE_C</span> for .RN (1.00x FP8/-15..-18% pJ; <span class="hi">1.48x faster on E2M1</span>);
+     use <span class="hi">cvt.rs</span> whenever stochastic rounding is required (<span class="hi">2.67-4.55x faster, -67.8..-78.5% pJ_dyn</span> vs SW_SR).
+   • Guard <span class="am">ptxas 13.3</span> scoped .reg .b8 reuse in e2m1x2 loops via unique <span class="hi">%=</span> labels to avoid silent R0/R1 drops!
+
+<span class="kw">2. P0 · Raw-SASS MUFU &amp; FFMA2 Matrix:</span>
+   • 12 undocumented scalar half MUFU ops ({RCP,RSQ,SQRT,LG2,SIN,COS}.{F16,BF16}) are <span class="hi">LIVE &lt;=1 ULP</span> on both SKUs.
+   • <span class="rd">BAN</span> MUFU.*.F16x2 &amp; FFMA2 (0x249) on SM120 (<span class="rd">trap 715</span>) and MUFU.*.BF16x2 on SM120 (silently aliases FP32!).
+   • <span class="rd">BAN</span> all 14 non-EX2 packed MUFU.*x2 ops on B300 (<span class="rd">trap 715</span>); ONLY EX2.{F16x2,BF16x2} are live &amp; doubled!
+
+<span class="kw">3. P1 · FlashAttention, CGGTY Y=0 &amp; Legacy ALU/MMA Selection:</span>
+   • On <span class="hi">SM120</span>: deploy HMMA+MUFU PingPong + causal -256 (<span class="hi">+35.6% TDP / -24.4% nJ</span>); <span class="rd">avoid ex2.bf16x2 (-3.8%)</span>;
+     clear <span class="hi">bit 109 (Y=0)</span> on greedy FFMA loops sharing an SMSP with MUFU/HMMA/LDS.
+   • On <span class="hi">B300</span>: deploy packed <span class="hi">FA_BF16x2_opt_Serial</span> (<span class="hi">+11.1% / -7.6% nJ</span>; symmetric per-half gating);
+     keep <span class="hi">FFMA2</span> at &gt;=1 .reuse/UR (<span class="hi">-22.9% pJ_dyn</span>) — NEVER hit 0%-.reuse 6-port wall (<span class="rd">+54.5% pJ_dyn!</span>).
+   • Prefer <span class="hi">HFMA2.{BF16,F16}</span> over FFMA (+29.3%/+23.7% SM120 TDP) and <span class="hi">DMMA.8x8x4</span> when energy-bound (-75%/-88% pJ_dyn);
+     on B300, use <span class="hi">DP4A</span> for peak INT8 throughput (153.6 &gt; 151.4 TOPS) or <span class="hi">IMMA.S8</span> for -78.2% pJ_dyn.</pre>
+
+  <h2><span class="idx">07</span> Adversarial Verification Hygiene, Prior-Art Links &amp; Honest Scope Boundaries</h2>
+  <div class="callout">
+    <div class="callout-title">Independent Dual-SKU Verification Matrix &amp; Honest Scope Boundaries</div>
+    <p>
+      <strong>1. Hardware &amp; Sanitizer Certification:</strong> SM120 measurements ran on physical <strong>GPU 7</strong> (<code>0000:F1:00.0</code>, <code>RTX PRO 6000</code>, driver <code>610.43.02</code>, CUDA <code>13.2.86</code> — a different physical die from prior sweeps); B300 measurements ran <strong>100% SOLO</strong> on <code>cold-face</code> (<code>HGX B300 SXM6 AC</code>, driver <code>580.126.09</code>, CUDA <code>13.3</code>) across <strong><code>261</code> NVML energy windows</strong> (<code>≥ 7.12 s</code> each, <code>AB/BA = 3</code>, <code>max |PollW − EngW| = 1.332% ≤ 1.5%</code>, <code>0x0</code> throttle, exact Student's <code>t(df = 2)</code>), with <strong><code>0 LDL/STL</code></strong> spills in every timed loop, per-lane <code>δ_XOR = 0.50</code> PRNG streams, <strong><code>compute-sanitizer --tool memcheck = 0 errors</code></strong> across all 5 legal B300 flagship binaries, and clean idle exit confirmed on both GPUs.<br>
+      <strong>2. Prior-Art Continuity:</strong> Extends <a href="b300-sm103a-execution-map.html">Note #007</a> (B300 execution map &amp; earlier FA4 <code>EX2.BF16x2</code> boundary), <a href="b300-ozaki-fp64-collapse-stripped-engines-and-mufu.html">Note #018</a> (<code>DMMA</code>/<code>IMMA</code> <code>UIADD3</code> sleds &amp; 18-op <code>MUFU</code>), <a href="blackwell-rf-banking-zero-snoop-rfc-urf-quads-and-ffma2.html">Note #024</a> (<code>FFMA2</code> 6-read-port wall), <a href="blackwell-sass-pj-atlas-nvhbi-write-tax-and-tdp-inversions.html">Note #027</a> &amp; <a href="blackwell-subinstruction-reuse-rf-pj-cache-cliffs-and-setd-switching.html">Note #028</a> (SASS <code>pJ</code> metrology), <a href="blackwell-a-stationary-b-streaming-transpose-and-special-value-physics.html">Note #029</a> (<code>MUFU.EX2 |x| ≥ 128</code> &amp; <code>B/A</code> streaming laws), and <a href="b300-tcgen05-ur-up-latency-y1-s12-collapse-and-physopt-superopt.html">Note #032</a> (exact Student's <code>t</code> &amp; <code>15/16</code> TC clock-stretcher).<br>
+      <strong>3. Honest Scope Boundaries:</strong> (a) SM120 TDP throughput deltas (e.g., <code>PingPong +35.6%</code> on GPU 7 at <code>1975→2130 MHz</code>) vary ~4–6 pp across physical card V/F bins; (b) B300 FlashAttention <code>FA_BF16x2_opt_Serial</code>'s overall victory reflects the <code>4-QK<sup>T</sup> + 4-PV</code> tile ratio where unsynchronized <code>2w/SMSP</code> Ping-Pong suffers a <code>7.96%</code> bimodal straggler spread — larger <code>tcgen05</code>-backed FA4 loops with explicit barrier synchronization behave differently (see <a href="b300-sm103a-execution-map.html">Note #007</a> &amp; <a href="b300-tcgen05-ur-up-latency-y1-s12-collapse-and-physopt-superopt.html">Note #032</a>); and (c) B300's <code>1:1</code> per-bit symmetry applies strictly to legacy warp-level <code>HMMA.16816.BF16</code>, whereas 5th-gen <code>tcgen05</code> maintains <code>29–208.5× B/A</code> asymmetry.
+    </p>
+  </div>
+
+  <div class="post-nav">
+    <a href="../index.html">← all notes</a>
+    <a href="blackwell-a-stationary-b-streaming-transpose-and-special-value-physics.html">#029 a-stationary/b-streaming, transpose &amp; ex2 |x|≥128 →</a>
+  </div>
+</article>
+
+<footer class="footer">
+  <div class="footer-inner">
+    <div>blackwellsmatter.com · #038 · 2026-12-22</div>
+    <div class="footer-links">
+      <a href="../index.html">notes</a>
+      <a href="../card.html?card=36">x-card</a>
+      <a href="https://github.com/kacper-daftcode/cubit">cubit</a>
+      <a href="https://github.com/kacper-daftcode/blackwell-isa">blackwell-isa</a>
+      <a href="https://github.com/kacper-daftcode/vLLM-Moet">vLLM-Moet</a>
+      <a href="mailto:kacper@daftcode.com">kacper@daftcode.com</a>
+    </div>
+  </div>
+</footer>
+<!--/email_off-->
+</body>
+</html>
